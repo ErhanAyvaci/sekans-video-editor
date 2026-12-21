@@ -1,0 +1,15 @@
+/target/
+/logs/
+*.partial.mp4
+*.mp4
+*.wav
+/out/
+/dist/
+.claude/settings.local.json
+Thumbs.db
+
+# Yerel planlama dosyaları (GitHub'a gitmez)
+/PLAN.md
+/CLAUDE.md
+/.claude/
+/docs/
