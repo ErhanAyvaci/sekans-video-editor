@@ -1,6 +1,6 @@
 //! Brand colors and the dark egui theme built from them.
 
-use eframe::egui::{self, Color32, CornerRadius, Stroke, style::WidgetVisuals};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle, style::WidgetVisuals};
 
 const BLUE: Color32 = Color32::from_rgb(0x3d, 0x7b, 0xff);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0x6a, 0x3d);
@@ -18,18 +18,34 @@ const CONTROL_HOVERED: Color32 = Color32::from_rgb(0x2e, 0x38, 0x50);
 const SELECTED: Color32 = Color32::from_rgb(0x22, 0x30, 0x4f);
 const OUTLINE: Color32 = Color32::from_rgb(0x38, 0x43, 0x5e);
 const TEXT: Color32 = Color32::from_rgb(0xd7, 0xdc, 0xea);
-const TEXT_WEAK: Color32 = Color32::from_rgb(0x8d, 0x9a, 0xb8);
+const TEXT_WEAK: Color32 = Color32::from_rgb(0x9d, 0xa9, 0xc4);
 /// `BLUE` lightened until it is readable as text.
 const LINK: Color32 = Color32::from_rgb(0x6f, 0x9d, 0xff);
 
 /// Space between and inside the cards, in points.
 pub const GAP: i8 = 20;
 pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);
+/// Height of buttons, sliders and text fields, in points.
+pub const CONTROL_HEIGHT: f32 = 26.0;
 
 /// Makes the brand theme the only one, whatever the system theme is.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals());
+    ctx.all_styles_mut(|style| {
+        for (text, size) in [
+            (TextStyle::Small, 12.5),
+            (TextStyle::Body, 14.5),
+            (TextStyle::Button, 14.5),
+        ] {
+            style.text_styles.insert(text, FontId::proportional(size));
+        }
+        style.spacing.interact_size.y = CONTROL_HEIGHT;
+        style.spacing.button_padding = egui::vec2(10.0, 4.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        // Text next to a control should not start a selection when it is dragged.
+        style.interaction.selectable_labels = false;
+    });
 }
 
 fn visuals() -> egui::Visuals {
@@ -106,6 +122,7 @@ mod tests {
         ] {
             assert_readable("widget", widget.text_color(), widget.bg_fill);
             assert_readable("widget", widget.text_color(), widget.weak_bg_fill);
+            assert_readable("weak text", visuals.weak_text_color(), widget.bg_fill);
         }
     }
 }
