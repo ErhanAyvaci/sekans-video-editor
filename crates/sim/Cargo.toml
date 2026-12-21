@@ -10,4 +10,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rand_chacha = "0.10.1"
 sekans-config.workspace = true

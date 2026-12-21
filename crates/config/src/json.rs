@@ -216,7 +216,8 @@ fn shorten(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
-        BallMultiplierConfig, GameConfig, Look, SoundConfig, SpawnRule, TextConfig, Timbre, limits,
+        BallMultiplierConfig, BladeMotion, GameConfig, Look, SoundConfig, SpawnRule, TextConfig,
+        Timbre, limits,
     };
 
     fn error(text: &str) -> ConfigError {
@@ -257,15 +258,18 @@ mod tests {
                 goal: 2500,
                 max_balls: 4000,
                 spawn_rule: SpawnRule::DoubleTotal,
-                ball_radius: 12.3,
+                ball_radius: 4.3,
                 gravity: 1234.567,
                 bounce: 1.0 / 3.0,
                 max_speed: 2000.1,
                 min_impact_speed: 0.1,
                 ball_cooldown: 0.07,
+                blade_motion: BladeMotion::Scissors,
                 blade_count: 0,
                 blade_speed: -2.7,
+                blade_length: 123.4,
                 blade_thickness: 33.3,
+                squeeze_duration: 3.3,
                 time_limit: 61.7,
             }),
             look: Look::Normal,
@@ -305,6 +309,15 @@ mod tests {
                 ..Default::default()
             });
         }
+        for blade_motion in BladeMotion::ALL {
+            round_trip(&ProjectConfig {
+                mode: GameConfig::BallMultiplier(BallMultiplierConfig {
+                    blade_motion,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
         for spawn_rule in SpawnRule::ALL {
             round_trip(&ProjectConfig {
                 mode: GameConfig::BallMultiplier(BallMultiplierConfig {
@@ -331,7 +344,11 @@ mod tests {
     fn missing_settings_get_their_defaults() {
         let config = ProjectConfig::from_json(r#"{"schema_version": 1}"#);
         assert_eq!(config, Ok(ProjectConfig::default()));
-        assert_eq!(config.unwrap().look, Look::Neon);
+        let config = config.unwrap();
+        assert_eq!(config.look, Look::Neon);
+        let GameConfig::BallMultiplier(ball) = config.mode;
+        assert_eq!(ball.blade_motion, BladeMotion::Spin);
+        assert_eq!((ball.blade_length, ball.squeeze_duration), (280.0, 2.0));
 
         let config = ProjectConfig::from_json(
             r#"{"schema_version": 1, "mode": {"ball_multiplier": {"goal": 500}}, "texts": {}}"#,
@@ -459,6 +476,16 @@ mod tests {
                 &format!("{message}{value}."),
             );
         }
+        for value in [r#""döner""#, r#""Spin""#, "0", "null"] {
+            assert_wrong_type(
+                &ball_error(&format!("\"blade_motion\": {value}")),
+                Field::BladeMotion,
+                &format!(
+                    "“Kol hareketi” şunlardan biri olmalı: spin, scissors, press; \
+                     girilen değer: {value}."
+                ),
+            );
+        }
         for value in [r#""retro""#, r#""Neon""#, "1", "null"] {
             assert_wrong_type(
                 &error(&format!(r#"{{"schema_version": 1, "look": {value}}}"#)),
@@ -530,11 +557,11 @@ mod tests {
 
     #[test]
     fn unusable_values_are_neither_read_nor_written() {
-        let error = ball_error(r#""goal": 2000, "bounce": 1.5"#);
+        let error = ball_error(r#""goal": 1050, "bounce": 1.5"#);
         assert_eq!(
             error.to_string(),
             "“Zıplama” 0 ile 1 arasında bir sayı olmalı; girilen değer: 1,5.\n\
-             “Hedef” (2000), “En fazla top” değerinden (1000) büyük olamaz; \
+             “Hedef” (1050), “En fazla top” değerinden (1000) büyük olamaz; \
              yoksa hedefe hiç ulaşılamaz."
         );
         assert_eq!(error.detail(), None);

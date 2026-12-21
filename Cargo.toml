@@ -36,3 +36,7 @@ all = { level = "warn", priority = -1 }
 # The crates are still empty, so their internal dependencies are declared but not used yet.
 # Remove this once Phase 1 code is in place.
 unused_dependencies = "allow"
+
+# Physics is slow without optimization. Debug assertions and overflow checks stay on.
+[profile.dev.package.sekans-sim]
+opt-level = 2

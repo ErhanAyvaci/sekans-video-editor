@@ -9,6 +9,7 @@
 
 mod event;
 mod mode;
+pub mod physics;
 mod simulation;
 mod snapshot;
 mod time;

@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use serde::Serialize;
 
-use crate::{Look, SCHEMA_VERSION, SpawnRule, Timbre, limits};
+use crate::{BladeMotion, Look, SCHEMA_VERSION, SpawnRule, Timbre, limits};
 
 /// Identifies one setting, for example to highlight it in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,9 +23,12 @@ pub enum Field {
     MaxSpeed,
     MinImpactSpeed,
     BallCooldown,
+    BladeMotion,
     BladeCount,
     BladeSpeed,
+    BladeLength,
     BladeThickness,
+    SqueezeDuration,
     TimeLimit,
     Look,
     Texts,
@@ -54,7 +57,7 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -70,9 +73,12 @@ impl Field {
         Self::MaxSpeed,
         Self::MinImpactSpeed,
         Self::BallCooldown,
+        Self::BladeMotion,
         Self::BladeCount,
         Self::BladeSpeed,
+        Self::BladeLength,
         Self::BladeThickness,
+        Self::SqueezeDuration,
         Self::TimeLimit,
         Self::Look,
         Self::Texts,
@@ -126,7 +132,7 @@ impl Field {
             ),
             Self::BallRadius => (
                 "mode.ball_multiplier.ball_radius",
-                "Başlangıç yarıçapı",
+                "Top yarıçapı",
                 Number(limits::BALL_RADIUS, "px"),
             ),
             Self::Gravity => (
@@ -154,6 +160,11 @@ impl Field {
                 "Top bekleme süresi",
                 Number(limits::BALL_COOLDOWN, "saniye"),
             ),
+            Self::BladeMotion => (
+                "mode.ball_multiplier.blade_motion",
+                "Kol hareketi",
+                Choice(json_names(&BladeMotion::ALL)),
+            ),
             Self::BladeCount => (
                 "mode.ball_multiplier.blade_count",
                 "Kol sayısı",
@@ -161,13 +172,23 @@ impl Field {
             ),
             Self::BladeSpeed => (
                 "mode.ball_multiplier.blade_speed",
-                "Kanat dönüşü",
+                "Kol dönüşü",
                 Number(limits::BLADE_SPEED, "rad/s"),
+            ),
+            Self::BladeLength => (
+                "mode.ball_multiplier.blade_length",
+                "Kol uzunluğu",
+                Number(limits::BLADE_LENGTH, "px"),
             ),
             Self::BladeThickness => (
                 "mode.ball_multiplier.blade_thickness",
-                "Kanat kalınlığı",
+                "Kol kalınlığı",
                 Number(limits::BLADE_THICKNESS, "px"),
+            ),
+            Self::SqueezeDuration => (
+                "mode.ball_multiplier.squeeze_duration",
+                "Sıkıştırma süresi",
+                Number(limits::SQUEEZE_DURATION, "saniye"),
             ),
             Self::TimeLimit => (
                 "mode.ball_multiplier.time_limit",
@@ -250,6 +271,15 @@ mod tests {
             let path = format!("{prefix}{key}");
             collect_paths(&format!("{path}."), value, paths);
             paths.push(path);
+        }
+    }
+
+    #[test]
+    fn all_blade_settings_use_the_same_turkish_word() {
+        for field in Field::ALL {
+            if field.path().contains(".blade_") {
+                assert!(field.label().starts_with("Kol "), "{}", field.label());
+            }
         }
     }
 

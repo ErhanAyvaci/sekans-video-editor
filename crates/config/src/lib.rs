@@ -12,8 +12,8 @@ mod validate;
 pub use field::Field;
 pub use json::ConfigError;
 pub use model::{
-    BallMultiplierConfig, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule, TextConfig,
-    Timbre,
+    BallMultiplierConfig, BladeMotion, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule,
+    TextConfig, Timbre,
 };
 pub use validate::FieldError;
 
@@ -23,7 +23,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Version of the application. All crates of the workspace share it.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Stands for the ball count in the final texts.
+/// Stands for the goal in the title and subtitle, and for the final ball count in the final texts.
 pub const COUNT_PLACEHOLDER: &str = "{sayı}";
 
 /// Replaces every [`COUNT_PLACEHOLDER`] in a text.
@@ -34,6 +34,14 @@ pub fn fill_count(template: &str, count: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_title_follows_the_goal() {
+        let title = TextConfig::default().title;
+        let GameConfig::BallMultiplier(ball) = GameConfig::default();
+        assert_eq!(fill_count(&title, ball.goal), "1000 topa ulaşabilir mi?");
+        assert_eq!(fill_count(&title, 500), "500 topa ulaşabilir mi?");
+    }
 
     #[test]
     fn the_count_enters_the_default_final_texts() {

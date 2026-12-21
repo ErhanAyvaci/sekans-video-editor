@@ -51,16 +51,19 @@ impl Default for GameConfig {
 }
 
 /// Settings of "Top Katlama". The allowed ranges are in [`limits`](crate::limits).
+///
+/// Settings that the chosen [`BladeMotion`] does not use are ignored: any finite value is valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BallMultiplierConfig {
     pub initial_balls: u32,
     /// Ball count that starts the finale.
     pub goal: u32,
-    /// The ball count never exceeds this.
+    /// The ball count never exceeds this. At most
+    /// [`ball_capacity`](crate::limits::ball_capacity).
     pub max_balls: u32,
     pub spawn_rule: SpawnRule,
-    /// Radius before automatic shrinking, in pixels.
+    /// Radius of every ball during the whole run, in pixels.
     pub ball_radius: f32,
     /// Pixels per second squared.
     pub gravity: f32,
@@ -72,12 +75,19 @@ pub struct BallMultiplierConfig {
     pub min_impact_speed: f32,
     /// Seconds until the same ball can multiply again.
     pub ball_cooldown: f32,
-    /// Number of arms starting at the center.
+    pub blade_motion: BladeMotion,
+    /// Number of arms starting at the center. Only for [`BladeMotion::Spin`]; the other motions
+    /// always have two.
     pub blade_count: u32,
-    /// Radians per second.
+    /// Radians per second. Only for [`BladeMotion::Spin`].
     pub blade_speed: f32,
+    /// Pixels. From the center to the outermost point of the tip, or from end to end for
+    /// [`BladeMotion::Press`]. At most [`longest_blade`](crate::limits::longest_blade).
+    pub blade_length: f32,
     /// Pixels.
     pub blade_thickness: f32,
+    /// Seconds in which the blades close and open again once. Not for [`BladeMotion::Spin`].
+    pub squeeze_duration: f32,
     /// Seconds until the game ends without reaching the goal.
     pub time_limit: f32,
 }
@@ -89,15 +99,18 @@ impl Default for BallMultiplierConfig {
             goal: 1000,
             max_balls: 1000,
             spawn_rule: SpawnRule::PlusOne,
-            ball_radius: 18.0,
+            ball_radius: 9.0,
             gravity: 900.0,
             bounce: 0.9,
             max_speed: 1600.0,
             min_impact_speed: 80.0,
             ball_cooldown: 0.25,
+            blade_motion: BladeMotion::Spin,
             blade_count: 6,
             blade_speed: 0.8,
+            blade_length: 280.0,
             blade_thickness: 16.0,
+            squeeze_duration: 2.0,
             time_limit: 45.0,
         }
     }
@@ -124,6 +137,22 @@ impl SpawnRule {
     ];
 }
 
+/// How the blades move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BladeMotion {
+    /// The blades turn around the center.
+    Spin,
+    /// Two blades starting at the center close and open.
+    Scissors,
+    /// Two upright blades move from the left and right to the middle and back.
+    Press,
+}
+
+impl BladeMotion {
+    pub const ALL: [Self; 3] = [Self::Spin, Self::Scissors, Self::Press];
+}
+
 /// Style in which every game is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,22 +171,24 @@ impl Look {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TextConfig {
+    /// May contain [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER), which stands for the goal.
     pub title: String,
+    /// May contain [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER), which stands for the goal.
     pub subtitle: String,
     /// Word before the ball count, without the colon.
     pub counter_label: String,
     /// Final text when the goal is reached. May contain
-    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER).
+    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER), which stands for the final ball count.
     pub goal_reached: String,
     /// Final text when the time runs out. May contain
-    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER).
+    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER), which stands for the final ball count.
     pub time_up: String,
 }
 
 impl Default for TextConfig {
     fn default() -> Self {
         Self {
-            title: "1000 topa ulaşabilir mi?".to_owned(),
+            title: "{sayı} topa ulaşabilir mi?".to_owned(),
             subtitle: "Her çarpma yeni bir top ekler".to_owned(),
             counter_label: "Toplar".to_owned(),
             goal_reached: "{sayı} TOPA ULAŞTI!".to_owned(),
