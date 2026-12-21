@@ -4,10 +4,15 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use sekans_export::VideoSpec;
+use sekans_export::{OutputDate, VideoSpec};
 
 pub const SPEC: VideoSpec = VideoSpec::SHORTS;
 pub const FRAMES: u64 = 120;
+pub const DATE: OutputDate = OutputDate {
+    year: 2026,
+    month: 12,
+    day: 22,
+};
 
 const W: usize = 1080;
 const H: usize = 1920;

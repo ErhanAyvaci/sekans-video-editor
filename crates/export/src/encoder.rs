@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{ExportError, FfmpegTools, VideoSpec};
+use crate::{CancelToken, ExportError, FfmpegTools, VideoSpec};
 
 /// H.264 encoders in order of preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,11 +25,13 @@ impl Encoder {
     /// Filter, codec and colour arguments that turn RGBA input into tagged BT.709 H.264.
     pub(crate) fn video_args(self) -> Vec<String> {
         let (pixel_format, codec): (&str, &[&str]) = match self {
+            // The low qp_i keeps the renderer's fine grain in the key frames, and the frames
+            // between them copy it. Without the grain dark gradients turn into visible bands.
             // VBAQ does not work with cqp; turning it off avoids a warning on every run.
             Self::H264Amf => (
                 "nv12",
                 &[
-                    "-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20", "-vbaq", "0",
+                    "-quality", "quality", "-rc", "cqp", "-qp_i", "8", "-qp_p", "20", "-vbaq", "0",
                 ],
             ),
             Self::Libx264 => ("yuv420p", &["-preset", "medium", "-crf", "18"]),
@@ -81,8 +83,12 @@ impl fmt::Display for EncoderChoice {
 }
 
 /// Picks the first encoder that passes a short trial encode at the real video size.
-pub fn select_encoder(tools: &FfmpegTools, spec: VideoSpec) -> Result<EncoderChoice, ExportError> {
-    select_with(|encoder| try_encoder(tools, encoder, spec))
+pub fn select_encoder(
+    tools: &FfmpegTools,
+    spec: VideoSpec,
+    cancel: &CancelToken,
+) -> Result<EncoderChoice, ExportError> {
+    select_with(|encoder| try_encoder(tools, encoder, spec, cancel))
 }
 
 /// Encodes a few blank frames and discards the result.
@@ -90,6 +96,7 @@ pub fn try_encoder(
     tools: &FfmpegTools,
     encoder: Encoder,
     spec: VideoSpec,
+    cancel: &CancelToken,
 ) -> Result<(), ExportError> {
     let VideoSpec { width, height, fps } = spec;
     let source = format!("color=c=black:s={width}x{height}:r={fps},format=rgba");
@@ -101,7 +108,7 @@ pub fn try_encoder(
     args.extend(encoder.video_args());
     args.extend(["-f", "null", "-"].map(String::from));
     let args: Vec<_> = args.into_iter().map(Into::into).collect();
-    tools.run_ffmpeg(&args).map(drop)
+    tools.run_ffmpeg(&args, cancel).map(drop)
 }
 
 fn select_with(
@@ -114,6 +121,11 @@ fn select_with(
             Err(ExportError::Ffmpeg { stderr, .. }) => rejected.push(Rejected {
                 encoder,
                 reason: stderr,
+            }),
+            // A driver that hangs is as useless as one that fails.
+            Err(error @ ExportError::Stalled { .. }) => rejected.push(Rejected {
+                encoder,
+                reason: error.to_string(),
             }),
             // A missing or broken FFmpeg says nothing about the encoder.
             Err(other) => return Err(other),

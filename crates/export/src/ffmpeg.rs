@@ -1,17 +1,24 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
-use crate::ExportError;
+use crate::process::{Mode, Process};
+use crate::{CancelToken, ExportError};
 
 /// Locations of the FFmpeg programs.
 #[derive(Debug, Clone)]
 pub struct FfmpegTools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
+    stall_limit: Duration,
 }
 
 impl FfmpegTools {
+    /// How long FFmpeg may go without any progress before it is stopped. A slow encoder still
+    /// takes in data or finishes a frame every few seconds.
+    pub const STALL_LIMIT: Duration = Duration::from_secs(30);
+
     /// Uses `ffmpeg` and `ffprobe` from `PATH` and checks that both start.
     pub fn from_path() -> Result<Self, ExportError> {
         Self::new("ffmpeg", "ffprobe")
@@ -25,51 +32,66 @@ impl FfmpegTools {
         let tools = Self {
             ffmpeg: ffmpeg.into(),
             ffprobe: ffprobe.into(),
+            stall_limit: Self::STALL_LIMIT,
         };
         for tool in [&tools.ffmpeg, &tools.ffprobe] {
-            run(tool, &["-version".into()])?;
+            tools.run(tool, &["-version".into()], &CancelToken::new())?;
         }
         Ok(tools)
     }
 
+    /// Replaces [`STALL_LIMIT`](Self::STALL_LIMIT).
+    pub fn with_stall_limit(mut self, limit: Duration) -> Self {
+        self.stall_limit = limit;
+        self
+    }
+
     /// Runs `ffmpeg` to completion and returns its stdout.
-    pub(crate) fn run_ffmpeg(&self, args: &[PathBuf]) -> Result<Vec<u8>, ExportError> {
-        run(&self.ffmpeg, args)
+    pub(crate) fn run_ffmpeg(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Vec<u8>, ExportError> {
+        self.run(&self.ffmpeg, args, cancel)
     }
 
     /// Runs `ffprobe` to completion and returns its stdout.
-    pub(crate) fn run_ffprobe(&self, args: &[PathBuf]) -> Result<Vec<u8>, ExportError> {
-        run(&self.ffprobe, args)
+    pub(crate) fn run_ffprobe(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Vec<u8>, ExportError> {
+        self.run(&self.ffprobe, args, cancel)
     }
 
-    /// Starts `ffmpeg` with piped stdin and stderr.
-    pub(crate) fn spawn_ffmpeg(&self, args: &[PathBuf]) -> Result<Child, ExportError> {
-        command(&self.ffmpeg, args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| start_error(&self.ffmpeg, source))
+    /// Starts `ffmpeg` for streaming. `args` must send the progress report to stdout.
+    pub(crate) fn stream_ffmpeg(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Process, ExportError> {
+        self.start(&self.ffmpeg, args, Mode::Stream, cancel)
     }
-}
 
-/// Keeps the last lines of FFmpeg's stderr, which is where the cause of a failure is.
-pub(crate) fn stderr_tail(bytes: &[u8]) -> String {
-    const MAX_LINES: usize = 12;
-    let text = String::from_utf8_lossy(bytes);
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    lines[lines.len().saturating_sub(MAX_LINES)..].join("\n")
-}
+    fn run(
+        &self,
+        program: &Path,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Vec<u8>, ExportError> {
+        self.start(program, args, Mode::Query, cancel)?
+            .wait(Duration::ZERO)
+    }
 
-fn run(program: &Path, args: &[PathBuf]) -> Result<Vec<u8>, ExportError> {
-    let output = command(program, args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|source| start_error(program, source))?;
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(ExportError::ffmpeg(stderr_tail(&output.stderr)))
+    fn start(
+        &self,
+        program: &Path,
+        args: &[PathBuf],
+        mode: Mode,
+        cancel: &CancelToken,
+    ) -> Result<Process, ExportError> {
+        Process::spawn(command(program, args), mode, cancel, self.stall_limit)
+            .map_err(|source| start_error(program, source))
     }
 }
 

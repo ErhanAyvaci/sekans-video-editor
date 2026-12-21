@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::{ExportError, FfmpegTools, VideoSpec};
+use crate::{CancelToken, ExportError, FfmpegTools, VideoSpec};
 
 /// Properties of a media file as reported by `ffprobe`.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +31,11 @@ pub struct AudioInfo {
 }
 
 /// Reads the properties of a media file.
-pub fn probe(tools: &FfmpegTools, path: &Path) -> Result<MediaInfo, ExportError> {
+pub fn probe(
+    tools: &FfmpegTools,
+    path: &Path,
+    cancel: &CancelToken,
+) -> Result<MediaInfo, ExportError> {
     let args = [
         "-v".into(),
         "error".into(),
@@ -40,7 +44,7 @@ pub fn probe(tools: &FfmpegTools, path: &Path) -> Result<MediaInfo, ExportError>
         "default".into(),
         path.to_path_buf(),
     ];
-    let output = tools.run_ffprobe(&args)?;
+    let output = tools.run_ffprobe(&args, cancel)?;
     parse(&String::from_utf8_lossy(&output))
         .ok_or_else(|| ExportError::InvalidOutput("video akışı okunamadı".into()))
 }

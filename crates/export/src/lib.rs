@@ -1,19 +1,26 @@
 //! Combines simulation, rendering and audio into an MP4 file.
 //!
-//! For now this crate holds the FFmpeg layer: encoder selection, frame streaming and
-//! verification of the result.
+//! For now this crate holds the parts below the simulation: encoder selection, frame streaming,
+//! output files and verification of the result.
 
+mod cancel;
 mod encoder;
 mod error;
 mod ffmpeg;
+mod output;
 mod probe;
+mod process;
+mod script;
 mod writer;
 
+pub use cancel::CancelToken;
 pub use encoder::{Encoder, EncoderChoice, Rejected, select_encoder, try_encoder};
 pub use error::{ExportError, FfmpegFailure};
 pub use ffmpeg::FfmpegTools;
+pub use output::{OutputDate, OutputFiles, PublishedFiles};
 pub use probe::{AudioInfo, MediaInfo, probe};
-pub use writer::{EncodedVideo, Mp4Writer};
+pub use script::{ScreenText, script_text};
+pub use writer::{ExportedVideo, Mp4Writer};
 
 /// Size and frame rate of the exported video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,11 +31,11 @@ pub struct VideoSpec {
 }
 
 impl VideoSpec {
-    /// Vertical 1080x1920 video at 60 FPS.
+    /// Vertical 1080x1920 video at the frame rate of the simulation.
     pub const SHORTS: Self = Self {
         width: 1080,
         height: 1920,
-        fps: 60,
+        fps: sekans_sim::FRAMES_PER_SECOND,
     };
 
     /// Byte length of one tightly packed RGBA8 frame.

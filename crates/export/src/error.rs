@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::encoder::Rejected;
 
@@ -19,6 +20,10 @@ pub enum ExportError {
         cause: FfmpegFailure,
         stderr: String,
     },
+    /// FFmpeg made no progress for this long and was stopped.
+    Stalled { waited: Duration, stderr: String },
+    /// The export was cancelled through its [`CancelToken`](crate::CancelToken).
+    Cancelled,
     /// Every encoder failed its trial.
     NoEncoder(Vec<Rejected>),
     /// The audio file cannot be read.
@@ -58,7 +63,9 @@ impl ExportError {
     /// Raw technical text behind the message, if there is any.
     pub fn detail(&self) -> Option<String> {
         match self {
-            Self::Ffmpeg { stderr, .. } if !stderr.is_empty() => Some(stderr.clone()),
+            Self::Ffmpeg { stderr, .. } | Self::Stalled { stderr, .. } if !stderr.is_empty() => {
+                Some(stderr.clone())
+            }
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
             | Self::Output { source, .. } => Some(source.to_string()),
@@ -98,6 +105,13 @@ impl fmt::Display for ExportError {
                 }
                 FfmpegFailure::Unexpected => "FFmpeg beklenmedik biçimde kapandı.",
             }),
+            Self::Stalled { waited, .. } => write!(
+                f,
+                "FFmpeg {} saniye boyunca ilerlemedi ve kapatıldı. Yeniden deneyin; sorun \
+                 sürerse bilgisayarı yeniden başlatın.",
+                waited.as_secs()
+            ),
+            Self::Cancelled => f.write_str("Video üretimi iptal edildi."),
             Self::NoEncoder(rejected) => {
                 write!(f, "Çalışan bir video kodlayıcı bulunamadı.")?;
                 for item in rejected {
@@ -173,6 +187,16 @@ mod tests {
             assert!(!error.to_string().contains(stderr));
             assert_eq!(error.detail().as_deref(), Some(stderr));
         }
+    }
+
+    #[test]
+    fn a_stall_names_the_time_and_keeps_the_detail() {
+        let error = ExportError::Stalled {
+            waited: Duration::from_millis(30_020),
+            stderr: "sürücü".into(),
+        };
+        assert!(error.to_string().contains("30 saniye boyunca ilerlemedi"));
+        assert_eq!(error.detail().as_deref(), Some("sürücü"));
     }
 
     #[test]
