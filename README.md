@@ -15,7 +15,7 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 
 ## İçindekiler
 
-- [İlk oyun: Top Katlama](#ilk-oyun-top-katlama)
+- [Top Katlama: ilk oyun](#top-katlama-ilk-oyun)
 - [Planlanan özellikler](#planlanan-özellikler)
 - [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
 - [Nasıl çalışıyor?](#nasıl-çalışıyor)
@@ -24,7 +24,7 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 - [Yol haritası](#yol-haritası)
 - [Lisans](#lisans)
 
-## İlk oyun: Top Katlama
+## Top Katlama: ilk oyun
 
 <img src="assets/readme/taslak-kare.svg" alt="Top Katlama video karesinin tasarım taslağı: beyaz çember, dönen mavi kanatlar ve renkli toplar" width="250" align="right">
 
