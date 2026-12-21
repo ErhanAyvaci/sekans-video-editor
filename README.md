@@ -1,11 +1,16 @@
-# Fizik Video Stüdyosu
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/sekans-logo-koyu-zemin.svg">
+    <img src="assets/brand/sekans-logo-acik-zemin.svg" alt="Sekans" width="420">
+  </picture>
+</h1>
 
-Fizik simülasyonlarından paylaşıma hazır dikey video (Shorts, Reels, TikTok) üreten Windows masaüstü uygulaması. Rust ile yazılıyor, internet gerektirmeden bilgisayarında çalışıyor.
+**Sekans**, fizik simülasyonlarından paylaşıma hazır dikey video (Shorts, Reels, TikTok) üreten Windows masaüstü uygulaması. Rust ile yazılıyor, internet gerektirmeden bilgisayarında çalışıyor.
 
 Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. Hedef bu.
 
 > [!IMPORTANT]
-> **Proje geliştirmenin başında (Aşama 0: iskelet).** Uygulama şu an yalnızca boş bir pencere açıyor, henüz video üretmiyor. Güncel durum için [yol haritasına](#yol-haritası) bak.
+> **Proje geliştirmenin başında (Aşama 0: iskelet).** Oyun ve video üretimi henüz uygulamada yok, şu an temel parçalar deneniyor. Güncel durum için [yol haritasına](#yol-haritası) bak.
 
 <p align="center">
   <img src="assets/readme/taslak-arayuz.svg" alt="Uygulama arayüzünün tasarım taslağı: solda ayarlar, sağda dikey önizleme, altta Video Üret düğmesi" width="860">
@@ -34,6 +39,7 @@ Beyaz bir çemberin içinde kanatlar döner. Oyun tek topla başlar ve dış duv
 - **Yerçekimi ve kanatlar:** yerçekimi topları aşağı çeker, dönen kanatlar yukarı savurur
 - **Otomatik küçülme:** toplar çoğaldıkça küçülür, böylece hepsi çembere sığar
 - **Final:** ağır çekim, topların dışarı patlaması ve sonuç yazısı
+- **Neon görünüm:** çember, kanatlar ve toplar yanan neon tüpler gibi parlar
 - **Ses:** çarpmalar uyumlu notalar çalar, top sayısı arttıkça nota yükselir
 
 Top sayısı, hedef, yerçekimi, zıplama, kol sayısı, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir olacak.
@@ -116,7 +122,7 @@ flowchart LR
 
 ```text
 video-editor/
-├─ assets/        fontlar ve README görselleri
+├─ assets/        marka dosyaları, fontlar ve README görselleri
 ├─ presets/       hazır şablonlar (JSON)
 └─ crates/
    ├─ config/     ayarlar, doğrulama, şablonlar
@@ -194,8 +200,10 @@ flowchart TD
 - [x] Depo ve çalışma düzeni
 - [x] Rust workspace, 7 parça ve boş pencere
 - [ ] Ekran dışı çizim denemesi: PNG kaydı ve arayüzde gösterim
-- [ ] FFmpeg denemesi: 120 kareden MP4 ve AMD kodlayıcı testi
+- [x] FFmpeg denemesi: 120 kareden MP4 ve AMD kodlayıcı testi
+- [ ] Sekans markası: uygulama adı, logo ve simge
+- [ ] Ses denemesi: doğal tınılı nota örnekleri
 
 ## Lisans
 
-Henüz bir lisans seçilmedi. Lisans eklenene kadar tüm hakları saklıdır.
+Henüz bir lisans seçilmedi. Lisans eklenene kadar tüm hakları saklıdır. Sekans adı ve logosu da buna dahildir.

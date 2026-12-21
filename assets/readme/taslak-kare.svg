@@ -1,54 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920" role="img" aria-label="Top Katlama video karesi, tasarım taslağı">
-<defs>
-<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920" role="img" aria-label="Top Katlama video karesi, neon tasarım taslağı">
+<defs><filter id="b6" filterUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1920"><feGaussianBlur stdDeviation="6"/></filter><filter id="b18" filterUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1920"><feGaussianBlur stdDeviation="18"/></filter><filter id="b50" filterUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1920"><feGaussianBlur stdDeviation="50"/></filter><radialGradient id="ball-b"><stop offset="0" stop-color="#fff"/><stop offset=".32" stop-color="#fff" stop-opacity=".92"/><stop offset=".62" stop-color="#3D7BFF"/><stop offset="1" stop-color="#3D7BFF"/></radialGradient><radialGradient id="halo-b"><stop offset="0" stop-color="#3D7BFF" stop-opacity=".75"/><stop offset=".35" stop-color="#3D7BFF" stop-opacity=".28"/><stop offset=".7" stop-color="#3D7BFF" stop-opacity=".07"/><stop offset="1" stop-color="#3D7BFF" stop-opacity="0"/></radialGradient><radialGradient id="ball-o"><stop offset="0" stop-color="#fff"/><stop offset=".32" stop-color="#fff" stop-opacity=".92"/><stop offset=".62" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D"/></radialGradient><radialGradient id="halo-o"><stop offset="0" stop-color="#FF6A3D" stop-opacity=".75"/><stop offset=".35" stop-color="#FF6A3D" stop-opacity=".28"/><stop offset=".7" stop-color="#FF6A3D" stop-opacity=".07"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></radialGradient><radialGradient id="ball-y"><stop offset="0" stop-color="#fff"/><stop offset=".32" stop-color="#fff" stop-opacity=".92"/><stop offset=".62" stop-color="#FFC531"/><stop offset="1" stop-color="#FFC531"/></radialGradient><radialGradient id="halo-y"><stop offset="0" stop-color="#FFC531" stop-opacity=".75"/><stop offset=".35" stop-color="#FFC531" stop-opacity=".28"/><stop offset=".7" stop-color="#FFC531" stop-opacity=".07"/><stop offset="1" stop-color="#FFC531" stop-opacity="0"/></radialGradient><radialGradient id="ball-g"><stop offset="0" stop-color="#fff"/><stop offset=".32" stop-color="#fff" stop-opacity=".92"/><stop offset=".62" stop-color="#35E0A1"/><stop offset="1" stop-color="#35E0A1"/></radialGradient><radialGradient id="halo-g"><stop offset="0" stop-color="#35E0A1" stop-opacity=".75"/><stop offset=".35" stop-color="#35E0A1" stop-opacity=".28"/><stop offset=".7" stop-color="#35E0A1" stop-opacity=".07"/><stop offset="1" stop-color="#35E0A1" stop-opacity="0"/></radialGradient>
+<radialGradient id="room" gradientUnits="userSpaceOnUse" cx="540" cy="800" r="980"><stop offset="0" stop-color="#101a38"/><stop offset=".45" stop-color="#080c1a"/><stop offset="1" stop-color="#020308"/></radialGradient>
+<circle id="ring" cx="540" cy="800" r="400" fill="none"/>
+<path id="blades" d="M540 800L820.1 875.1M540 800L615.1 1080.1M540 800L334.9 1005.1M540 800L259.9 724.9M540 800L464.9 519.9M540 800L745.1 594.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 </defs>
-<rect width="1080" height="1920" fill="#000"/>
-<text x="540" y="240" fill="#ffd23f" font-size="72" font-weight="800" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">1000 topa ulaşabilir mi?</text>
-<text x="540" y="330" fill="#fff" font-size="44" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Her çarpma yeni bir top ekler</text>
-<circle cx="540" cy="800" r="400" fill="none" stroke="#fff" stroke-width="8"/>
-<g filter="url(#glow)">
-<line x1="540" y1="800" x2="820.1" y2="875.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<line x1="540" y1="800" x2="615.1" y2="1080.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<line x1="540" y1="800" x2="334.9" y2="1005.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<line x1="540" y1="800" x2="259.9" y2="724.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<line x1="540" y1="800" x2="464.9" y2="519.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<line x1="540" y1="800" x2="745.1" y2="594.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
-<circle cx="540" cy="800" r="24" fill="#ff3b3b"/></g>
-<circle cx="197.9" cy="828.7" r="18" fill="#ffd23f"/>
-<circle cx="486.9" cy="455.9" r="18" fill="#ff8c2b"/>
-<circle cx="479.6" cy="1061.5" r="18" fill="#ff4b4b"/>
-<circle cx="684.3" cy="742.1" r="18" fill="#4cd964"/>
-<circle cx="775.5" cy="959.2" r="18" fill="#ffd23f"/>
-<circle cx="261.6" cy="791.2" r="18" fill="#ff8c2b"/>
-<circle cx="674.6" cy="1011.7" r="18" fill="#ff4b4b"/>
-<circle cx="615.5" cy="863.9" r="18" fill="#4cd964"/>
-<circle cx="579.6" cy="1106.7" r="18" fill="#ffd23f"/>
-<circle cx="427.0" cy="1107.4" r="18" fill="#ff8c2b"/>
-<circle cx="453.9" cy="719.2" r="18" fill="#ff4b4b"/>
-<circle cx="647.4" cy="449.8" r="18" fill="#4cd964"/>
-<circle cx="221.2" cy="690.9" r="18" fill="#ffd23f"/>
-<circle cx="341.8" cy="677.9" r="18" fill="#ff8c2b"/>
-<circle cx="900.8" cy="822.6" r="18" fill="#ff4b4b"/>
-<circle cx="554.1" cy="684.5" r="18" fill="#4cd964"/>
-<circle cx="431.7" cy="576.4" r="18" fill="#ffd23f"/>
-<circle cx="668.5" cy="1127.8" r="18" fill="#ff8c2b"/>
-<circle cx="740.1" cy="782.4" r="18" fill="#ff4b4b"/>
-<circle cx="578.9" cy="504.8" r="18" fill="#4cd964"/>
-<circle cx="800.9" cy="568.8" r="18" fill="#ffd23f"/>
-<circle cx="588.2" cy="598.8" r="18" fill="#ff8c2b"/>
-<circle cx="522.4" cy="1153.2" r="18" fill="#ff4b4b"/>
-<circle cx="587.6" cy="1154.6" r="18" fill="#4cd964"/>
-<circle cx="263.6" cy="972.9" r="18" fill="#ffd23f"/>
-<circle cx="223.8" cy="612.5" r="18" fill="#ff8c2b"/>
-<circle cx="477.8" cy="1129.1" r="18" fill="#ff4b4b"/>
-<circle cx="384.0" cy="1007.6" r="18" fill="#4cd964"/>
-<circle cx="795.1" cy="745.7" r="18" fill="#ffd23f"/>
-<circle cx="463.8" cy="678.0" r="18" fill="#ff8c2b"/>
-<circle cx="344.5" cy="530.6" r="18" fill="#ff4b4b"/>
-<circle cx="365.5" cy="593.8" r="18" fill="#4cd964"/>
-<circle cx="387.6" cy="685.3" r="18" fill="#ffd23f"/>
-<circle cx="300.8" cy="803.8" r="18" fill="#ff8c2b"/>
-<text x="540" y="1306" fill="#fff" font-size="60" font-weight="700" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Toplar: 34</text>
-<rect x="190" y="1376" width="700" height="28" rx="14" fill="#2a2a2a"/>
-<rect x="190" y="1376" width="28" height="28" rx="14" fill="#ffd23f"/>
+<rect width="1080" height="1920" fill="url(#room)"/>
+<use href="#ring" stroke="#5b8dff" stroke-width="41.6" opacity="0.55" filter="url(#b50)"/><use href="#ring" stroke="#5b8dff" stroke-width="25.6" opacity=".75" filter="url(#b18)"/><use href="#ring" stroke="#5b8dff" stroke-width="16" filter="url(#b6)"/><use href="#ring" stroke="#a9c6ff" stroke-width="12.8"/><use href="#ring" stroke="#ffffff" stroke-width="6"/>
+<use href="#blades" stroke="#3D7BFF" stroke-width="46.800000000000004" opacity="0.55" filter="url(#b50)"/><use href="#blades" stroke="#3D7BFF" stroke-width="28.8" opacity=".75" filter="url(#b18)"/><use href="#blades" stroke="#3D7BFF" stroke-width="18" filter="url(#b6)"/><use href="#blades" stroke="#6f9dff" stroke-width="14.4"/><use href="#blades" stroke="#eaf1ff" stroke-width="7"/>
+<g style="mix-blend-mode:screen"><circle cx="197.9" cy="828.7" r="58" fill="url(#halo-y)"/><circle cx="486.9" cy="455.9" r="58" fill="url(#halo-o)"/><circle cx="479.6" cy="1061.5" r="58" fill="url(#halo-b)"/><circle cx="684.3" cy="742.1" r="58" fill="url(#halo-g)"/><circle cx="775.5" cy="959.2" r="58" fill="url(#halo-y)"/><circle cx="261.6" cy="791.2" r="58" fill="url(#halo-o)"/><circle cx="674.6" cy="1011.7" r="58" fill="url(#halo-b)"/><circle cx="615.5" cy="863.9" r="58" fill="url(#halo-g)"/><circle cx="579.6" cy="1106.7" r="58" fill="url(#halo-y)"/><circle cx="427.0" cy="1107.4" r="58" fill="url(#halo-o)"/><circle cx="453.9" cy="719.2" r="58" fill="url(#halo-b)"/><circle cx="221.2" cy="690.9" r="58" fill="url(#halo-g)"/><circle cx="341.8" cy="677.9" r="58" fill="url(#halo-y)"/><circle cx="900.8" cy="822.6" r="58" fill="url(#halo-o)"/><circle cx="554.1" cy="684.5" r="58" fill="url(#halo-b)"/><circle cx="431.7" cy="576.4" r="58" fill="url(#halo-g)"/><circle cx="668.5" cy="1127.8" r="58" fill="url(#halo-y)"/><circle cx="740.1" cy="782.4" r="58" fill="url(#halo-o)"/><circle cx="578.9" cy="504.8" r="58" fill="url(#halo-b)"/><circle cx="800.9" cy="568.8" r="58" fill="url(#halo-g)"/><circle cx="588.2" cy="598.8" r="58" fill="url(#halo-y)"/><circle cx="522.4" cy="1153.2" r="58" fill="url(#halo-o)"/><circle cx="587.6" cy="1154.6" r="58" fill="url(#halo-b)"/><circle cx="263.6" cy="972.9" r="58" fill="url(#halo-g)"/><circle cx="477.8" cy="1129.1" r="58" fill="url(#halo-y)"/><circle cx="384.0" cy="1007.6" r="58" fill="url(#halo-o)"/><circle cx="795.1" cy="745.7" r="58" fill="url(#halo-b)"/><circle cx="463.8" cy="678.0" r="58" fill="url(#halo-g)"/><circle cx="344.5" cy="530.6" r="58" fill="url(#halo-y)"/><circle cx="365.5" cy="593.8" r="58" fill="url(#halo-o)"/><circle cx="387.6" cy="685.3" r="58" fill="url(#halo-b)"/><circle cx="326.2" cy="868.5" r="58" fill="url(#halo-g)"/><circle cx="740.4" cy="926.0" r="58" fill="url(#halo-y)"/><circle cx="843.3" cy="711.6" r="58" fill="url(#halo-o)"/></g><circle cx="197.9" cy="828.7" r="18" fill="url(#ball-y)"/><circle cx="486.9" cy="455.9" r="18" fill="url(#ball-o)"/><circle cx="479.6" cy="1061.5" r="18" fill="url(#ball-b)"/><circle cx="684.3" cy="742.1" r="18" fill="url(#ball-g)"/><circle cx="775.5" cy="959.2" r="18" fill="url(#ball-y)"/><circle cx="261.6" cy="791.2" r="18" fill="url(#ball-o)"/><circle cx="674.6" cy="1011.7" r="18" fill="url(#ball-b)"/><circle cx="615.5" cy="863.9" r="18" fill="url(#ball-g)"/><circle cx="579.6" cy="1106.7" r="18" fill="url(#ball-y)"/><circle cx="427.0" cy="1107.4" r="18" fill="url(#ball-o)"/><circle cx="453.9" cy="719.2" r="18" fill="url(#ball-b)"/><circle cx="221.2" cy="690.9" r="18" fill="url(#ball-g)"/><circle cx="341.8" cy="677.9" r="18" fill="url(#ball-y)"/><circle cx="900.8" cy="822.6" r="18" fill="url(#ball-o)"/><circle cx="554.1" cy="684.5" r="18" fill="url(#ball-b)"/><circle cx="431.7" cy="576.4" r="18" fill="url(#ball-g)"/><circle cx="668.5" cy="1127.8" r="18" fill="url(#ball-y)"/><circle cx="740.1" cy="782.4" r="18" fill="url(#ball-o)"/><circle cx="578.9" cy="504.8" r="18" fill="url(#ball-b)"/><circle cx="800.9" cy="568.8" r="18" fill="url(#ball-g)"/><circle cx="588.2" cy="598.8" r="18" fill="url(#ball-y)"/><circle cx="522.4" cy="1153.2" r="18" fill="url(#ball-o)"/><circle cx="587.6" cy="1154.6" r="18" fill="url(#ball-b)"/><circle cx="263.6" cy="972.9" r="18" fill="url(#ball-g)"/><circle cx="477.8" cy="1129.1" r="18" fill="url(#ball-y)"/><circle cx="384.0" cy="1007.6" r="18" fill="url(#ball-o)"/><circle cx="795.1" cy="745.7" r="18" fill="url(#ball-b)"/><circle cx="463.8" cy="678.0" r="18" fill="url(#ball-g)"/><circle cx="344.5" cy="530.6" r="18" fill="url(#ball-y)"/><circle cx="365.5" cy="593.8" r="18" fill="url(#ball-o)"/><circle cx="387.6" cy="685.3" r="18" fill="url(#ball-b)"/><circle cx="326.2" cy="868.5" r="18" fill="url(#ball-g)"/><circle cx="740.4" cy="926.0" r="18" fill="url(#ball-y)"/><circle cx="843.3" cy="711.6" r="18" fill="url(#ball-o)"/>
+<circle cx="540" cy="800" r="120" fill="url(#halo-o)"/><circle cx="540" cy="800" r="28" fill="url(#ball-o)"/>
+<text x="540" y="240" font-size="72" font-weight="800" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#FFC531" opacity=".7" filter="url(#b18)">1000 topa ulaşabilir mi?</text><text x="540" y="240" font-size="72" font-weight="800" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#ffe08a">1000 topa ulaşabilir mi?</text>
+<text x="540" y="330" font-size="44" font-weight="400" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#3D7BFF" opacity=".7" filter="url(#b18)">Her çarpma yeni bir top ekler</text><text x="540" y="330" font-size="44" font-weight="400" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#ffffff">Her çarpma yeni bir top ekler</text>
+<text x="540" y="1306" font-size="60" font-weight="700" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#3D7BFF" opacity=".7" filter="url(#b18)">Toplar: 34</text><text x="540" y="1306" font-size="60" font-weight="700" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif" fill="#ffffff">Toplar: 34</text>
+<rect x="190" y="1376" width="700" height="28" rx="14" fill="#10162a" stroke="#2c3a66" stroke-width="2"/>
+<rect x="190" y="1376" width="34" height="28" rx="14" fill="#FFC531" filter="url(#b18)"/><rect x="190" y="1376" width="34" height="28" rx="14" fill="#ffe08a"/>
 </svg>
