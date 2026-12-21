@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use serde::Serialize;
 
-use crate::{SCHEMA_VERSION, SpawnRule, Timbre, limits};
+use crate::{Look, SCHEMA_VERSION, SpawnRule, Timbre, limits};
 
 /// Identifies one setting, for example to highlight it in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub enum Field {
     BladeSpeed,
     BladeThickness,
     TimeLimit,
+    Look,
     Texts,
     Title,
     Subtitle,
@@ -53,7 +54,7 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -73,6 +74,7 @@ impl Field {
         Self::BladeSpeed,
         Self::BladeThickness,
         Self::TimeLimit,
+        Self::Look,
         Self::Texts,
         Self::Title,
         Self::Subtitle,
@@ -172,6 +174,7 @@ impl Field {
                 "Süre sınırı",
                 Number(limits::TIME_LIMIT, "saniye"),
             ),
+            Self::Look => ("look", "Görünüm", Choice(json_names(&Look::ALL))),
             Self::Texts => ("texts", "Yazılar", Group),
             Self::Title => ("texts.title", "Üst başlık", Text),
             Self::Subtitle => ("texts.subtitle", "Alt başlık", Text),

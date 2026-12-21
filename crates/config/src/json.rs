@@ -216,7 +216,7 @@ fn shorten(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
-        BallMultiplierConfig, GameConfig, SoundConfig, SpawnRule, TextConfig, Timbre, limits,
+        BallMultiplierConfig, GameConfig, Look, SoundConfig, SpawnRule, TextConfig, Timbre, limits,
     };
 
     fn error(text: &str) -> ConfigError {
@@ -268,6 +268,7 @@ mod tests {
                 blade_thickness: 33.3,
                 time_limit: 61.7,
             }),
+            look: Look::Normal,
             texts: TextConfig {
                 title: "ğüşıöç İĞÜŞÖÇ \"tırnak\" \\ 🎱".to_owned(),
                 subtitle: String::new(),
@@ -298,6 +299,12 @@ mod tests {
             config.sound.timbre = timbre;
             round_trip(&config);
         }
+        for look in Look::ALL {
+            round_trip(&ProjectConfig {
+                look,
+                ..Default::default()
+            });
+        }
         for spawn_rule in SpawnRule::ALL {
             round_trip(&ProjectConfig {
                 mode: GameConfig::BallMultiplier(BallMultiplierConfig {
@@ -324,6 +331,7 @@ mod tests {
     fn missing_settings_get_their_defaults() {
         let config = ProjectConfig::from_json(r#"{"schema_version": 1}"#);
         assert_eq!(config, Ok(ProjectConfig::default()));
+        assert_eq!(config.unwrap().look, Look::Neon);
 
         let config = ProjectConfig::from_json(
             r#"{"schema_version": 1, "mode": {"ball_multiplier": {"goal": 500}}, "texts": {}}"#,
@@ -449,6 +457,13 @@ mod tests {
                 &ball_error(&format!("\"spawn_rule\": {value}")),
                 Field::SpawnRule,
                 &format!("{message}{value}."),
+            );
+        }
+        for value in [r#""retro""#, r#""Neon""#, "1", "null"] {
+            assert_wrong_type(
+                &error(&format!(r#"{{"schema_version": 1, "look": {value}}}"#)),
+                Field::Look,
+                &format!("“Görünüm” şunlardan biri olmalı: neon, normal; girilen değer: {value}."),
             );
         }
         for value in [r#""ball_multiplier""#, r#"{"pong":{}}"#, "{}", "3", "null"] {

@@ -12,7 +12,8 @@ mod validate;
 pub use field::Field;
 pub use json::ConfigError;
 pub use model::{
-    BallMultiplierConfig, GameConfig, ProjectConfig, SoundConfig, SpawnRule, TextConfig, Timbre,
+    BallMultiplierConfig, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule, TextConfig,
+    Timbre,
 };
 pub use validate::FieldError;
 

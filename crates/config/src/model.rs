@@ -16,6 +16,8 @@ pub struct ProjectConfig {
     /// Same version, config and seed give the same video.
     pub seed: u64,
     pub mode: GameConfig,
+    /// Changes only how the video is drawn, never what happens in it.
+    pub look: Look,
     pub texts: TextConfig,
     pub sound: SoundConfig,
 }
@@ -27,6 +29,7 @@ impl Default for ProjectConfig {
             app_version: APP_VERSION.to_owned(),
             seed: 1,
             mode: GameConfig::default(),
+            look: Look::Neon,
             texts: TextConfig::default(),
             sound: SoundConfig::default(),
         }
@@ -119,6 +122,20 @@ impl SpawnRule {
         Self::PlusThree,
         Self::DoubleTotal,
     ];
+}
+
+/// Style in which every game is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// Glowing neon tubes.
+    Neon,
+    /// Clean flat colors without any glow.
+    Normal,
+}
+
+impl Look {
+    pub const ALL: [Self; 2] = [Self::Neon, Self::Normal];
 }
 
 /// Texts drawn on the video. An empty text is not drawn.
