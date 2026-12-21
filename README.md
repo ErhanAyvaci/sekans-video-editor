@@ -81,8 +81,8 @@ Henüz hazır bir `.exe` yayımlanmadı. Denemek için kaynaktan derlemek gereki
 2. Projeyi indir ve çalıştır:
 
    ```powershell
-   git clone https://github.com/ErhanAyvaci/video-editor.git
-   cd video-editor
+   git clone https://github.com/ErhanAyvaci/sekans-video-editor.git
+   cd sekans-video-editor
    cargo run --release -p fvs-app
    ```
 
@@ -121,7 +121,7 @@ flowchart LR
 ## Proje yapısı
 
 ```text
-video-editor/
+sekans-video-editor/
 ├─ assets/        marka dosyaları, fontlar ve README görselleri
 ├─ presets/       hazır şablonlar (JSON)
 └─ crates/
