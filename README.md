@@ -60,16 +60,16 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 
 ## Top Katlama: ilk oyun
 
-<img src="assets/readme/taslak-kare.svg" alt="Top Katlama video karesinin tasarım taslağı: beyaz çember, dönen mavi kanatlar ve renkli toplar" width="250" align="right">
+<img src="assets/readme/taslak-kare.svg" alt="Top Katlama video karesinin tasarım taslağı: beyaz çember, dönen mavi kollar ve renkli toplar" width="250" align="right">
 
-Beyaz bir çemberin içinde kanatlar döner. Oyun tek topla başlar ve dış duvara her geçerli çarpma yeni toplar ekler. Soru basit: süre bitmeden 1000 topa ulaşabilir mi?
+Beyaz bir çemberin içinde kollar döner. Oyun tek topla başlar ve dış duvara her geçerli çarpma yeni toplar ekler. Soru basit: süre bitmeden 1000 topa ulaşabilir mi?
 
 - **Çoğalma kuralı:** çarpma başına +1, +2, +3 ya da ekrandaki toplamı ikiye katlama
-- **Yerçekimi ve kanatlar:** yerçekimi topları aşağı çeker, dönen kanatlar yukarı savurur
+- **Yerçekimi ve kollar:** yerçekimi topları aşağı çeker, dönen kollar yukarı savurur
 - **Sabit top boyutu:** boyutu sen seçersin, uygulama o boyutta kaç topun sığdığını söyler
 - **Kol hareketi:** dönen kollar ya da topları sıkıştırıp çoğaltan makas ve pres
 - **Final:** ağır çekim, topların dışarı patlaması ve sonuç yazısı
-- **Neon görünüm:** çember, kanatlar ve toplar yanan neon tüpler gibi parlar
+- **Neon görünüm:** çember, kollar ve toplar yanan neon tüpler gibi parlar
 - **Ses:** çarpmalar uyumlu notalar çalar, top sayısı arttıkça nota yükselir
 
 Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir olacak.
@@ -136,7 +136,7 @@ flowchart LR
 **Temel kararlar**
 
 - **Sabit adımlı fizik:** Simülasyon saniyede 240 veya 480 adımla ilerler, bilgisayarın hızından etkilenmez. Önizleme yavaşlarsa çizim atlanır, fizik adımı atlanmaz.
-- **Kendi fizik çözücümüz:** Top Katlama'da yalnızca daireler ve kanatlar var. Çemberin içi doğrudan formülle hesaplandığı için topların duvardan sızması önlenir.
+- **Kendi fizik çözücümüz:** Top Katlama'da yalnızca daireler ve kollar var. Çemberin içi doğrudan formülle hesaplandığı için topların duvardan sızması önlenir.
 - **Tek çizim hattı:** Önizleme de video da aynı ekran dışı görüntüden beslenir.
 - **FFmpeg ayrı süreçtir:** Kareler ona doğrudan aktarılır, diske binlerce resim yazılmaz.
 
