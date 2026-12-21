@@ -10,7 +10,7 @@
 Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. Hedef bu.
 
 > [!IMPORTANT]
-> **Proje geliştirmenin başında (Aşama 0 tamamlandı, sırada ilk oyun var).** Oyun ve video üretimi henüz uygulamada yok, şimdiye kadar temel parçalar kuruldu ve denendi. Güncel durum için [yol haritasına](#yol-haritası) bak.
+> **Proje geliştirmenin başında (Aşama 0 tamamlandı, ilk oyun yapılıyor).** Oyun ve video üretimi henüz uygulamada yok, şimdiye kadar temel parçalar kuruldu ve denendi. Güncel durum için [yol haritasına](#yol-haritası) bak.
 
 <p align="center">
   <img src="assets/readme/taslak-arayuz.svg" alt="Uygulama arayüzünün tasarım taslağı: solda ayarlar, sağda dikey önizleme, altta Video Üret düğmesi" width="860">
@@ -20,14 +20,43 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 
 ## İçindekiler
 
+- [Yol haritası](#yol-haritası)
 - [Top Katlama: ilk oyun](#top-katlama-ilk-oyun)
 - [Planlanan özellikler](#planlanan-özellikler)
 - [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
 - [Nasıl çalışıyor?](#nasıl-çalışıyor)
 - [Proje yapısı](#proje-yapısı)
 - [Geliştirme sistemi: yapay zekâ ajanları](#geliştirme-sistemi-yapay-zekâ-ajanları)
-- [Yol haritası](#yol-haritası)
 - [Lisans](#lisans)
+
+## Yol haritası
+
+| Aşama | İçerik | Durum |
+|---|---|---|
+| 0 | İskelet ve risk denemeleri | ✅ Tamamlandı |
+| 1 | Top Katlama ve ilk MP4 | 🔨 Yapılıyor |
+| 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | Planlandı |
+| 3 | Üretim araçları: sonuç avcısı, özel toplar, temalar, toplu üretim | Planlandı |
+| 4 | Bölge savaşı, silahlı toplar, taş-kağıt-makas, bayrak yarışı, sarkaçlar | Planlandı |
+| 5 | Marble yarışı, Plinko, labirent, domino, kule yıkma ve deneysel modlar | Planlandı |
+| 6 | Türkçe seslendirme ve paylaşım paketi | Planlandı |
+
+**Şu anki hali**
+
+<p align="center">
+  <img src="assets/readme/uygulama-penceresi.png" alt="Sekans penceresi: solda logo, sağda dikey önizlemede renkli dairelerden oluşan test karesi" width="720">
+  <br>
+  <em>Gerçek ekran görüntüsü. Önizlemede şimdilik ekran kartında çizilen bir test karesi var.</em>
+</p>
+
+**Aşama 0 ayrıntısı**
+
+- [x] Depo ve çalışma düzeni
+- [x] Rust workspace, 7 parça ve boş pencere
+- [x] Ekran dışı çizim denemesi: PNG kaydı ve arayüzde gösterim
+- [x] FFmpeg denemesi: 120 kareden MP4 ve AMD kodlayıcı testi
+- [x] Sekans markası: uygulama adı, logo ve simge
+- [x] Ses denemesi: marimba, cam/çan, neon pluck ve kalimba tınıları
 
 ## Top Katlama: ilk oyun
 
@@ -182,35 +211,6 @@ flowchart TD
 4. Aynı anda en fazla iki ajan kod yazar ve farklı parçalar üzerinde çalışır.
 5. Aynı sorun üç denemede çözülmezse iş durur ve proje sahibine sorulur.
 6. Bir aşama bitmeden sonrakine geçilmez. Riskli konular önce küçük bir denemeyle sınanır.
-
-## Yol haritası
-
-| Aşama | İçerik | Durum |
-|---|---|---|
-| 0 | İskelet ve risk denemeleri | ✅ Tamamlandı |
-| 1 | Top Katlama ve ilk MP4 | Sırada |
-| 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | Planlandı |
-| 3 | Üretim araçları: sonuç avcısı, özel toplar, temalar, toplu üretim | Planlandı |
-| 4 | Bölge savaşı, silahlı toplar, taş-kağıt-makas, bayrak yarışı, sarkaçlar | Planlandı |
-| 5 | Marble yarışı, Plinko, labirent, domino, kule yıkma ve deneysel modlar | Planlandı |
-| 6 | Türkçe seslendirme ve paylaşım paketi | Planlandı |
-
-**Şu anki hali**
-
-<p align="center">
-  <img src="assets/readme/uygulama-penceresi.png" alt="Sekans penceresi: solda logo, sağda dikey önizlemede renkli dairelerden oluşan test karesi" width="720">
-  <br>
-  <em>Gerçek ekran görüntüsü. Önizlemede şimdilik ekran kartında çizilen bir test karesi var.</em>
-</p>
-
-**Aşama 0 ayrıntısı**
-
-- [x] Depo ve çalışma düzeni
-- [x] Rust workspace, 7 parça ve boş pencere
-- [x] Ekran dışı çizim denemesi: PNG kaydı ve arayüzde gösterim
-- [x] FFmpeg denemesi: 120 kareden MP4 ve AMD kodlayıcı testi
-- [x] Sekans markası: uygulama adı, logo ve simge
-- [x] Ses denemesi: marimba, cam/çan, neon pluck ve kalimba tınıları
 
 ## Lisans
 
