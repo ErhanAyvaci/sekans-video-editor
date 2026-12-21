@@ -1,0 +1,349 @@
+//! Rules of "Top Katlama", seen from the outside: only the events and the pictures count.
+
+mod games;
+
+use games::{Record, change, play};
+use sekans_config::{BladeMotion, Field, ProjectConfig, SpawnRule, limits};
+use sekans_sim::{Arena, EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
+
+const FINALE_FRAMES: u64 = (FINALE_DURATION * 60.0) as u64;
+
+#[test]
+fn the_config_knows_the_right_circle() {
+    assert_eq!(limits::ARENA_RADIUS, Arena::STANDARD.radius);
+}
+
+#[test]
+fn a_wrong_config_is_an_error() {
+    let config = change(1, |game| game.ball_radius = f32::NAN);
+    let errors = Simulation::from_config(&config).err().unwrap();
+    assert_eq!(errors[0].field, Field::BallRadius);
+    assert!(Simulation::from_config(&ProjectConfig::default()).is_ok());
+}
+
+#[test]
+fn the_same_config_gives_the_same_video() {
+    for motion in BladeMotion::ALL {
+        for spawn_rule in SpawnRule::ALL {
+            let config = |seed| {
+                change(seed, |game| {
+                    game.blade_motion = motion;
+                    game.spawn_rule = spawn_rule;
+                    game.goal = 300;
+                    game.time_limit = 12.0;
+                })
+            };
+            let first = play(&config(5));
+            assert_eq!(first, play(&config(5)), "{motion:?}, {spawn_rule:?}");
+            assert_ne!(first.digest, play(&config(6)).digest);
+        }
+    }
+}
+
+#[test]
+fn settings_of_other_motions_do_not_matter() {
+    for motion in BladeMotion::ALL {
+        let plain = change(3, |game| {
+            game.blade_motion = motion;
+            game.time_limit = 6.0;
+        });
+        let mut odd = plain.clone();
+        let game = games::game(&mut odd);
+        if motion == BladeMotion::Spin {
+            game.squeeze_duration = -7.0;
+        } else {
+            game.blade_count = 4_000_000_000;
+            game.blade_speed = 1e30;
+        }
+        assert_eq!(play(&plain), play(&odd), "{motion:?}");
+    }
+}
+
+#[test]
+fn the_default_goal_is_within_reach() {
+    let reached = (26..=27).filter(|&seed| {
+        let record = play(&change(seed, |_| {}));
+        record.outcome == Outcome::GoalReached && record.count == 1000
+    });
+    assert!(reached.count() >= 1);
+}
+
+#[test]
+fn reaching_the_goal_ends_the_game() {
+    for spawn_rule in SpawnRule::ALL {
+        let record = play(&change(2, |game| {
+            game.spawn_rule = spawn_rule;
+            game.goal = 200;
+            game.max_balls = 200;
+        }));
+        assert_eq!(record.outcome, Outcome::GoalReached);
+        // Not one more, although the last hits may ask for several.
+        assert_eq!((record.count, record.most_balls), (200, 200));
+        let goal = record.only(EventKind::Goal);
+        let finale = record.only(EventKind::Finale);
+        assert_eq!(goal.event.tick, finale.event.tick);
+        assert_eq!(finale.event.count, 200);
+        // The frame of the goal is completed first.
+        let finale_frame = (finale.video_time * 60.0 - 1e-6).ceil() as u64;
+        assert_eq!(record.finale_frame, finale_frame);
+        assert_eq!(record.frames, finale_frame + FINALE_FRAMES);
+    }
+}
+
+#[test]
+fn the_end_of_the_time_ends_the_game() {
+    for time_limit in [5.0, 7.3] {
+        let record = play(&change(1, |game| game.time_limit = time_limit));
+        assert_eq!(record.outcome, Outcome::TimeUp);
+        assert!((1..1000).contains(&record.count));
+        assert!(record.times(EventKind::Goal).is_empty());
+        let finale = record.only(EventKind::Finale);
+        assert!((finale.video_time - f64::from(time_limit)).abs() < 1e-5);
+        let playing = (time_limit * 60.0).round() as u64;
+        assert_eq!(record.finale_frame, playing);
+        assert_eq!(record.frames, playing + FINALE_FRAMES);
+    }
+}
+
+#[test]
+fn nothing_multiplies_during_the_finale() {
+    let record = play(&change(2, |game| game.goal = 300));
+    let finale = record.only(EventKind::Finale);
+    let after: Vec<_> = record
+        .events
+        .iter()
+        .filter(|timed| timed.event.tick > finale.event.tick)
+        .collect();
+    assert!(after.iter().all(|timed| timed.event.count == 300));
+    assert!(
+        after
+            .iter()
+            .all(|timed| timed.event.kind != EventKind::Spawn)
+    );
+    // The balls still move, until they burst one second later.
+    assert!(
+        after
+            .iter()
+            .any(|timed| timed.event.kind == EventKind::WallHit)
+    );
+    let burst = record.only(EventKind::Burst);
+    let start = record.finale_frame as f64 / 60.0 + 1.0;
+    assert!(burst.video_time > start && burst.video_time <= start + 1.0 / 60.0);
+    assert_eq!(after.last().unwrap().event.kind, EventKind::Burst);
+}
+
+#[test]
+fn the_balls_burst_out_of_the_picture() {
+    // A slow limit for the game must not hold them back.
+    for (max_speed, gravity) in [(1600.0, 900.0), (200.0, 900.0), (2500.0, 0.0)] {
+        let config = change(2, |game| {
+            game.max_speed = max_speed;
+            game.gravity = gravity;
+            game.spawn_rule = SpawnRule::DoubleTotal;
+            game.goal = 300;
+            game.time_limit = 20.0;
+        });
+        let mut simulation = Simulation::from_config(&config).unwrap();
+        let mut snapshot = Snapshot::default();
+        let mut events = Vec::new();
+        let mut overlaps = Vec::new();
+        while !simulation.is_finished() {
+            simulation.advance_frame(&mut events);
+            simulation.snapshot(&mut snapshot);
+            if snapshot.finale.is_some_and(|finale| finale.elapsed > 1.0) {
+                overlaps.push(games::overlapping_pairs(&snapshot));
+            }
+        }
+        let balls = snapshot.balls.len();
+        let seen = snapshot
+            .balls
+            .iter()
+            .filter(|ball| {
+                let [x, y] = ball.center;
+                (0.0..1080.0).contains(&x) && (0.0..1920.0).contains(&y)
+            })
+            .count();
+        assert!(seen * 10 <= balls, "{seen} of {balls} are left");
+        // They fly apart instead of through each other.
+        let most = overlaps.iter().skip(12).max().unwrap();
+        assert!(*most * 20 <= balls, "{overlaps:?} of {balls} overlap");
+    }
+}
+
+#[test]
+fn a_ball_that_lies_at_the_wall_does_not_multiply() {
+    let record = play(&change(1, |game| {
+        game.bounce = 0.0;
+        game.min_impact_speed = 0.0;
+        game.ball_cooldown = 0.05;
+        game.blade_count = 0;
+        game.time_limit = 40.0;
+    }));
+    // The first fall counts, and a few hops because the children have a different speed.
+    let spawns = record.times(EventKind::Spawn);
+    assert!((1..20).contains(&spawns.len()), "{}", spawns.len());
+    assert!(spawns.iter().all(|&time| time < 10.0), "{spawns:?}");
+    // Lying balls are silent as well.
+    let late = record.events.iter().filter(|timed| {
+        (15.0..40.0).contains(&timed.video_time)
+            && !matches!(timed.event.kind, EventKind::Finale | EventKind::Burst)
+    });
+    assert_eq!(late.count(), 0);
+}
+
+#[test]
+fn slow_hits_do_not_multiply() {
+    let record = play(&change(1, |game| {
+        game.max_speed = 400.0;
+        game.min_impact_speed = 401.0;
+        game.time_limit = 10.0;
+    }));
+    assert_eq!(record.count, 1);
+    assert!(!record.times(EventKind::WallHit).is_empty());
+}
+
+#[test]
+fn a_ball_multiplies_once_per_cooldown() {
+    // Without arms, one ball falls and its children do the same at almost the same time.
+    let record = play(&change(4, |game| {
+        game.blade_count = 0;
+        game.ball_cooldown = 2.0;
+        game.max_speed = 2500.0;
+        game.gravity = 3000.0;
+        game.bounce = 1.0;
+        game.time_limit = 11.0;
+    }));
+    let finale = record.only(EventKind::Finale);
+    // All balls together at most double per cooldown.
+    assert!(finale.event.count <= 1 << 6, "{}", finale.event.count);
+    assert!(finale.event.count > 8, "{}", finale.event.count);
+}
+
+#[test]
+fn a_hit_adds_as_many_balls_as_the_rule_says() {
+    for (spawn_rule, births) in [
+        (SpawnRule::PlusOne, 1),
+        (SpawnRule::PlusTwo, 2),
+        (SpawnRule::PlusThree, 3),
+        (SpawnRule::DoubleTotal, 1),
+    ] {
+        let record = play(&change(1, |game| {
+            game.spawn_rule = spawn_rule;
+            game.ball_cooldown = 0.5;
+            game.time_limit = 6.0;
+        }));
+        let first = record.times(EventKind::Spawn)[0];
+        let family = record.times(EventKind::Spawn);
+        let family = family.iter().filter(|&&time| time < first + 0.3);
+        assert_eq!(family.count(), births, "{spawn_rule:?}");
+    }
+}
+
+#[test]
+fn doubling_waits_for_its_cooldown() {
+    for motion in BladeMotion::ALL {
+        for seed in 1..=3 {
+            let record = play(&change(seed, |game| {
+                game.blade_motion = motion;
+                game.spawn_rule = SpawnRule::DoubleTotal;
+                game.goal = 512;
+                game.ball_cooldown = 0.05;
+                // Balls between the arms would add to the doubled number.
+                game.squeeze_duration = 10.0;
+                game.blade_length = 60.0;
+            }));
+            // The balls of one doubling follow each other quickly.
+            let mut starts = Vec::new();
+            let mut sizes: Vec<usize> = Vec::new();
+            let mut last = f64::MIN;
+            for time in record.times(EventKind::Spawn) {
+                if time - last > 0.3 {
+                    starts.push(time);
+                    sizes.push(0);
+                }
+                *sizes.last_mut().unwrap() += 1;
+                last = time;
+            }
+            assert!(starts.windows(2).all(|pair| pair[1] - pair[0] >= 0.99));
+            if motion == BladeMotion::Spin {
+                assert_eq!(sizes, [1, 2, 4, 8, 16, 32, 64, 128, 256]);
+            }
+        }
+    }
+}
+
+#[test]
+fn round_numbers_are_milestones() {
+    let record = play(&change(2, |game| {
+        game.spawn_rule = SpawnRule::PlusThree;
+        game.goal = 500;
+    }));
+    let milestones: Vec<_> = record
+        .events
+        .iter()
+        .filter_map(|timed| match timed.event.kind {
+            EventKind::Milestone(number) => {
+                assert_eq!(timed.event.count, number);
+                Some(number)
+            }
+            _ => None,
+        })
+        .collect();
+    // The goal is celebrated on its own.
+    assert_eq!(milestones, [10, 50, 100, 250]);
+}
+
+#[test]
+fn events_tell_strength_and_count() {
+    let record: Record = play(&change(2, |game| game.goal = 300));
+    let mut count = 1;
+    for timed in &record.events {
+        let event = timed.event;
+        if event.kind == EventKind::Spawn {
+            count += 1;
+        }
+        assert_eq!(event.count, count);
+        assert!((0.0..=1.0).contains(&event.intensity));
+        if event.kind == EventKind::WallHit {
+            let [x, y] = event.position;
+            let distance = (x - 540.0).hypot(y - 800.0);
+            assert!((distance - 400.0).abs() < 1.0, "{distance}");
+        }
+    }
+    for kind in [EventKind::WallHit, EventKind::BladeHit, EventKind::BallHit] {
+        assert!(!record.times(kind).is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
+fn colors_follow_the_generations() {
+    let config = change(2, |game| game.goal = 100);
+    let mut simulation = Simulation::from_config(&config).unwrap();
+    let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+    while !simulation.is_finished() {
+        simulation.advance_frame(&mut events);
+    }
+    simulation.snapshot(&mut snapshot);
+    let generations: Vec<_> = snapshot.balls.iter().map(|ball| ball.generation).collect();
+    assert_eq!(generations[..2], [0, 1]);
+    // Everyone but the first has a parent that came earlier.
+    for (ball, &generation) in generations.iter().enumerate().skip(1) {
+        assert!(generations[..ball].contains(&(generation - 1)));
+    }
+}
+
+#[test]
+fn a_minute_with_every_motion() {
+    for motion in BladeMotion::ALL {
+        let record = play(&change(3, |game| {
+            game.blade_motion = motion;
+            // Never reached, so the balls are watched for the whole time.
+            game.ball_radius = 8.0;
+            game.max_balls = 1375;
+            game.goal = 1375;
+            game.ball_cooldown = 2.0;
+            game.time_limit = 60.0;
+        }));
+        assert!(record.count > 100, "{motion:?}: {}", record.count);
+    }
+}

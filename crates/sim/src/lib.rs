@@ -9,6 +9,7 @@
 
 mod event;
 mod mode;
+mod multiplier;
 pub mod physics;
 mod simulation;
 mod snapshot;
@@ -16,6 +17,7 @@ mod time;
 
 pub use event::{EventKind, SimEvent, TimedEvent};
 pub use mode::{GameMode, RunStatus};
+pub use physics::Arm;
 pub use simulation::Simulation;
 pub use snapshot::{Arena, Ball, Blades, Finale, Outcome, Snapshot};
 pub use time::{

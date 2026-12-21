@@ -1,5 +1,7 @@
 use std::f32::consts::TAU;
 
+use crate::Arm;
+
 /// The moving part of one frame. Texts and the look come from the config, and the renderer makes
 /// particles from the events.
 ///
@@ -17,7 +19,12 @@ pub struct Snapshot {
     pub ball_radius: f32,
     /// Later balls are drawn on top.
     pub balls: Vec<Ball>,
-    /// The turning arms and their hub.
+    /// The arms of every motion. They lie on top of each other at the hub.
+    pub arms: Vec<Arm>,
+    /// Radius of the disc in the middle of the arena. 0 means there is none.
+    pub hub_radius: f32,
+    /// The arms and the hub once more, for turning arms only: `count` is 0 for other motions.
+    /// Will be removed once everything draws [`arms`](Self::arms).
     pub blades: Blades,
     /// Number the counter shows. Keeps the result during the finale.
     pub count: u32,

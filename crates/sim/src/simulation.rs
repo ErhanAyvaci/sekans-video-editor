@@ -1,3 +1,6 @@
+use sekans_config::{FieldError, GameConfig, ProjectConfig};
+
+use crate::multiplier::BallMultiplier;
 use crate::{FRAMES_PER_SECOND, GameMode, RunStatus, SimEvent, Snapshot, TimedEvent};
 
 /// Plays a game one video frame at a time.
@@ -21,12 +24,21 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    /// Starts the game that the config describes, or returns everything that is wrong with it.
+    ///
+    /// The same config gives exactly the same run.
+    pub fn from_config(config: &ProjectConfig) -> Result<Self, Vec<FieldError>> {
+        config.validate()?;
+        let GameConfig::BallMultiplier(game) = &config.mode;
+        Ok(Self::new(Box::new(BallMultiplier::new(game, config.seed))))
+    }
+
     /// Starts a run at frame 0.
     pub fn new(mode: Box<dyn GameMode>) -> Self {
         Self {
             mode,
             frame: 0,
-            step_events: Vec::new(),
+            step_events: Vec::with_capacity(256),
         }
     }
 

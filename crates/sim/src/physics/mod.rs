@@ -206,6 +206,11 @@ impl World {
         }
     }
 
+    /// The settings the world was made with.
+    pub fn settings(&self) -> &WorldSettings {
+        &self.settings
+    }
+
     /// Steps per simulated second.
     pub fn step_rate(&self) -> StepRate {
         self.rate
