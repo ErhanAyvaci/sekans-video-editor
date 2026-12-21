@@ -167,7 +167,7 @@ impl BallMultiplierConfig {
             field,
             message: format!(
                 "{counts} çembere sığmıyor: “Top yarıçapı” {} px iken en fazla {capacity} top \
-                 sığar. Top yarıçapını küçültün veya {cure} azaltın.",
+                 sığar. Top yarıçapını küçült veya {cure} azalt.",
                 turkish(self.ball_radius)
             ),
         });
@@ -186,8 +186,8 @@ impl BallMultiplierConfig {
             field: Field::BladeLength,
             message: format!(
                 "“Kol uzunluğu” ({} px) fazla: kolun ucu ile çember arasından top geçemez, toplar \
-                 sıkışır. “Top yarıçapı” {} px iken en fazla {} px olabilir. Kolu kısaltın veya \
-                 top yarıçapını küçültün.",
+                 sıkışır. “Top yarıçapı” {} px iken en fazla {} px olabilir. Kolu kısalt veya \
+                 top yarıçapını küçült.",
                 turkish(self.blade_length),
                 turkish(self.ball_radius),
                 longest.floor()
@@ -389,7 +389,7 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (900) çembere sığmıyor: “Top yarıçapı” 12,5 px iken en \
-                          fazla 563 top sığar. Top yarıçapını küçültün veya bu sayıyı azaltın."
+                          fazla 563 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
                     .to_owned(),
             }]
         );
@@ -399,8 +399,8 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (1000) ve “Hedef” (800) çembere sığmıyor: “Top yarıçapı” \
-                          18 px iken en fazla 271 top sığar. Top yarıçapını küçültün veya bu \
-                          sayıları azaltın."
+                          18 px iken en fazla 271 top sığar. Top yarıçapını küçült veya bu \
+                          sayıları azalt."
                     .to_owned(),
             }]
         );
@@ -442,8 +442,8 @@ mod tests {
             assert_eq!(
                 with(motion, 380.5, 9.0)[0].message,
                 "“Kol uzunluğu” (380,5 px) fazla: kolun ucu ile çember arasından top geçemez, \
-                 toplar sıkışır. “Top yarıçapı” 9 px iken en fazla 378 px olabilir. Kolu kısaltın \
-                 veya top yarıçapını küçültün."
+                 toplar sıkışır. “Top yarıçapı” 9 px iken en fazla 378 px olabilir. Kolu kısalt \
+                 veya top yarıçapını küçült."
             );
             // Outside the range only the range is reported.
             assert_eq!(with(motion, 601.0, 9.0).len(), 1);

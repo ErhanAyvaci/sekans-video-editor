@@ -65,7 +65,7 @@ impl StudioApp {
         };
         let mut app = Self {
             logo: Logo::new()?,
-            preview: Preview::new(state)?,
+            preview: Preview::new(state, cc.egui_ctx.clone())?,
             controls: Controls::new(config, rng, notice),
             saver,
             saved_revision: 0,
@@ -133,14 +133,7 @@ impl eframe::App for StudioApp {
                 let mut stage = card.fill(theme::STAGE).inner_margin(gap / 2);
                 stage.outer_margin.left = gap;
                 egui::CentralPanel::default().frame(stage).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("Örnek görüntü: ayarlar henüz buraya yansımıyor.")
-                                .weak()
-                                .small(),
-                        );
-                    });
-                    self.preview.show(ui);
+                    self.preview.show(ui, &self.controls.session);
                 });
             });
 
@@ -205,11 +198,6 @@ impl Controls {
 
     fn footer(&mut self, ui: &mut egui::Ui, saving: Option<&SaveState>) {
         ui.horizontal_wrapped(|ui| {
-            not_ready(
-                ui,
-                "Önizle",
-                "Henüz hazır değil: canlı önizleme sonraki sürümde.",
-            );
             let shuffle = ui.button("Rastgele").on_hover_text(
                 "Yeni bir şans numarası ve güzel sonuç veren oyun ayarları seçer; yazılar, ses \
                  ve görünüm değişmez.",
@@ -344,7 +332,7 @@ mod tests {
             controls.footer(ui, Some(&SaveState::Saved));
         });
         assert!(screen.is_disabled("Geri al"));
-        for name in ["Önizle", "Şablon Kaydet", "VİDEO ÜRET"] {
+        for name in ["Şablon Kaydet", "VİDEO ÜRET"] {
             assert!(screen.is_disabled(name), "{name}");
             screen.click(name);
         }

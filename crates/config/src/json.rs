@@ -73,16 +73,16 @@ impl fmt::Display for ConfigError {
             Self::NewerSchema { found } => write!(
                 f,
                 "Bu ayarlar Sekans'ın daha yeni bir sürümüyle kaydedilmiş (ayar biçimi {found}, \
-                 desteklenen {SCHEMA_VERSION}). Uygulamayı güncelleyin."
+                 desteklenen {SCHEMA_VERSION}). Uygulamayı güncelle."
             ),
             Self::UnknownField { path, .. } => write!(
                 f,
-                "“{}” adında bir ayar yok. Yazımını kontrol edin.",
+                "“{}” adında bir ayar yok. Yazımını kontrol et.",
                 shorten(path)
             ),
             Self::DuplicateField { line, column, .. } => write!(
                 f,
-                "Aynı ayar iki kez yazılmış (ikincisi satır {line}, sütun {column}). Birini silin."
+                "Aynı ayar iki kez yazılmış (ikincisi satır {line}, sütun {column}). Birini sil."
             ),
             Self::WrongType { error, .. } => error.fmt(f),
             Self::Invalid(errors) => {
@@ -539,7 +539,7 @@ mod tests {
             );
             assert_eq!(
                 error.to_string(),
-                format!("“{name}” adında bir ayar yok. Yazımını kontrol edin.")
+                format!("“{name}” adında bir ayar yok. Yazımını kontrol et.")
             );
             assert!(error.detail().unwrap().contains("unknown field"));
         }

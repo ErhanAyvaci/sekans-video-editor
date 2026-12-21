@@ -1,6 +1,8 @@
 //! A part of the interface without a window, for tests.
 
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Rect, Ui, accesskit, pos2, vec2};
+use eframe::egui::{
+    self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Ui, accesskit, pos2, vec2,
+};
 
 use crate::theme;
 
@@ -62,11 +64,19 @@ impl<T> Screen<T> {
     }
 
     pub fn click(&mut self, text: &str) {
-        let bounds = self.find(text).expect(text).bounds().unwrap();
-        let pos = pos2(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
+        self.click_at(center(self.find(text).expect(text)));
+    }
+
+    /// Middle of the only text field.
+    pub fn center_of_text_field(&self) -> Pos2 {
+        let field = self
+            .nodes
+            .iter()
+            .find(|node| node.role() == accesskit::Role::TextInput);
+        center(field.unwrap())
+    }
+
+    pub fn click_at(&mut self, pos: Pos2) {
         for pressed in [true, false] {
             let button = Event::PointerButton {
                 pos,
@@ -90,4 +100,12 @@ impl<T> Screen<T> {
             }]);
         }
     }
+}
+
+fn center(node: &accesskit::Node) -> Pos2 {
+    let bounds = node.bounds().unwrap();
+    pos2(
+        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    )
 }
