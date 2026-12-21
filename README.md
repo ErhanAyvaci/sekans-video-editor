@@ -66,12 +66,13 @@ Beyaz bir çemberin içinde kanatlar döner. Oyun tek topla başlar ve dış duv
 
 - **Çoğalma kuralı:** çarpma başına +1, +2, +3 ya da ekrandaki toplamı ikiye katlama
 - **Yerçekimi ve kanatlar:** yerçekimi topları aşağı çeker, dönen kanatlar yukarı savurur
-- **Otomatik küçülme:** toplar çoğaldıkça küçülür, böylece hepsi çembere sığar
+- **Sabit top boyutu:** boyutu sen seçersin, uygulama o boyutta kaç topun sığdığını söyler
+- **Kol hareketi:** dönen kollar ya da topları sıkıştırıp çoğaltan makas ve pres
 - **Final:** ağır çekim, topların dışarı patlaması ve sonuç yazısı
 - **Neon görünüm:** çember, kanatlar ve toplar yanan neon tüpler gibi parlar
 - **Ses:** çarpmalar uyumlu notalar çalar, top sayısı arttıkça nota yükselir
 
-Top sayısı, hedef, yerçekimi, zıplama, kol sayısı, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir olacak.
+Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir olacak.
 
 *Yandaki görsel tasarım taslağıdır.*
 
