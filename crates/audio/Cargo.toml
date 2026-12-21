@@ -1,5 +1,5 @@
 [package]
-name = "fvs-audio"
+name = "sekans-audio"
 description = "Note synthesis and mixing"
 version.workspace = true
 edition.workspace = true
@@ -10,5 +10,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fvs-config.workspace = true
-fvs-sim.workspace = true
+sekans-config.workspace = true
+sekans-sim.workspace = true

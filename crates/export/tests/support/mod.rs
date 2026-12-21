@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use fvs_export::VideoSpec;
+use sekans_export::VideoSpec;
 
 pub const SPEC: VideoSpec = VideoSpec::SHORTS;
 pub const FRAMES: u64 = 120;

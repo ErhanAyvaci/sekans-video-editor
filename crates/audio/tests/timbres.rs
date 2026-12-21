@@ -4,7 +4,7 @@ mod support;
 
 use std::f64::consts::TAU;
 
-use fvs_audio::{Frame, Hit, SAMPLE_RATE, Score, Timbre, mix, pentatonic_hz};
+use sekans_audio::{Frame, Hit, SAMPLE_RATE, Score, Timbre, mix, pentatonic_hz};
 use support::demo_score;
 
 const RATE: usize = SAMPLE_RATE as usize;

@@ -1,6 +1,6 @@
 //! Writes one demo per timbre as WAV and M4A for listening.
 //!
-//! `cargo run --release -p fvs-audio --example timbre_samples -- <output folder>`
+//! `cargo run --release -p sekans-audio --example timbre_samples -- <output folder>`
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use fvs_audio::{Timbre, mix, write_wav};
+use sekans_audio::{Timbre, mix, write_wav};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let folder: PathBuf = std::env::args_os()

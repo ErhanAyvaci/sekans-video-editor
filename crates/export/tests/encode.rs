@@ -8,7 +8,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use fvs_export::{
+use sekans_export::{
     Encoder, ExportError, FfmpegFailure, FfmpegTools, Mp4Writer, probe, select_encoder, try_encoder,
 };
 use support::{FRAMES, SPEC, decode, draw, expected_mover_x, measure, write_wav};

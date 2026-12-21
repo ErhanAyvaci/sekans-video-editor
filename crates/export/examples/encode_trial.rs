@@ -1,6 +1,6 @@
 //! Encodes 120 synthetic frames with every encoder and prints time, size and colour error.
 //!
-//! `cargo run --release -p fvs-export --example encode_trial -- <output folder>`
+//! `cargo run --release -p sekans-export --example encode_trial -- <output folder>`
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use fvs_export::{Encoder, FfmpegTools, Mp4Writer, select_encoder, try_encoder};
+use sekans_export::{Encoder, FfmpegTools, Mp4Writer, select_encoder, try_encoder};
 use support::{FRAMES, SPEC, decode, draw, expected_mover_x, measure, write_wav};
 
 fn main() -> Result<(), Box<dyn Error>> {

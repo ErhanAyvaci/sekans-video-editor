@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use fvs_render::{
+use sekans_render::{
     Circle, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, Gpu, RenderError, Scene, Srgb,
     test_card, wgpu,
 };

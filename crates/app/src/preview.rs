@@ -1,7 +1,7 @@
 //! Shows the offscreen frame inside the window.
 
 use eframe::{egui, wgpu};
-use fvs_render::{FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError, test_card};
+use sekans_render::{FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError, test_card};
 
 const FRAME_SIZE: egui::Vec2 = egui::vec2(FRAME_WIDTH as f32, FRAME_HEIGHT as f32);
 

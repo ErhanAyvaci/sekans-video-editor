@@ -1,6 +1,6 @@
 //! The demo scenario shared by the tests and the `timbre_samples` example.
 
-use fvs_audio::{Hit, MAX_STEP, Score};
+use sekans_audio::{Hit, MAX_STEP, Score};
 
 /// Twelve seconds of a typical round: few collisions at first, dozens per second at the end.
 ///

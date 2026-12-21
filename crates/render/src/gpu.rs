@@ -28,7 +28,7 @@ impl Gpu {
                 .await?;
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
-                    label: Some("fvs headless device"),
+                    label: Some("sekans headless device"),
                     ..Default::default()
                 })
                 .await?;

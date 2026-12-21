@@ -1,5 +1,5 @@
 [package]
-name = "fvs-config"
+name = "sekans-config"
 description = "Project settings, validation and presets"
 version.workspace = true
 edition.workspace = true

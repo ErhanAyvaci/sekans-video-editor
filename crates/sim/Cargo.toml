@@ -1,5 +1,5 @@
 [package]
-name = "fvs-sim"
+name = "sekans-sim"
 description = "Deterministic physics and game modes"
 version.workspace = true
 edition.workspace = true
@@ -10,4 +10,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fvs-config.workspace = true
+sekans-config.workspace = true

@@ -9,11 +9,11 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-fvs-config = { path = "crates/config" }
-fvs-sim = { path = "crates/sim" }
-fvs-render = { path = "crates/render" }
-fvs-audio = { path = "crates/audio" }
-fvs-export = { path = "crates/export" }
+sekans-config = { path = "crates/config" }
+sekans-sim = { path = "crates/sim" }
+sekans-render = { path = "crates/render" }
+sekans-audio = { path = "crates/audio" }
+sekans-export = { path = "crates/export" }
 
 # Default features render through wgpu and leave the glow backend off.
 eframe = "0.38.1"

@@ -1,5 +1,5 @@
 [package]
-name = "fvs-export"
+name = "sekans-export"
 description = "MP4 export pipeline"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fvs-audio.workspace = true
-fvs-config.workspace = true
-fvs-render.workspace = true
-fvs-sim.workspace = true
+sekans-audio.workspace = true
+sekans-config.workspace = true
+sekans-render.workspace = true
+sekans-sim.workspace = true

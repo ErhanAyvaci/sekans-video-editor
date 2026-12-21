@@ -1,5 +1,5 @@
 [package]
-name = "fvs-render"
+name = "sekans-render"
 description = "Offscreen wgpu rendering"
 version.workspace = true
 edition.workspace = true
@@ -11,8 +11,8 @@ workspace = true
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
-fvs-config.workspace = true
-fvs-sim.workspace = true
+sekans-config.workspace = true
+sekans-sim.workspace = true
 pollster = "1.0.3"
 thiserror = "2.0.21"
 wgpu.workspace = true
