@@ -1,4 +1,7 @@
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::mpsc::{self, RecvTimeoutError},
+    time::{Duration, Instant},
+};
 
 use crate::{FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, RenderError};
 
@@ -25,7 +28,7 @@ impl Readback {
         }
     }
 
-    /// Copies the texture and waits for the pixels.
+    /// Copies the texture and waits for the pixels, for at most [`TIMEOUT`] in total.
     pub(crate) fn read(
         &self,
         device: &wgpu::Device,
@@ -47,6 +50,7 @@ impl Readback {
             },
             texture.size(),
         );
+        let deadline = Instant::now() + TIMEOUT;
         let submission = queue.submit([encoder.finish()]);
 
         let (sender, receiver) = mpsc::channel();
@@ -62,9 +66,14 @@ impl Readback {
             })
             .map_err(RenderError::from)
             .and_then(|_| {
+                // If another thread polls the same device (egui does), that thread may run the
+                // callback, and it can still be on its way when our own poll returns.
                 receiver
-                    .try_recv()
-                    .map_err(|error| RenderError::Readback(error.to_string()))?
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|error| match error {
+                        RecvTimeoutError::Timeout => wgpu::PollError::Timeout.into(),
+                        RecvTimeoutError::Disconnected => RenderError::Readback(error.to_string()),
+                    })?
                     .map_err(|error| RenderError::Readback(error.to_string()))?;
                 let mapped = self
                     .buffer

@@ -1,14 +1,19 @@
 //! Draws on the real graphics device and checks the pixels that come back.
 
-use std::io::Write;
+use std::{
+    io::Write,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
 
 use fvs_render::{
     Circle, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, Gpu, RenderError, Scene, Srgb,
-    test_card,
+    test_card, wgpu,
 };
 
 /// Returns `None` when the machine has no graphics adapter; any other failure is a real error.
-fn renderer(test: &str) -> Option<FrameRenderer> {
+fn gpu(test: &str) -> Option<Gpu> {
     let gpu = match Gpu::headless() {
         Ok(gpu) => gpu,
         Err(RenderError::NoAdapter(error)) => {
@@ -22,6 +27,11 @@ fn renderer(test: &str) -> Option<FrameRenderer> {
         Err(error) => panic!("{error}"),
     };
     println!("Adapter: {}", gpu.description());
+    Some(gpu)
+}
+
+fn renderer(test: &str) -> Option<FrameRenderer> {
+    let gpu = gpu(test)?;
     Some(FrameRenderer::new(gpu.device, gpu.queue).unwrap())
 }
 
@@ -183,4 +193,71 @@ fn more_circles_than_the_initial_buffer_holds() {
     );
     assert_pixel(&pixels, 10, 10, color);
     assert_pixel(&pixels, 990, 1190, color);
+}
+
+/// egui polls the shared device too, so another thread may be the one that delivers the
+/// "buffer is mapped" callback, possibly after our own wait has already returned. That gap is
+/// normally tiny, so each poller also has a slow callback of its own that runs before ours.
+#[test]
+fn reading_works_while_other_threads_poll_the_device() {
+    const POLLERS: usize = 4;
+    const READS: usize = 300;
+    const SLOW_CALLBACK: Duration = Duration::from_millis(1);
+
+    let Some(gpu) = gpu("reading_works_while_other_threads_poll_the_device") else {
+        return;
+    };
+    let device = gpu.device.clone();
+    let mut renderer = FrameRenderer::new(gpu.device, gpu.queue).unwrap();
+    let expected = draw(&mut renderer, &test_card::scene());
+
+    let stop = AtomicBool::new(false);
+    let failures: Vec<String> = thread::scope(|scope| {
+        for _ in 0..POLLERS {
+            scope.spawn(|| {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("poller"),
+                    size: 4,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                while !stop.load(Ordering::Relaxed) {
+                    buffer.map_async(wgpu::MapMode::Read, .., |_| thread::sleep(SLOW_CALLBACK));
+                    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    buffer.unmap();
+                }
+            });
+        }
+        // Failures are collected, not asserted here, so the pollers always get stopped.
+        let failures = (0..READS)
+            .filter_map(|_| match renderer.read_rgba() {
+                Ok(pixels) if pixels == expected => None,
+                Ok(_) => Some("wrong pixels".to_owned()),
+                Err(error) => Some(error.to_string()),
+            })
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        failures
+    });
+    assert!(
+        failures.is_empty(),
+        "{} of {READS} reads failed, first: {}",
+        failures.len(),
+        failures[0]
+    );
+}
+
+#[test]
+fn reading_from_a_lost_device_is_an_error() {
+    let Some(gpu) = gpu("reading_from_a_lost_device_is_an_error") else {
+        return;
+    };
+    let device = gpu.device.clone();
+    let mut renderer = FrameRenderer::new(gpu.device, gpu.queue).unwrap();
+    draw(&mut renderer, &test_card::scene());
+
+    device.destroy();
+
+    let error = renderer.read_rgba().unwrap_err();
+    println!("{error}");
 }
