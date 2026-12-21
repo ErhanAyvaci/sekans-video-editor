@@ -1251,8 +1251,13 @@ dependencies = [
 name = "fvs-render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "fvs-config",
  "fvs-sim",
+ "png",
+ "pollster",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]
