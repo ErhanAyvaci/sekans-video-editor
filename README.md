@@ -202,7 +202,7 @@ flowchart TD
 - [x] Ekran dışı çizim denemesi: PNG kaydı ve arayüzde gösterim
 - [x] FFmpeg denemesi: 120 kareden MP4 ve AMD kodlayıcı testi
 - [ ] Sekans markası: uygulama adı, logo ve simge
-- [ ] Ses denemesi: doğal tınılı nota örnekleri
+- [x] Ses denemesi: marimba, cam/çan, neon pluck ve kalimba tınıları
 
 ## Lisans
 
