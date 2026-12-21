@@ -187,7 +187,7 @@ flowchart TD
 
 | Aşama | İçerik | Durum |
 |---|---|---|
-| 0 | İskelet ve risk denemeleri | 🔨 Sürüyor |
+| 0 | İskelet ve risk denemeleri | ✅ Tamamlandı |
 | 1 | Top Katlama ve ilk MP4 | Sırada |
 | 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | Planlandı |
 | 3 | Üretim araçları: sonuç avcısı, özel toplar, temalar, toplu üretim | Planlandı |
