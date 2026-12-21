@@ -9,9 +9,10 @@ use std::{
     time::Duration,
 };
 
-use sekans_config::Look;
+use sekans_config::{Look, TextConfig};
 use sekans_render::{
-    Effects, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, Gpu, RenderError, wgpu,
+    Effects, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameReader, FrameRenderer, Gpu, RenderError,
+    SafeArea, wgpu,
 };
 use sekans_sim::{Arena, Ball, Blades, Snapshot};
 
@@ -220,8 +221,11 @@ fn nothing_glows_in_the_normal_look() {
     let Some(mut canvas) = Canvas::new("nothing_glows_in_the_normal_look") else {
         return;
     };
-    let empty = samples::arena(0, 18.0, 6);
-    let full = samples::arena(34, 18.0, 6);
+    // Without the progress bar, which changes with the number of balls.
+    let [empty, full] = [0, 34].map(|count| Snapshot {
+        goal: 0,
+        ..samples::arena(count, 18.0, 6)
+    });
     let brighter_around_balls = |canvas: &mut Canvas, look| {
         let before = canvas.draw(&empty, look);
         let after = canvas.draw(&full, look);
@@ -516,4 +520,274 @@ fn reading_from_a_lost_device_is_an_error() {
 
     let error = canvas.0.read_rgba().unwrap_err();
     println!("{error}");
+}
+
+#[test]
+fn a_single_arm_points_where_its_angle_says() {
+    let Some(mut canvas) = Canvas::new("a_single_arm_points_where_its_angle_says") else {
+        return;
+    };
+    // Clockwise from the right: a mirrored or turned picture hits none of these.
+    let mut snapshot = samples::arena(0, 18.0, 1);
+    snapshot.goal = 0;
+    for angle in [0.6_f32, 2.0, 3.7, 5.9] {
+        snapshot.blades.angle = angle;
+        let frame = canvas.draw(&snapshot, Look::Normal);
+        let at = |angle: f32| {
+            let [x, y] = [540.0 + 200.0 * angle.cos(), 800.0 + 200.0 * angle.sin()];
+            (x as u32, y as u32)
+        };
+        let (x, y) = at(angle);
+        frame.assert_near(x, y, BLUE, 12);
+        for other in [
+            -angle,
+            angle + std::f32::consts::PI,
+            angle + 0.2,
+            angle - 0.2,
+        ] {
+            let (x, y) = at(other);
+            frame.assert_near(x, y, FLOOR, 1);
+        }
+    }
+}
+
+#[test]
+fn balls_throw_a_shadow_in_the_normal_look() {
+    let Some(mut canvas) = Canvas::new("balls_throw_a_shadow_in_the_normal_look") else {
+        return;
+    };
+    for radius in [9.0, 18.0, 40.0] {
+        let snapshot = balls_only(radius, vec![ball(400.5, 700.5, 0)]);
+        let frame = canvas.draw(&snapshot, Look::Normal);
+        let below = luminance(frame.at(400, (702.0 + radius) as u32));
+        let above = luminance(frame.at(400, (698.0 - radius) as u32));
+        let floor = luminance(FLOOR);
+        assert!(below < floor - 8.0, "{radius}: {below} of {floor}");
+        assert!(below < above - 4.0, "{radius}: {below}, {above}");
+    }
+}
+
+#[test]
+fn the_burst_shakes_the_arena_and_lights_up_the_frame() {
+    let Some(mut canvas) = Canvas::new("the_burst_shakes_the_arena_and_lights_up_the_frame") else {
+        return;
+    };
+    // Only the arena: the frame before the burst, the brightest one and a late one.
+    let mut frames = [0, 3, 90].map(|frames| samples::burst(frames, 0, 18.0).0);
+    if let Some(finale) = &mut frames[0].finale {
+        finale.elapsed -= 0.1;
+    }
+    for look in Look::ALL {
+        let [before, flash, after] = frames.each_ref().map(|frame| canvas.draw(frame, look));
+        let far = |frame: &Frame| luminance(frame.at(100, 1700));
+        assert!(far(&flash) > far(&before) + 12.0, "{look:?}");
+        assert!((far(&after) - far(&before)).abs() < 3.0, "{look:?}");
+
+        // Middle of the left and right side of the ring, found by brightness.
+        let middle = |frame: &Frame| {
+            let side = |columns: std::ops::Range<u32>| {
+                let (mut sum, mut weight) = (0.0, 0.0);
+                for x in columns {
+                    let light = (luminance(frame.at(x, 800)) - 150.0).max(0.0);
+                    sum += light * x as f32;
+                    weight += light;
+                }
+                sum / weight
+            };
+            f32::midpoint(side(100..170), side(910..980))
+        };
+        let moved = middle(&flash) - middle(&before);
+        assert!(moved.abs() > 2.0, "{look:?}: moved by {moved}");
+    }
+}
+
+/// Pixels of the plain color of the letters.
+fn letters(frame: &Frame, color: [u8; 3], rows: std::ops::Range<u32>) -> Vec<(u32, u32)> {
+    pixels()
+        .filter(|(_, y)| rows.contains(y))
+        .filter(|&(x, y)| {
+            let actual = frame.at(x, y);
+            actual.iter().zip(color).all(|(&a, b)| a.abs_diff(b) <= 2)
+        })
+        .collect()
+}
+
+#[test]
+fn texts_are_sharp_and_do_not_shake() {
+    let Some(mut canvas) = Canvas::new("texts_are_sharp_and_do_not_shake") else {
+        return;
+    };
+    canvas.0.set_texts(&TextConfig::default());
+    for (look, title) in [(Look::Neon, [0xFF, 0xDF, 0x82]), (Look::Normal, YELLOW)] {
+        let still = canvas.draw(&samples::arena(0, 18.0, 6), look);
+        let still = letters(&still, title, 200..300);
+        assert!(still.len() > 10_000, "{look:?}: {}", still.len());
+        // In the middle of flash and shake the letters keep their color and their place.
+        for frames in [1, 3, 6] {
+            let shaking = canvas.draw(&samples::burst(frames, 0, 18.0).0, look);
+            let shaking = letters(&shaking, title, 200..300);
+            assert!(still.iter().all(|pixel| {
+                shaking
+                    .binary_search_by_key(&(pixel.1, pixel.0), |p| (p.1, p.0))
+                    .is_ok()
+            }));
+            // A bright background may lift some pixels at the edges to the same color.
+            assert!(
+                shaking.len() < still.len() * 103 / 100,
+                "{look:?}, {frames}"
+            );
+        }
+    }
+}
+
+#[test]
+fn exported_frames_hold_texts_but_no_safe_area_layer() {
+    let Some(mut canvas) = Canvas::new("exported_frames_hold_texts_but_no_safe_area_layer") else {
+        return;
+    };
+    let area = SafeArea::STANDARD;
+    let layer = area.layer();
+    // 60 characters in every text.
+    let long = TextConfig {
+        title: "Bu kadar uzun bir başlık çemberin üstüne acaba sığabilir mi?".to_owned(),
+        subtitle: "W".repeat(60),
+        counter_label: "Ğ".repeat(60),
+        goal_reached: "İNANILMAZ AMA GERÇEK: {sayı} TOPA TAM ZAMANINDA ULAŞILDI!!!".to_owned(),
+        time_up: String::new(),
+    };
+    let mut finale = samples::burst(60, 0, 18.0).0;
+    finale.arena.radius = 5000.0;
+    let mut nothing = finale.clone();
+    nothing.goal = 0;
+    for look in Look::ALL {
+        canvas.0.set_texts(&TextConfig {
+            title: String::new(),
+            subtitle: String::new(),
+            counter_label: String::new(),
+            goal_reached: String::new(),
+            time_up: String::new(),
+        });
+        let empty = canvas.draw(&nothing, look);
+        for texts in [&TextConfig::default(), &long] {
+            canvas.0.set_texts(texts);
+            let frame = canvas.draw(&finale, look);
+            let mut inside = 0;
+            for (x, y) in pixels() {
+                let change = luminance(frame.at(x, y)) - luminance(empty.at(x, y));
+                if area.contains(x, y) {
+                    inside += u32::from(change > 100.0);
+                    continue;
+                }
+                // Soft light may reach further, but neither letters nor the layer.
+                assert!(change.abs() < 100.0, "{look:?}: ({x}, {y}) by {change}");
+                let start = ((y * FRAME_WIDTH + x) * 4) as usize;
+                assert_ne!(layer[start + 3], 0);
+                let [red, _, blue] = empty.at(x, y);
+                assert!(red <= blue + 6, "{look:?}: ({x}, {y}) is reddish");
+            }
+            assert!(inside > 30_000, "{look:?}: {inside}");
+        }
+    }
+}
+
+#[test]
+fn the_counter_label_stays_in_place() {
+    let Some(mut canvas) = Canvas::new("the_counter_label_stays_in_place") else {
+        return;
+    };
+    canvas.0.set_texts(&TextConfig::default());
+    let mut snapshot = samples::arena(0, 18.0, 6);
+    // Without the ring and the moving end of the bar.
+    snapshot.arena.radius = 5000.0;
+    let mut frames = Vec::new();
+    for count in [9, 10, 99, 100, 1000] {
+        snapshot.count = count;
+        let frame = canvas.draw(&snapshot, Look::Normal);
+        frames.push(letters(&frame, [0xF4, 0xF7, 0xFF], 1230..1360));
+    }
+    // The colon is followed by the widest gap.
+    let columns: std::collections::BTreeSet<u32> = frames[0].iter().map(|&(x, _)| x).collect();
+    let columns: Vec<u32> = columns.into_iter().collect();
+    let gap = columns.windows(2).max_by_key(|pair| pair[1] - pair[0]);
+    let end = gap.unwrap()[0];
+    let label = |frame: &[(u32, u32)]| -> Vec<(u32, u32)> {
+        frame.iter().copied().filter(|&(x, _)| x <= end).collect()
+    };
+    assert!(label(&frames[0]).len() > 3000);
+    for frame in &frames[1..] {
+        assert!(label(frame) == label(&frames[0]));
+        assert!(frame != &frames[0]);
+    }
+}
+
+#[test]
+fn texts_leave_no_traces_in_later_frames() {
+    let Some(mut canvas) = Canvas::new("texts_leave_no_traces_in_later_frames") else {
+        return;
+    };
+    let mut fresh = Canvas::new("texts_leave_no_traces_in_later_frames").unwrap();
+    let texts = TextConfig::default();
+    let result = samples::burst(40, 100, 9.0).0;
+    for look in Look::ALL {
+        // One renderer has drawn other texts before, so its glyphs lie elsewhere.
+        canvas.0.set_texts(&TextConfig {
+            title: "Başka bir başlık".to_owned(),
+            counter_label: "Sayı".to_owned(),
+            ..texts.clone()
+        });
+        canvas.draw(&samples::arena(20, 18.0, 6), look);
+        canvas.0.set_texts(&texts);
+        canvas.draw(&samples::arena(987, 9.0, 6), look);
+        fresh.0.set_texts(&texts);
+        assert!(canvas.draw(&result, look) == fresh.draw(&result, look));
+    }
+}
+
+#[test]
+fn a_reader_returns_every_frame_in_order() {
+    let Some(mut canvas) = Canvas::new("a_reader_returns_every_frame_in_order") else {
+        return;
+    };
+    canvas.0.set_texts(&TextConfig::default());
+    let effects = Effects::new(0);
+    let snapshots: Vec<Snapshot> = (0..12)
+        .map(|count| samples::arena(count, 18.0, 6))
+        .collect();
+    let expected: Vec<Frame> = snapshots
+        .iter()
+        .map(|snapshot| canvas.draw(snapshot, Look::Neon))
+        .collect();
+    let mut reader = FrameReader::new(&canvas.0);
+    // The same reader works for several videos, also for ones shorter than the ring.
+    for length in [0, 1, 2, 3, 4, 12] {
+        let mut frames = Vec::new();
+        for snapshot in &snapshots[..length] {
+            canvas.0.render(snapshot, &effects, Look::Neon);
+            frames.extend(reader.push(&canvas.0).unwrap().map(<[u8]>::to_vec));
+        }
+        while let Some(pixels) = reader.pop().unwrap() {
+            frames.push(pixels.to_vec());
+        }
+        assert_eq!(frames.len(), length);
+        for (index, frame) in frames.into_iter().enumerate() {
+            assert!(Frame(frame) == expected[index], "{index} of {length}");
+        }
+    }
+}
+
+#[test]
+fn a_reader_reports_a_lost_device() {
+    let Some(gpu) = gpu("a_reader_reports_a_lost_device") else {
+        return;
+    };
+    let device = gpu.device.clone();
+    let mut canvas = Canvas(FrameRenderer::new(gpu.device, gpu.queue).unwrap());
+    canvas.draw(&samples::arena(1, 18.0, 6), Look::Neon);
+    let mut reader = FrameReader::new(&canvas.0);
+    assert!(reader.push(&canvas.0).unwrap().is_none());
+
+    device.destroy();
+
+    println!("{}", reader.pop().unwrap_err());
+    assert!(reader.pop().unwrap().is_none());
 }

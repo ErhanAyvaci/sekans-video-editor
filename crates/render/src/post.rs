@@ -9,7 +9,8 @@ const LEVELS: u32 = 7;
 /// How much brighter the glow gets at the height of the finale flash.
 const FLASH_GLOW: f32 = 0.8;
 
-/// Turns the light of the scene into the final picture: bloom, flash, tone curve and dithering.
+/// Turns the light of the scene into the final picture: bloom, flash, tone curve, the
+/// overlay with the texts, and dithering.
 pub(crate) struct PostPass {
     shrink: wgpu::RenderPipeline,
     enlarge: wgpu::RenderPipeline,
@@ -28,6 +29,7 @@ impl PostPass {
         device: &wgpu::Device,
         picture: &wgpu::TextureView,
         glow: &wgpu::TextureView,
+        overlay: &wgpu::TextureView,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("post.wgsl"));
         // The weight of the smaller level is the blend constant.
@@ -119,6 +121,10 @@ impl PostPass {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(overlay),
                 },
             ],
         });

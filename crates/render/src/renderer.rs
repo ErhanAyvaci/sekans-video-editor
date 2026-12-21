@@ -1,10 +1,11 @@
-use sekans_config::Look;
+use sekans_config::{Look, TextConfig};
 use sekans_sim::Snapshot;
 
 use crate::{
     Effects, FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT, RenderError, STORAGE_FORMAT, finale,
+    overlay::Overlay,
     post::PostPass,
-    readback::Readback,
+    readback::ReadBuffer,
     scene::{self, Shape},
     scene_pass::ScenePass,
     style::Style,
@@ -22,15 +23,18 @@ pub struct FrameRenderer {
     /// Linear light before post-processing: the picture and what feeds its bloom.
     picture: wgpu::TextureView,
     glow: wgpu::TextureView,
+    /// Texts on a transparent background.
+    overlay_view: wgpu::TextureView,
     scene_pass: ScenePass,
+    overlay: Overlay,
     post_pass: PostPass,
-    readback: Readback,
+    readback: ReadBuffer,
     /// Kept only for its memory.
     shapes: Vec<Shape>,
 }
 
 impl FrameRenderer {
-    /// Fails on the OpenGL backend, which cannot view one texture in two formats.
+    /// Fails on the OpenGL backend, for which nothing here is made or tested.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self, RenderError> {
         let backend = device.adapter_info().backend;
         if backend == wgpu::Backend::Gl {
@@ -42,26 +46,20 @@ impl FrameRenderer {
             "frame",
             STORAGE_FORMAT,
             wgpu::TextureUsages::COPY_SRC,
-            // For passes that blend over the finished picture, see `render`.
-            &[STORAGE_FORMAT.add_srgb_suffix()],
         );
         let light = |label| {
-            create_target(
-                &device,
-                label,
-                LIGHT_FORMAT,
-                wgpu::TextureUsages::empty(),
-                &[],
-            )
-            .create_view(&wgpu::TextureViewDescriptor::default())
+            create_target(&device, label, LIGHT_FORMAT, wgpu::TextureUsages::empty())
+                .create_view(&wgpu::TextureViewDescriptor::default())
         };
         let picture = light("picture");
         let glow = light("glow");
+        let overlay_view = light("overlay");
 
         Ok(Self {
             scene_pass: ScenePass::new(&device),
-            post_pass: PostPass::new(&device, &picture, &glow),
-            readback: Readback::new(&device),
+            overlay: Overlay::new(&device, &queue),
+            post_pass: PostPass::new(&device, &picture, &glow, &overlay_view),
+            readback: ReadBuffer::new(&device),
             display_view: texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("frame (display)"),
                 ..Default::default()
@@ -69,13 +67,20 @@ impl FrameRenderer {
             texture,
             picture,
             glow,
+            overlay_view,
             shapes: Vec::new(),
             device,
             queue,
         })
     }
 
-    /// Replaces the contents of the frame texture. Equal input gives equal pixels.
+    /// Sets the texts of the following frames. Cheap if they are the same as before. Until the
+    /// first call no texts are drawn, only the progress bar.
+    pub fn set_texts(&mut self, texts: &TextConfig) {
+        self.overlay.set_texts(texts);
+    }
+
+    /// Replaces the contents of the frame texture. Equal input and equal texts give equal pixels.
     pub fn render(&mut self, snapshot: &Snapshot, effects: &Effects, look: Look) {
         let style = Style::of(look);
         let shake = finale::shake(snapshot.finale);
@@ -91,6 +96,8 @@ impl FrameRenderer {
             center,
             shake,
         );
+        self.overlay
+            .upload(&self.device, &self.queue, snapshot, &style);
         self.post_pass.upload(&self.queue, &style, center, flash);
 
         let mut encoder = self
@@ -100,10 +107,9 @@ impl FrameRenderer {
             });
         self.scene_pass
             .draw(&mut encoder, &self.picture, &self.glow, self.shapes.len());
+        self.overlay.draw(&mut encoder, &self.overlay_view);
         self.post_pass
             .draw(&mut encoder, &style, &self.display_view);
-        // Text belongs here: a pass that loads the frame through an sRGB view, so that it blends
-        // in linear light and stays sharp, free of bloom, tone curve and shake.
         self.queue.submit([encoder.finish()]);
     }
 
@@ -113,9 +119,15 @@ impl FrameRenderer {
     }
 
     /// Returns the last rendered frame as tightly packed sRGB RGBA rows, top row first
-    /// ([`FRAME_BYTES`](crate::FRAME_BYTES) bytes). Blocks until the graphics device is done.
+    /// ([`FRAME_BYTES`](crate::FRAME_BYTES) bytes). Blocks until the graphics device is done; use
+    /// a [`FrameReader`](crate::FrameReader) for a whole video.
     pub fn read_rgba(&self) -> Result<Vec<u8>, RenderError> {
         self.readback.read(&self.device, &self.queue, &self.texture)
+    }
+
+    /// What reading a frame needs.
+    pub(crate) fn source(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Texture) {
+        (&self.device, &self.queue, &self.texture)
     }
 }
 
@@ -125,7 +137,6 @@ fn create_target(
     label: &str,
     format: wgpu::TextureFormat,
     extra_usage: wgpu::TextureUsages,
-    view_formats: &[wgpu::TextureFormat],
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -141,6 +152,6 @@ fn create_target(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | extra_usage,
-        view_formats,
+        view_formats: &[],
     })
 }

@@ -5,10 +5,10 @@
 #[path = "../tests/samples/mod.rs"]
 mod samples;
 
-use std::{error::Error, fs, fs::File, io::BufWriter, path::Path, path::PathBuf};
+use std::{error::Error, fs, path::PathBuf};
 
 use sekans_config::Look;
-use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, Gpu};
+use sekans_render::{Effects, FrameRenderer, Gpu};
 use sekans_sim::Snapshot;
 
 const DEFAULT_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs/T1.4/cikti");
@@ -45,24 +45,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             renderer.render(snapshot, effects, look);
             let look = format!("{look:?}").to_lowercase();
             let path = folder.join(format!("{look}-{name}.png"));
-            save(&path, &renderer.read_rgba()?)?;
+            samples::save(&path, &renderer.read_rgba()?)?;
             println!("Saved: {}", path.display());
         }
     }
-    Ok(())
-}
-
-fn save(path: &Path, pixels: &[u8]) -> Result<(), Box<dyn Error>> {
-    let mut encoder = png::Encoder::new(
-        BufWriter::new(File::create(path)?),
-        FRAME_WIDTH,
-        FRAME_HEIGHT,
-    );
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(pixels)?;
-    writer.finish()?;
     Ok(())
 }

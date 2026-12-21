@@ -3,9 +3,9 @@
 // Every test and example that includes this module uses another part of it.
 #![allow(dead_code)]
 
-use std::f32::consts::TAU;
+use std::{error::Error, f32::consts::TAU, fs::File, io::BufWriter, path::Path};
 
-use sekans_render::Effects;
+use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH};
 use sekans_sim::{
     Arena, Ball, Blades, EventKind, FINALE_BURST_AT, FRAMES_PER_SECOND, Finale, Outcome, SimEvent,
     Snapshot, TimedEvent,
@@ -181,4 +181,20 @@ fn keep_inside(center: &mut [f32; 2], limit: f32, radius: f32, blades: Blades) {
     let distance = x.hypot(y).max(0.01);
     let wanted = distance.clamp(blades.hub_radius + radius, limit);
     *center = [540.0 + x / distance * wanted, 800.0 + y / distance * wanted];
+}
+
+/// Writes a frame as a PNG file.
+pub fn save(path: &Path, pixels: &[u8]) -> Result<(), Box<dyn Error>> {
+    let mut encoder = png::Encoder::new(
+        BufWriter::new(File::create(path)?),
+        FRAME_WIDTH,
+        FRAME_HEIGHT,
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels)?;
+    writer.finish()?;
+    Ok(())
 }

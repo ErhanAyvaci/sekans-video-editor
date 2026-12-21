@@ -66,6 +66,8 @@ struct Finish {
 // `source` is the bloom here.
 @group(0) @binding(2) var scene: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> finish: Finish;
+// Texts with premultiplied alpha.
+@group(0) @binding(4) var overlay: texture_2d<f32>;
 
 // Leaves everything up to the shoulder unchanged and bends the rest smoothly towards 1.
 fn compress(light: vec3<f32>) -> vec3<f32> {
@@ -98,11 +100,15 @@ fn fs_finish(in: FullscreenVertex) -> @location(0) vec4<f32> {
     let offset = (pixel - finish.flash_center) / 620.0;
     light += finish.flash * (0.08 + 0.92 * exp(-dot(offset, offset)));
 
+    // After the tone curve, so that neither bloom nor flash changes the colors of the texts.
+    let text = textureLoad(overlay, vec2<i32>(pixel), 0);
+    light = min(compress(light) * (1.0 - text.a) + text.rgb, vec3<f32>(1.0));
+
     // Turns bands in dark gradients into fine grain.
     let grain = vec3<f32>(
         noise(pixel),
         noise(pixel + vec2<f32>(47.0, 17.0)),
         noise(pixel + vec2<f32>(113.0, 71.0)),
     ) - 0.5;
-    return vec4<f32>(encode_srgb(compress(light)) + grain * finish.grain / 255.0, 1.0);
+    return vec4<f32>(encode_srgb(light) + grain * finish.grain / 255.0, 1.0);
 }

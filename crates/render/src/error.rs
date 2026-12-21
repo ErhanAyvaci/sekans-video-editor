@@ -7,7 +7,7 @@ pub enum RenderError {
     NoAdapter(#[from] wgpu::RequestAdapterError),
     #[error("the graphics device could not be opened: {0}")]
     Device(#[from] wgpu::RequestDeviceError),
-    #[error("the {0} backend cannot show one texture as both sRGB and raw bytes")]
+    #[error("the {0} backend is not supported")]
     UnsupportedBackend(wgpu::Backend),
     #[error("waiting for the graphics device failed: {0}")]
     Poll(#[from] wgpu::PollError),

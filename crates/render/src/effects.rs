@@ -387,6 +387,26 @@ mod tests {
     }
 
     #[test]
+    fn particles_age_as_fast_as_simulated_time() {
+        let mut effects = Effects::new(1);
+        effects.advance(&snapshot(100), &[event(100, EventKind::WallHit)]);
+        let at = |seconds: f64| {
+            let sparks = effects.sparks(snapshot(100).sim_time + seconds);
+            sparks.map(|spark| spark.strength).collect::<Vec<_>>()
+        };
+        // Sparks of the wall live between a quarter and half a second.
+        let born = at(0.0);
+        assert!(born.iter().all(|&strength| strength == 1.0));
+        assert_eq!(at(0.24).len(), born.len());
+        for strength in at(0.1) {
+            assert!((0.599..=0.801).contains(&strength), "{strength}");
+        }
+        let left = at(0.375).len();
+        assert!(left > 0 && left < born.len(), "{left} of {}", born.len());
+        assert!(at(0.5).is_empty());
+    }
+
+    #[test]
     fn random_numbers_fill_their_range() {
         let mut random = Random(0);
         let values: Vec<f32> = (0..10_000).map(|_| random.unit()).collect();

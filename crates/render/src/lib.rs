@@ -5,6 +5,7 @@
 //! always come from the same drawing code.
 //!
 //! ```text
+//! renderer.set_texts(&config.texts);
 //! let mut effects = Effects::new(config.seed);
 //! while !simulation.is_finished() {
 //!     simulation.snapshot(&mut snapshot);
@@ -15,22 +16,30 @@
 //! }
 //! ```
 
+mod atlas;
+mod captions;
 mod color;
 mod effects;
 mod error;
 mod finale;
 mod gpu;
+mod overlay;
 mod post;
 mod readback;
 mod renderer;
+mod safe_area;
 mod scene;
 mod scene_pass;
 mod style;
+mod text;
 
+pub use captions::{Caption, captions};
 pub use effects::Effects;
 pub use error::RenderError;
 pub use gpu::Gpu;
+pub use readback::FrameReader;
 pub use renderer::FrameRenderer;
+pub use safe_area::SafeArea;
 /// The wgpu version whose types appear in this crate's API.
 pub use wgpu;
 

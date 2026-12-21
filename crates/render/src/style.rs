@@ -37,6 +37,45 @@ pub(crate) struct Style {
     pub(crate) grain: f32,
     /// Light added at the height of the finale flash.
     pub(crate) flash: [f32; 3],
+    pub(crate) title: Paint,
+    pub(crate) subtitle: Paint,
+    pub(crate) counter: Paint,
+    pub(crate) result: Paint,
+    pub(crate) bar: Bar,
+}
+
+/// Colors of one text. All of them are premultiplied linear light, see [`cover`] and [`shine`].
+pub(crate) struct Paint {
+    pub(crate) fill: [f32; 4],
+    /// Keeps the letters apart from whatever lies behind them.
+    pub(crate) outline: [f32; 4],
+    /// Soft light or shadow around the letters.
+    pub(crate) halo: [f32; 4],
+    /// How far the halo lies below the letters, relative to the font size.
+    pub(crate) halo_drop: f32,
+}
+
+/// Colors of the progress bar, like those of [`Paint`].
+pub(crate) struct Bar {
+    pub(crate) edge: [f32; 4],
+    pub(crate) track: [f32; 4],
+    pub(crate) fill: [f32; 4],
+    /// Light around the filled part.
+    pub(crate) glow: [f32; 4],
+    /// Width of that light in pixels, 0 for none.
+    pub(crate) glow_reach: f32,
+}
+
+/// A color that hides what lies behind it.
+fn cover(color: Srgb, opacity: f32) -> [f32; 4] {
+    let [r, g, b] = color.times(opacity);
+    [r, g, b, opacity]
+}
+
+/// Light that is added to what lies behind it, after dimming that by `shade`.
+fn shine(color: Srgb, power: f32, shade: f32) -> [f32; 4] {
+    let [r, g, b] = color.times(power);
+    [r, g, b, shade]
 }
 
 /// Gradient around the center of the arena.
@@ -109,6 +148,8 @@ const YELLOW: Srgb = Srgb([0xFF, 0xC5, 0x31]);
 const RED: Srgb = Srgb([0xFF, 0x2D, 0x4A]);
 const GREEN: Srgb = Srgb([0x35, 0xE0, 0xA1]);
 const DARK: Srgb = Srgb([0x1B, 0x21, 0x30]);
+const NIGHT: Srgb = Srgb([0x05, 0x07, 0x0D]);
+const WHITE: Srgb = Srgb([0xF4, 0xF7, 0xFF]);
 
 /// By generation.
 const BALLS: [Srgb; BALL_COLORS] = [YELLOW, ORANGE, RED, GREEN];
@@ -137,6 +178,13 @@ fn neon() -> Style {
         rim_from: 0.7,
         relief: 0.0,
         halo: body.times(halo_power),
+    };
+    // Sharp letters in front of their own light.
+    let lit = |fill, light, power| Paint {
+        fill: cover(fill, 1.0),
+        outline: cover(NIGHT, 0.85),
+        halo: shine(light, power, 0.6),
+        halo_drop: 0.0,
     };
     let spark = |color: Srgb| Material {
         halo: color.times(1.5),
@@ -194,6 +242,17 @@ fn neon() -> Style {
         shoulder: 0.6,
         grain: 3.0,
         flash: Srgb([0x86, 0xAE, 0xFF]).times(0.55),
+        title: lit(Srgb([0xFF, 0xDF, 0x82]), YELLOW, 0.7),
+        subtitle: lit(WHITE, BLUE, 0.6),
+        counter: lit(WHITE, BLUE, 0.7),
+        result: lit(Srgb([0xFF, 0xDF, 0x82]), DEEP_ORANGE, 0.7),
+        bar: Bar {
+            edge: cover(Srgb([0x2C, 0x3A, 0x66]), 1.0),
+            track: cover(Srgb([0x10, 0x16, 0x2A]), 1.0),
+            fill: cover(Srgb([0xFF, 0xDF, 0x82]), 1.0),
+            glow: shine(YELLOW, 0.4, 0.0),
+            glow_reach: 48.0,
+        },
     }
 }
 
@@ -202,6 +261,12 @@ fn normal() -> Style {
     let solid = |color: Srgb, relief| Material {
         relief,
         ..Material::flat(color.to_linear())
+    };
+    let printed = |fill| Paint {
+        fill: cover(fill, 1.0),
+        outline: cover(NIGHT, 0.9),
+        halo: cover(NIGHT, 0.6),
+        halo_drop: 0.05,
     };
     Style {
         background: Background {
@@ -237,5 +302,16 @@ fn normal() -> Style {
         shoulder: 1.0,
         grain: 1.0,
         flash: Srgb([0xB4, 0xC8, 0xFF]).times(0.3),
+        title: printed(YELLOW),
+        subtitle: printed(WHITE),
+        counter: printed(WHITE),
+        result: printed(YELLOW),
+        bar: Bar {
+            edge: cover(Srgb([0x4A, 0x58, 0x7C]), 1.0),
+            track: cover(Srgb([0x28, 0x31, 0x47]), 1.0),
+            fill: cover(YELLOW, 1.0),
+            glow: [0.0; 4],
+            glow_reach: 0.0,
+        },
     }
 }

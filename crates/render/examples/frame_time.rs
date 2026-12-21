@@ -1,4 +1,5 @@
-//! Measures how long one frame takes on the processor and on the graphics device.
+//! Measures how long one frame with texts takes on the processor and on the graphics device, and
+//! how fast frames can be read back.
 //!
 //! `cargo run --release -p sekans-render --example frame_time`
 
@@ -7,11 +8,12 @@ mod samples;
 
 use std::{
     error::Error,
+    hint::black_box,
     time::{Duration, Instant},
 };
 
-use sekans_config::Look;
-use sekans_render::{Effects, FrameRenderer, wgpu};
+use sekans_config::{Look, TextConfig};
+use sekans_render::{Effects, FrameReader, FrameRenderer, wgpu};
 use sekans_sim::{EventKind, TimedEvent};
 
 const FRAMES: usize = 300;
@@ -23,8 +25,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut renderer = FrameRenderer::new(device.clone(), queue.clone())?;
     let clock = GpuClock::new(&device, &queue);
 
+    // Letters are drawn once, in the first frame that needs them.
+    renderer.render(&samples::arena(10, 9.0, 6), &Effects::new(1), Look::Neon);
+    renderer.set_texts(&TextConfig::default());
+    for (name, snapshot) in [
+        ("title, subtitle and counter", samples::arena(10, 9.0, 6)),
+        (
+            "result (without the frames before)",
+            samples::burst(60, 10, 9.0).0,
+        ),
+    ] {
+        let start = Instant::now();
+        renderer.render(&snapshot, &Effects::new(1), Look::Neon);
+        println!(
+            "First frame with {name}: CPU {:.1} ms",
+            milliseconds(start.elapsed())
+        );
+    }
+
     for (count, radius) in [(1000, 9.4), (5000, 4.2)] {
-        let snapshot = samples::arena(count, radius, 6);
+        let mut snapshot = samples::arena(count, radius, 6);
         // A frame with 400 collisions, so that the particles are at their limit.
         let events: Vec<TimedEvent> = (0..400)
             .map(|index| {
@@ -35,7 +55,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             .collect();
         for look in Look::ALL {
             let (mut advance, mut render, mut gpu) = (Vec::new(), Vec::new(), Vec::new());
-            for _ in 0..FRAMES {
+            for frame in 0..FRAMES {
+                // Another number on the counter in every frame.
+                snapshot.count = frame as u32;
                 let mut effects = Effects::new(1);
                 let start = Instant::now();
                 effects.advance(&snapshot, &events);
@@ -61,6 +83,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                 summary(render),
                 summary(gpu),
                 milliseconds(throughput)
+            );
+            // With reading: one frame after the other, then several on their way at once.
+            let start = Instant::now();
+            for _ in 0..FRAMES {
+                renderer.render(&snapshot, &effects, look);
+                black_box(renderer.read_rgba()?);
+            }
+            let one_by_one = start.elapsed() / FRAMES as u32;
+            let mut reader = FrameReader::new(&renderer);
+            let start = Instant::now();
+            for _ in 0..FRAMES {
+                renderer.render(&snapshot, &effects, look);
+                black_box(reader.push(&renderer)?);
+            }
+            while let Some(pixels) = reader.pop()? {
+                black_box(pixels);
+            }
+            let ring = start.elapsed() / FRAMES as u32;
+            println!(
+                "    render and read: read_rgba {:.3} ms, FrameReader {:.3} ms ({:.0} frames/s)",
+                milliseconds(one_by_one),
+                milliseconds(ring),
+                1.0 / ring.as_secs_f64()
             );
         }
     }
