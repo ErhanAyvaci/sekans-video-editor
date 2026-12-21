@@ -1,15 +1,16 @@
-use bytemuck::{Pod, Zeroable};
+use sekans_config::Look;
+use sekans_sim::Snapshot;
 
-use crate::{Circle, FRAME_HEIGHT, FRAME_WIDTH, RenderError, Scene, readback::Readback};
+use crate::{
+    Effects, FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT, RenderError, STORAGE_FORMAT, finale,
+    post::PostPass,
+    readback::Readback,
+    scene::{self, Shape},
+    scene_pass::ScenePass,
+    style::Style,
+};
 
-/// The texture stores sRGB-encoded bytes. Drawing goes through the sRGB view, so blending
-/// happens in linear light; the preview and the export use the encoded bytes unchanged.
-const STORAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const DRAW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-const INITIAL_CIRCLE_CAPACITY: usize = 1024;
-
-/// Draws scenes into one offscreen frame texture.
+/// Draws snapshots into one offscreen frame texture.
 ///
 /// Works on any device, so the user interface can share its own and show
 /// [`display_view`](Self::display_view) without copying.
@@ -17,11 +18,15 @@ pub struct FrameRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     texture: wgpu::Texture,
-    draw_view: wgpu::TextureView,
     display_view: wgpu::TextureView,
-    circle_pipeline: wgpu::RenderPipeline,
-    circle_buffer: wgpu::Buffer,
+    /// Linear light before post-processing: the picture and what feeds its bloom.
+    picture: wgpu::TextureView,
+    glow: wgpu::TextureView,
+    scene_pass: ScenePass,
+    post_pass: PostPass,
     readback: Readback,
+    /// Kept only for its memory.
+    shapes: Vec<Shape>,
 }
 
 impl FrameRenderer {
@@ -32,80 +37,73 @@ impl FrameRenderer {
             return Err(RenderError::UnsupportedBackend(backend));
         }
 
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("frame"),
-            size: wgpu::Extent3d {
-                width: FRAME_WIDTH,
-                height: FRAME_HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: STORAGE_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[DRAW_FORMAT],
-        });
-        let draw_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("frame (draw)"),
-            format: Some(DRAW_FORMAT),
-            ..Default::default()
-        });
-        let display_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("frame (display)"),
-            ..Default::default()
-        });
+        let texture = create_target(
+            &device,
+            "frame",
+            STORAGE_FORMAT,
+            wgpu::TextureUsages::COPY_SRC,
+            // For passes that blend over the finished picture, see `render`.
+            &[STORAGE_FORMAT.add_srgb_suffix()],
+        );
+        let light = |label| {
+            create_target(
+                &device,
+                label,
+                LIGHT_FORMAT,
+                wgpu::TextureUsages::empty(),
+                &[],
+            )
+            .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let picture = light("picture");
+        let glow = light("glow");
 
         Ok(Self {
-            circle_pipeline: create_circle_pipeline(&device),
-            circle_buffer: create_circle_buffer(&device, INITIAL_CIRCLE_CAPACITY),
+            scene_pass: ScenePass::new(&device),
+            post_pass: PostPass::new(&device, &picture, &glow),
             readback: Readback::new(&device),
+            display_view: texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("frame (display)"),
+                ..Default::default()
+            }),
+            texture,
+            picture,
+            glow,
+            shapes: Vec::new(),
             device,
             queue,
-            texture,
-            draw_view,
-            display_view,
         })
     }
 
-    /// Replaces the contents of the frame texture with `scene`.
-    pub fn render(&mut self, scene: &Scene) {
-        let instances: Vec<CircleInstance> = scene.circles.iter().map(Into::into).collect();
-        let bytes: &[u8] = bytemuck::cast_slice(&instances);
-        if bytes.len() as u64 > self.circle_buffer.size() {
-            self.circle_buffer =
-                create_circle_buffer(&self.device, instances.len().next_power_of_two());
-        }
-        self.queue.write_buffer(&self.circle_buffer, 0, bytes);
+    /// Replaces the contents of the frame texture. Equal input gives equal pixels.
+    pub fn render(&mut self, snapshot: &Snapshot, effects: &Effects, look: Look) {
+        let style = Style::of(look);
+        let shake = finale::shake(snapshot.finale);
+        let flash = finale::flash(snapshot.finale);
+        let center = snapshot.arena.center;
 
-        let [r, g, b] = scene.background.to_linear().map(f64::from);
+        scene::build(snapshot, effects, &style, &mut self.shapes);
+        self.scene_pass.upload(
+            &self.device,
+            &self.queue,
+            &style,
+            &self.shapes,
+            center,
+            shake,
+        );
+        self.post_pass.upload(&self.queue, &style, center, flash);
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("frame"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.draw_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            if !instances.is_empty() {
-                pass.set_pipeline(&self.circle_pipeline);
-                pass.set_vertex_buffer(0, self.circle_buffer.slice(..));
-                pass.draw(0..4, 0..instances.len() as u32);
-            }
-        }
+        self.scene_pass
+            .draw(&mut encoder, &self.picture, &self.glow, self.shapes.len());
+        self.post_pass
+            .draw(&mut encoder, &style, &self.display_view);
+        // Text belongs here: a pass that loads the frame through an sRGB view, so that it blends
+        // in linear light and stays sharp, free of bloom, tone curve and shake.
         self.queue.submit([encoder.finish()]);
     }
 
@@ -121,80 +119,28 @@ impl FrameRenderer {
     }
 }
 
-/// Per-circle vertex data; must match `Instance` in `circle.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CircleInstance {
-    center: [f32; 2],
-    radius: f32,
-    half_stroke: f32,
-    color: [f32; 4],
-}
-
-impl CircleInstance {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-        wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32, 2 => Float32, 3 => Float32x4];
-}
-
-impl From<&Circle> for CircleInstance {
-    fn from(circle: &Circle) -> Self {
-        let [r, g, b] = circle.color.to_linear();
-        Self {
-            center: circle.center,
-            radius: circle.radius,
-            half_stroke: circle.stroke.map_or(-1.0, |width| width / 2.0),
-            color: [r, g, b, 1.0],
-        }
-    }
-}
-
-fn create_circle_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("circles"),
-        size: (capacity * size_of::<CircleInstance>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn create_circle_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("circle.wgsl"));
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("circles"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &[
-                    ("frame_width", f64::from(FRAME_WIDTH)),
-                    ("frame_height", f64::from(FRAME_HEIGHT)),
-                ],
-                ..Default::default()
-            },
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<CircleInstance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &CircleInstance::ATTRIBUTES,
-            })],
+/// A texture of the size of the frame that can be drawn to and sampled.
+fn create_target(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    extra_usage: wgpu::TextureUsages,
+    view_formats: &[wgpu::TextureFormat],
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: FRAME_WIDTH,
+            height: FRAME_HEIGHT,
+            depth_or_array_layers: 1,
         },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: DRAW_FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | extra_usage,
+        view_formats,
     })
 }

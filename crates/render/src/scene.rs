@@ -1,50 +1,223 @@
-/// An opaque 8-bit sRGB color, as written in design tools and config files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Srgb(pub [u8; 3]);
+//! Turns a snapshot into the list of shapes that the graphics device draws.
 
-impl Srgb {
-    pub const BLACK: Self = Self([0, 0, 0]);
-    pub const WHITE: Self = Self([255, 255, 255]);
+use std::f32::consts::PI;
 
-    /// Linear light channels in 0..=1.
-    pub(crate) fn to_linear(self) -> [f32; 3] {
-        self.0.map(|channel| {
-            let value = f32::from(channel) / 255.0;
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        })
+use bytemuck::{Pod, Zeroable};
+use sekans_sim::Snapshot;
+
+use crate::{
+    Effects, FRAME_HEIGHT, FRAME_WIDTH,
+    effects::{Spark, Tint},
+    finale,
+    style::{BALL_COLORS, Material, Shadow, Style, TINTS},
+};
+
+/// Shutter time that stretches a moving particle into a streak, in seconds.
+const STREAK_SECONDS: f32 = 0.014;
+/// Shapes of a larger half width glow less per area, because their own light would wash them out.
+const FULL_GLOW_WIDTH: f32 = 13.0;
+const MAX_STREAK: f32 = 22.0;
+/// Ball radius at which particles have their nominal size.
+const SPARK_BALL_RADIUS: f32 = 18.0;
+
+/// One shape; must match `Shape` in `scene.wgsl`.
+///
+/// With `arms` = 0 it is a ring: a line of `half_width` on both sides of `radius`. A disc is a ring
+/// of radius 0. Otherwise it is a star of arms with round tips, each `radius` long.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct Shape {
+    center: [f32; 2],
+    radius: f32,
+    half_width: f32,
+    /// Direction of the first arm.
+    angle: f32,
+    /// Blur of the outline in pixels, 0 for a sharp one.
+    blur: f32,
+    opacity: f32,
+    /// Scales the light given off to the bloom.
+    glow: f32,
+    arms: u32,
+    material: u32,
+}
+
+impl Shape {
+    pub(crate) const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+        0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Uint32, 4 => Uint32
+    ];
+
+    fn disc(center: [f32; 2], radius: f32, material: u32) -> Self {
+        Self {
+            center,
+            radius: 0.0,
+            half_width: radius,
+            angle: 0.0,
+            blur: 0.0,
+            opacity: 1.0,
+            glow: (FULL_GLOW_WIDTH / radius).sqrt().min(1.0),
+            arms: 0,
+            material,
+        }
+    }
+
+    /// A line with round ends whose middle runs from one point to the other.
+    fn capsule(from: [f32; 2], to: [f32; 2], half_width: f32, material: u32) -> Self {
+        let [x, y] = [to[0] - from[0], to[1] - from[1]];
+        Self {
+            radius: x.hypot(y) + half_width,
+            angle: y.atan2(x),
+            arms: 1,
+            ..Self::disc(from, half_width, material)
+        }
+    }
+
+    fn shadow(self, shadow: &Shadow) -> Self {
+        let scale = (self.half_width / Shadow::REFERENCE).clamp(0.2, 2.5);
+        Self {
+            center: [0, 1].map(|axis| self.center[axis] + shadow.offset[axis] * scale),
+            blur: shadow.blur * scale,
+            opacity: self.opacity * shadow.opacity,
+            material: SHADOW,
+            ..self
+        }
     }
 }
 
-/// A circle in frame pixels: origin at the top left, y pointing down.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Circle {
-    pub center: [f32; 2],
-    pub radius: f32,
-    pub color: Srgb,
-    /// Width of an outline centered on the radius, or `None` for a filled circle.
-    pub stroke: Option<f32>,
+/// Places in the material table of the shader.
+const FLOOR: u32 = 0;
+const SHADOW: u32 = 1;
+const RING: u32 = 2;
+const BLADES: u32 = 3;
+const HUB: u32 = 4;
+const SPARKS: u32 = 5;
+const BALLS: u32 = SPARKS + TINTS as u32;
+pub(crate) const MATERIALS: usize = BALLS as usize + BALL_COLORS;
+
+/// The materials of `style` in the order of the table.
+pub(crate) fn materials(style: &Style) -> [Material; MATERIALS] {
+    // Unused places repeat a material that exists; no shape refers to them.
+    let floor = style.floor.unwrap_or(style.ring);
+    let shadow = Material {
+        core: style
+            .shadow
+            .as_ref()
+            .map_or([0.0; 3], |s| s.color.to_linear()),
+        body: style
+            .shadow
+            .as_ref()
+            .map_or([0.0; 3], |s| s.color.to_linear()),
+        core_edge: [0.0, 1.0],
+        rim: 1.0,
+        rim_from: 0.0,
+        relief: 0.0,
+        halo: [0.0; 3],
+    };
+    let mut table = [floor; MATERIALS];
+    table[SHADOW as usize] = shadow;
+    table[RING as usize] = style.ring;
+    table[BLADES as usize] = style.blades;
+    table[HUB as usize] = style.hub;
+    table[SPARKS as usize..BALLS as usize].copy_from_slice(&style.sparks);
+    table[BALLS as usize..].copy_from_slice(&style.balls);
+    table
 }
 
-/// Everything visible in one frame. Later circles cover earlier ones.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Scene {
-    pub background: Srgb,
-    pub circles: Vec<Circle>,
+/// Fills `shapes` from back to front.
+pub(crate) fn build(
+    snapshot: &Snapshot,
+    effects: &Effects,
+    style: &Style,
+    shapes: &mut Vec<Shape>,
+) {
+    shapes.clear();
+    let arena = snapshot.arena;
+    let blades = snapshot.blades;
+
+    // The arena is what the finale makes vanish: everything but the balls and the particles.
+    let opacity = finale::arena_opacity(snapshot.finale);
+
+    let ring = Shape {
+        opacity,
+        radius: arena.radius + style.ring_width / 2.0,
+        ..Shape::disc(arena.center, style.ring_width / 2.0, RING)
+    };
+    let arms = (blades.count > 0).then(|| Shape {
+        opacity,
+        radius: blades.length,
+        angle: blades.angle,
+        arms: blades.count,
+        ..Shape::disc(arena.center, blades.thickness / 2.0, BLADES)
+    });
+    let hub = (blades.hub_radius > 0.0).then(|| Shape {
+        opacity,
+        ..Shape::disc(arena.center, blades.hub_radius, HUB)
+    });
+    let solid = [Some(ring), arms, hub]
+        .into_iter()
+        .flatten()
+        .filter(|shape| shape.opacity > 0.0);
+    let ball_glow = ball_glow(snapshot, style, opacity);
+    let balls = snapshot.balls.iter().map(|ball| {
+        let material = BALLS + ball.generation % BALL_COLORS as u32;
+        let disc = Shape::disc(ball.center, snapshot.ball_radius, material);
+        Shape {
+            glow: disc.glow * ball_glow,
+            ..disc
+        }
+    });
+
+    if style.floor.is_some() && opacity > 0.0 {
+        // Reaches under the ring so that no gap shows.
+        let radius = arena.radius + style.ring_width / 2.0;
+        shapes.push(Shape {
+            opacity,
+            ..Shape::disc(arena.center, radius, FLOOR)
+        });
+    }
+    if let Some(shadow) = &style.shadow {
+        // All shadows lie on the floor, below every solid shape.
+        shapes.extend(balls.clone().map(|ball| ball.shadow(shadow)));
+        shapes.extend(solid.clone().map(|shape| shape.shadow(shadow)));
+    }
+    shapes.extend(solid);
+    // Below the balls, so that particles never hide them. Their size follows that of the balls.
+    let size = (snapshot.ball_radius / SPARK_BALL_RADIUS).clamp(0.5, 1.6);
+    shapes.extend(
+        effects
+            .sparks(snapshot.sim_time)
+            .map(|spark| streak(&spark, size, style.spark_opacity)),
+    );
+    shapes.extend(balls);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Srgb;
+/// Halos of many balls add up; dimming them keeps the arena from turning into one bright patch.
+fn ball_glow(snapshot: &Snapshot, style: &Style, arena_opacity: f32) -> f32 {
+    let Some(bloom) = &style.bloom else {
+        return 0.0;
+    };
+    // Once the arena is gone, the balls have the whole frame to themselves.
+    let arena = PI * snapshot.arena.radius * snapshot.arena.radius;
+    let frame = (FRAME_WIDTH * FRAME_HEIGHT) as f32;
+    let space = frame + (arena - frame) * arena_opacity;
+    let ball = PI * snapshot.ball_radius * snapshot.ball_radius;
+    let filled = snapshot.balls.len() as f32 * ball / space;
+    1.0 / (1.0 + bloom.crowd_dimming * filled)
+}
 
-    #[test]
-    fn srgb_converts_to_linear_light() {
-        assert_eq!(Srgb::BLACK.to_linear(), [0.0; 3]);
-        assert_eq!(Srgb::WHITE.to_linear(), [1.0; 3]);
-        let [mid, ..] = Srgb([128, 128, 128]).to_linear();
-        assert!((mid - 0.215_86).abs() < 1e-4, "got {mid}");
+fn streak(spark: &Spark, size: f32, opacity: f32) -> Shape {
+    let [x, y] = spark.position;
+    let [vx, vy] = spark.velocity;
+    let half_width = spark.size * size / 2.0;
+    // Points backwards from the particle.
+    let seconds = STREAK_SECONDS.min(MAX_STREAK / vx.hypot(vy).max(1.0));
+    let tail = [x - vx * seconds, y - vy * seconds];
+    let tint = match spark.tint {
+        Tint::Wall => 0,
+        Tint::Blade => 1,
+        Tint::Ball => 2,
+    };
+    Shape {
+        opacity: opacity * spark.strength,
+        ..Shape::capsule(spark.position, tail, half_width, SPARKS + tint)
     }
 }

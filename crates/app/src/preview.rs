@@ -1,7 +1,9 @@
 //! Shows the offscreen frame inside the window.
 
 use eframe::{egui, wgpu};
-use sekans_render::{FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError, test_card};
+use sekans_config::Look;
+use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError};
+use sekans_sim::{Ball, Blades, Snapshot};
 
 const FRAME_SIZE: egui::Vec2 = egui::vec2(FRAME_WIDTH as f32, FRAME_HEIGHT as f32);
 
@@ -13,10 +15,10 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// Renders the test card once; live frames follow with the simulation.
+    /// Renders a sample frame once; live frames follow with the simulation.
     pub fn new(state: &eframe::egui_wgpu::RenderState) -> Result<Self, RenderError> {
         let mut renderer = FrameRenderer::new(state.device.clone(), state.queue.clone())?;
-        renderer.render(&test_card::scene());
+        renderer.render(&sample(), &Effects::new(0), Look::Neon);
         let texture = state.renderer.write().register_native_texture(
             &state.device,
             renderer.display_view(),
@@ -37,6 +39,33 @@ impl Preview {
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+    }
+}
+
+/// A hand-made moment of a game, until the preview plays the simulation.
+fn sample() -> Snapshot {
+    let centers = [
+        [330.0, 620.0],
+        [610.0, 560.0],
+        [790.0, 830.0],
+        [420.0, 1010.0],
+        [640.0, 1090.0],
+        [270.0, 860.0],
+    ];
+    Snapshot {
+        ball_radius: 18.0,
+        balls: (0..)
+            .zip(centers)
+            .map(|(generation, center)| Ball { center, generation })
+            .collect(),
+        blades: Blades {
+            count: 6,
+            angle: 0.26,
+            length: 290.0,
+            thickness: 16.0,
+            hub_radius: 28.0,
+        },
+        ..Snapshot::default()
     }
 }
 
