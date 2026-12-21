@@ -41,11 +41,17 @@ impl Reverb {
         let mut out = [0.0; 2];
         for i in 0..LINES {
             let side = i % 2;
-            self.lines[i][self.positions[i]] = input[side] + taps[i] - shared;
+            self.lines[i][self.positions[i]] = audible(input[side] + taps[i] - shared);
             self.positions[i] = (self.positions[i] + 1) % DELAYS[i];
             // Alternating signs keep the echo from building up in the middle.
             out[side] += if i % 4 < 2 { taps[i] } else { -taps[i] };
         }
         out
     }
+}
+
+/// Replaces the last remains of an echo by zero. Computing with such tiny numbers is slow, and
+/// the live preview may be silent for a long time.
+fn audible(sample: f32) -> f32 {
+    if sample.abs() < 1e-15 { 0.0 } else { sample }
 }

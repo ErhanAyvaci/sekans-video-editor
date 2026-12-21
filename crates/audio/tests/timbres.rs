@@ -4,39 +4,49 @@ mod support;
 
 use std::f64::consts::TAU;
 
-use sekans_audio::{Frame, Hit, SAMPLE_RATE, Score, Timbre, mix, pentatonic_hz};
-use support::demo_score;
+use sekans_audio::{Frame, SAMPLE_RATE, Score, pentatonic_hz};
+use sekans_config::Timbre;
+use support::{db, demo_score, finale, hit, part, play, rms};
 
 const RATE: usize = SAMPLE_RATE as usize;
 
-fn single_note(timbre: Timbre) -> Vec<Frame> {
-    let hit = Hit {
-        time: 0.1,
-        step: 0,
-        velocity: 1.0,
-        pan: 0.0,
+/// Single notes and the final chord exactly as the user approved them: every 61st frame of each
+/// timbre in the order of `Timbre::ALL`, as 16-bit stereo. Made with the code of commit fa59869.
+const APPROVED: &[u8] = include_bytes!("data/approved_notes.s16");
+
+#[test]
+fn the_approved_notes_have_not_changed() {
+    let mut cues = vec![
+        hit(0.1, 0, 1.0, -0.5),
+        hit(1.1, 5, 0.6, 0.3),
+        hit(2.1, 13, 0.35, 0.8),
+    ];
+    cues.extend(finale(3.0));
+    let score = Score {
+        cues,
+        duration: 6.0,
     };
-    mix(
-        timbre,
-        &Score {
-            hits: vec![hit],
-            finale: None,
-            duration: 2.0,
-        },
-    )
+    let (approved, _) = APPROVED.as_chunks::<2>();
+    let mut approved = approved.iter().map(|&bytes| i16::from_le_bytes(bytes));
+    for timbre in Timbre::ALL {
+        for frame in play(timbre, &score).iter().step_by(61) {
+            for sample in frame {
+                let sample = (sample * 32767.0).round() as i16;
+                // One unit is far below what can be heard; another processor may round that way.
+                let difference = sample.abs_diff(approved.next().unwrap());
+                assert!(difference <= 1, "{timbre:?}: off by {difference}");
+            }
+        }
+    }
+    assert_eq!(approved.next(), None);
 }
 
-fn rms(sound: &[Frame]) -> f64 {
-    let sum: f64 = sound
-        .as_flattened()
-        .iter()
-        .map(|&s| f64::from(s).powi(2))
-        .sum();
-    (sum / (sound.len() * 2) as f64).sqrt()
-}
-
-fn db(ratio: f64) -> f64 {
-    20.0 * ratio.max(1e-12).log10()
+fn single_note(timbre: Timbre) -> Vec<Frame> {
+    let score = Score {
+        cues: vec![hit(0.1, 0, 1.0, 0.0)],
+        duration: 2.0,
+    };
+    play(timbre, &score)
 }
 
 /// Strength of one frequency in the left channel, seen through a Hann window.
@@ -83,9 +93,9 @@ fn click_level(sound: &[Frame]) -> f64 {
 fn the_demo_is_repeatable_stereo_and_never_clips() {
     let score = demo_score();
     for timbre in Timbre::ALL {
-        let sound = mix(timbre, &score);
+        let sound = play(timbre, &score);
         assert_eq!(sound.len(), (score.duration * RATE as f64) as usize);
-        assert_eq!(sound, mix(timbre, &score), "{timbre:?}");
+        assert_eq!(sound, play(timbre, &score), "{timbre:?}");
         let samples = sound.as_flattened();
         assert!(samples.iter().all(|s| s.abs() <= 0.8), "{timbre:?}");
 
@@ -100,7 +110,7 @@ fn the_demo_is_repeatable_stereo_and_never_clips() {
 fn many_collisions_do_not_become_a_wall_of_sound() {
     let score = demo_score();
     for timbre in Timbre::ALL {
-        let sound = mix(timbre, &score);
+        let sound = play(timbre, &score);
         // About 4 strikes per second in the middle, more than 30 before the ending.
         let middle = rms(&sound[3 * RATE..5 * RATE]);
         let busy = rms(&sound[8 * RATE..9 * RATE + RATE / 2]);
@@ -112,22 +122,17 @@ fn many_collisions_do_not_become_a_wall_of_sound() {
 #[test]
 fn there_are_no_clicks_even_when_voices_are_replaced() {
     // 99 strikes per second of the longest timbre replace voices all the time.
-    let hits = (0..300)
-        .map(|n| Hit {
-            time: f64::from(n) * 0.0101,
-            step: n % 14,
-            velocity: 1.0,
-            pan: 0.0,
-        })
+    let mut cues: Vec<_> = (0..300)
+        .map(|n| hit(f64::from(n) * 0.0101, n % 14, 1.0, 0.0))
         .collect();
+    cues.extend(finale(3.1));
     let flood = Score {
-        hits,
-        finale: Some(3.1),
+        cues,
         duration: 4.0,
     };
     for timbre in Timbre::ALL {
         for score in [&demo_score(), &flood] {
-            let mut sound = mix(timbre, score);
+            let mut sound = play(timbre, score);
             let level = db(click_level(&sound));
             println!("{timbre:?}: {level:.1} dBFS");
             assert!(level < -50.0, "{timbre:?}: {level} dBFS");
@@ -154,8 +159,7 @@ fn a_note_is_richer_than_a_sine_and_its_overtones_fade_first() {
     ];
     for (timbre, ratios) in overtones {
         let sound = single_note(timbre);
-        let part =
-            |from: f64, to: f64| &sound[(from * RATE as f64) as usize..(to * RATE as f64) as usize];
+        let part = |from, to| part(&sound, from, to);
         // The left copy is tuned slightly low; the windows are too short to resolve that.
         let hz = f64::from(pentatonic_hz(0));
         let (early, late) = (part(0.1, 0.15), part(0.6, 0.65));

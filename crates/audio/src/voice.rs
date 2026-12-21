@@ -1,6 +1,8 @@
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
-use crate::timbre::{Recipe, Timbre};
+use sekans_config::Timbre;
+
+use crate::timbre::recipe;
 use crate::{Frame, SAMPLE_RATE};
 
 const RATE: f32 = SAMPLE_RATE as f32;
@@ -95,7 +97,7 @@ pub(crate) struct Voice {
 
 impl Voice {
     pub fn new(strike: Strike, seed: u32) -> Self {
-        let recipe: &Recipe = strike.timbre.recipe();
+        let recipe = recipe(strike.timbre);
         // Hashed so that consecutive notes get unrelated noise.
         let mut rng = Rng::new(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9));
         for _ in 0..4 {

@@ -1,19 +1,4 @@
-/// Character of the notes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Timbre {
-    /// Wooden bar with a soft mallet: warm and short.
-    Marimba,
-    /// Glass bell: bright, shimmering, long.
-    Glass,
-    /// Soft synthesizer pluck: wide and electronic.
-    NeonPluck,
-    /// Metal tongue on a wooden box: round and intimate.
-    Kalimba,
-}
-
-impl Timbre {
-    pub const ALL: [Self; 4] = [Self::Marimba, Self::Glass, Self::NeonPluck, Self::Kalimba];
-}
+use sekans_config::Timbre;
 
 /// One vibration mode of the sounding body.
 pub(crate) struct Partial {
@@ -43,14 +28,17 @@ const fn partial(ratio: f32, level: f32, t60: f32) -> Partial {
     Partial { ratio, level, t60 }
 }
 
-impl Timbre {
-    pub(crate) fn recipe(self) -> &'static Recipe {
-        match self {
-            Self::Marimba => &MARIMBA,
-            Self::Glass => &GLASS,
-            Self::NeonPluck => &NEON_PLUCK,
-            Self::Kalimba => &KALIMBA,
-        }
+/// How a timbre is made.
+pub(crate) fn recipe(timbre: Timbre) -> &'static Recipe {
+    match timbre {
+        // Wooden bar with a soft mallet: warm and short.
+        Timbre::Marimba => &MARIMBA,
+        // Glass bell: bright, shimmering, long.
+        Timbre::Glass => &GLASS,
+        // Soft synthesizer pluck: wide and electronic.
+        Timbre::NeonPluck => &NEON_PLUCK,
+        // Metal tongue on a wooden box: round and intimate.
+        Timbre::Kalimba => &KALIMBA,
     }
 }
 

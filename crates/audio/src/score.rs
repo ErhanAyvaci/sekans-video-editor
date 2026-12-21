@@ -1,146 +1,129 @@
-use crate::{Frame, Synth, Timbre, samples};
+use std::fmt;
 
-/// Hits closer together than this many seconds sound as one.
-pub const MERGE_WINDOW: f64 = 0.010;
+use sekans_config::SoundConfig;
+use sekans_sim::TimedEvent;
 
-/// One collision to be heard.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hit {
-    /// Seconds of video time.
-    pub time: f64,
-    /// Step of the pentatonic scale, see [`pentatonic_hz`](crate::pentatonic_hz).
-    pub step: u32,
-    /// Strength, 0.0..=1.0.
-    pub velocity: f32,
-    /// -1.0 is left, 1.0 is right.
-    pub pan: f32,
-}
+use crate::{Cue, Frame, Player, samples};
+
+/// Longest sound that [`mix`] produces, in seconds.
+pub const MAX_DURATION: f64 = 600.0;
 
 /// Everything that is heard in one video.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Score {
-    pub hits: Vec<Hit>,
-    /// Second at which the ending is played.
-    pub finale: Option<f64>,
+    pub cues: Vec<Cue>,
     /// Length of the result in seconds.
     pub duration: f64,
 }
 
-/// Sorts hits by time and joins those within [`MERGE_WINDOW`] of the first of their group.
-///
-/// The joined hit has the time of the first, the note and side of the strongest, and a
-/// strength that grows with the energy of all.
-pub fn merge_hits(hits: &[Hit]) -> Vec<Hit> {
-    let mut sorted = hits.to_vec();
-    sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
-
-    let mut merged = Vec::new();
-    let mut rest = sorted.as_slice();
-    while let Some(&first) = rest.first() {
-        let size = rest.partition_point(|hit| hit.time - first.time < MERGE_WINDOW);
-        let (group, later) = rest.split_at(size.max(1));
-        let strongest = group.iter().fold(first, |best, &hit| {
-            if hit.velocity > best.velocity {
-                hit
-            } else {
-                best
-            }
-        });
-        let energy: f32 = group.iter().map(|hit| hit.velocity.powi(2)).sum();
-        merged.push(Hit {
-            time: first.time,
-            velocity: energy.sqrt().min(1.0),
-            ..strongest
-        });
-        rest = later;
+impl Score {
+    /// `duration` is `Simulation::video_time` after the run.
+    pub fn from_events(events: &[TimedEvent], duration: f64) -> Self {
+        Self {
+            cues: events.iter().filter_map(Cue::from_event).collect(),
+            duration,
+        }
     }
-    merged
 }
 
-/// Renders a whole score. The end is faded out, so it can be cut there without a click.
-pub fn mix(timbre: Timbre, score: &Score) -> Vec<Frame> {
-    const FADE_SECONDS: f64 = 0.4;
-    let length = samples(score.duration);
-    let fade_start = length.saturating_sub(samples(FADE_SECONDS));
-    let finale = score.finale.map(samples);
-    let hits = merge_hits(&score.hits);
-    let mut hits = hits.iter().peekable();
+/// Why a [`Score`] cannot be played. `Display` gives the Turkish message for the user.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AudioError {
+    /// The duration is not a number between 0 and [`MAX_DURATION`].
+    Duration(f64),
+    /// A cue is not a valid time or lies outside of the video.
+    CueTime { cue: Cue, duration: f64 },
+}
 
-    let mut synth = Synth::new(timbre);
+impl fmt::Display for AudioError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Duration(duration) => write!(
+                f,
+                "Ses üretilemedi: süre {duration} s olamaz, en fazla {MAX_DURATION} s olabilir."
+            ),
+            Self::CueTime { cue, duration } => write!(
+                f,
+                "Ses üretilemedi: {} s anındaki ses, {duration} s süren videonun dışında kalıyor.",
+                cue.time
+            ),
+        }
+    }
+}
+
+impl std::error::Error for AudioError {}
+
+/// Renders a whole score with the same [`Player`] as the live preview.
+///
+/// The end is faded out, so it can be cut there without a click.
+pub fn mix(config: &SoundConfig, score: &Score) -> Result<Vec<Frame>, AudioError> {
+    let duration = score.duration;
+    if !(0.0..=MAX_DURATION).contains(&duration) {
+        return Err(AudioError::Duration(duration));
+    }
+    let length = samples(duration);
+    let misplaced = |cue: &&Cue| !(cue.time >= 0.0 && samples(cue.time) <= length);
+    if let Some(&cue) = score.cues.iter().find(misplaced) {
+        return Err(AudioError::CueTime { cue, duration });
+    }
+    let mut cues = score.cues.clone();
+    cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut cues = cues.into_iter().peekable();
+
+    let mut player = Player::new(config);
+    player.end_at(duration);
+    let length = length as usize;
     let mut out = Vec::with_capacity(length);
-    for n in 0..length + Synth::LATENCY {
-        while let Some(hit) = hits.next_if(|hit| samples(hit.time) <= n) {
-            synth.strike(hit.step, hit.velocity, hit.pan);
+    for n in 0..length + Player::LATENCY {
+        while let Some(cue) = cues.next_if(|cue| samples(cue.time) <= n as u64) {
+            player.push_cue(cue);
         }
-        if finale == Some(n) {
-            synth.finale();
-        }
-        if n == fade_start {
-            synth.fade_out((length - fade_start) as f64 / f64::from(crate::SAMPLE_RATE));
-        }
-        let frame = synth.next_frame();
-        if n >= Synth::LATENCY {
+        let frame = player.next_frame();
+        if n >= Player::LATENCY {
             out.push(frame);
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sound;
 
-    fn hit(time: f64, step: u32, velocity: f32) -> Hit {
-        Hit {
-            time,
-            step,
-            velocity,
-            pan: 0.0,
+    fn finale(time: f64, duration: f64) -> Score {
+        Score {
+            cues: vec![Cue {
+                time,
+                sound: Sound::Finale,
+            }],
+            duration,
         }
     }
 
     #[test]
-    fn hits_within_10_ms_become_one() {
-        let hits = [
-            hit(1.009, 7, 0.4),
-            hit(1.0, 3, 0.3),
-            hit(1.0101, 9, 0.5),
-            hit(2.0, 1, 1.0),
-        ];
-        let merged = merge_hits(&hits);
-        assert_eq!(merged.len(), 3);
-        assert_eq!((merged[0].time, merged[0].step), (1.0, 7));
-        assert!((merged[0].velocity - 0.5).abs() < 1e-6);
-        assert_eq!(merged[1], hits[2]);
-        assert_eq!(merged[2], hits[3]);
+    fn impossible_durations_are_errors() {
+        let config = SoundConfig::default();
+        for duration in [f64::NAN, f64::INFINITY, -1.0, 1e300, MAX_DURATION + 1.0] {
+            let score = Score {
+                cues: Vec::new(),
+                duration,
+            };
+            let error = mix(&config, &score).unwrap_err();
+            assert!(matches!(error, AudioError::Duration(_)));
+            assert!(error.to_string().contains("süre"));
+        }
+        assert_eq!(mix(&config, &finale(0.0, 0.0)), Ok(Vec::new()));
     }
 
     #[test]
-    fn a_long_chain_of_close_hits_is_not_swallowed() {
-        // 4 ms apart: the window restarts with every group, so each holds three hits.
-        let hits: Vec<Hit> = (0..99).map(|n| hit(f64::from(n) * 0.004, 0, 0.1)).collect();
-        assert_eq!(merge_hits(&hits).len(), 33);
-    }
-
-    #[test]
-    fn merged_strength_is_limited() {
-        let hits = [hit(0.0, 0, 1.0); 20];
-        assert_eq!(merge_hits(&hits), [hit(0.0, 0, 1.0)]);
-        assert!(merge_hits(&[]).is_empty());
-    }
-
-    #[test]
-    fn a_hit_is_heard_at_its_time() {
-        let score = Score {
-            hits: vec![hit(0.5, 0, 1.0)],
-            finale: None,
-            duration: 1.5,
-        };
-        let sound = mix(Timbre::Marimba, &score);
-        assert_eq!(sound.len(), 72_000);
-        let start = sound.iter().position(|f| f[0].abs() > 1e-3).unwrap();
-        // Within half a video frame at 60 FPS.
-        assert!((24_000..24_400).contains(&start), "{start}");
-        assert!(sound[71_999][0].abs() < 1e-4);
+    fn a_finale_outside_of_the_video_is_an_error() {
+        let config = SoundConfig::default();
+        for time in [f64::NAN, f64::INFINITY, -0.5, 1.01] {
+            let error = mix(&config, &finale(time, 1.0)).unwrap_err();
+            assert!(matches!(error, AudioError::CueTime { .. }), "{time}");
+        }
+        // The last event of a run may lie exactly on the end.
+        assert!(mix(&config, &finale(1.0, 1.0)).is_ok());
     }
 }

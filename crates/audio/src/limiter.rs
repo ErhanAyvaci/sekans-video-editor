@@ -22,10 +22,16 @@ pub(crate) struct Limiter {
 
 impl Limiter {
     pub fn new() -> Self {
+        // Each queue briefly holds one value more than the window. With the room for it, `next`
+        // never allocates.
+        let mut delay = VecDeque::with_capacity(LATENCY + 1);
+        delay.resize(LATENCY, [0.0; 2]);
+        let mut gains = VecDeque::with_capacity(LATENCY + 1);
+        gains.resize(LATENCY, 1.0);
         Self {
-            delay: vec![[0.0; 2]; LATENCY].into(),
-            minimum: VecDeque::new(),
-            gains: vec![1.0; LATENCY].into(),
+            delay,
+            minimum: VecDeque::with_capacity(LATENCY + 2),
+            gains,
             gain_sum: LATENCY as f64,
             held: 1.0,
             time: 0,
