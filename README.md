@@ -209,7 +209,7 @@ flowchart TD
 1. Her görevin önceden yazılmış, ölçülebilir kabul ölçütleri vardır.
 2. Kodu yazan ajan kendi işini onaylayamaz. Denetçi, rapora güvenmeden ölçütleri kendisi çalıştırır.
 3. Çalıştırılamayan kontrol "geçti" sayılmaz, kullanıcı doğrulaması bekleyenler listesine girer.
-4. Aynı anda en fazla iki ajan kod yazar ve farklı parçalar üzerinde çalışır.
+4. Aynı anda en fazla beş ajan kod yazar ve farklı parçalar üzerinde çalışır.
 5. Aynı sorun üç denemede çözülmezse iş durur ve proje sahibine sorulur.
 6. Bir aşama bitmeden sonrakine geçilmez. Riskli konular önce küçük bir denemeyle sınanır.
 
