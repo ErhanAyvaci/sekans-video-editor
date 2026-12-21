@@ -1,0 +1,181 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{APP_VERSION, SCHEMA_VERSION};
+
+/// Everything needed to produce one video.
+///
+/// The fields can be set freely; [`validate`](Self::validate) tells whether the result is usable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectConfig {
+    /// Layout of the JSON text, always [`SCHEMA_VERSION`] in a valid config.
+    pub schema_version: u32,
+    /// Application version that wrote the config. Reading keeps the stored value, so whoever
+    /// produces a new video has to set it to [`APP_VERSION`].
+    pub app_version: String,
+    /// Same version, config and seed give the same video.
+    pub seed: u64,
+    pub mode: GameConfig,
+    pub texts: TextConfig,
+    pub sound: SoundConfig,
+}
+
+impl Default for ProjectConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            app_version: APP_VERSION.to_owned(),
+            seed: 1,
+            mode: GameConfig::default(),
+            texts: TextConfig::default(),
+            sound: SoundConfig::default(),
+        }
+    }
+}
+
+/// The game and its own settings. Each new game adds a variant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameConfig {
+    /// "Top Katlama": balls multiply when they hit the outer circle.
+    BallMultiplier(BallMultiplierConfig),
+}
+
+impl Default for GameConfig {
+    fn default() -> Self {
+        Self::BallMultiplier(BallMultiplierConfig::default())
+    }
+}
+
+/// Settings of "Top Katlama". The allowed ranges are in [`limits`](crate::limits).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BallMultiplierConfig {
+    pub initial_balls: u32,
+    /// Ball count that starts the finale.
+    pub goal: u32,
+    /// The ball count never exceeds this.
+    pub max_balls: u32,
+    pub spawn_rule: SpawnRule,
+    /// Radius before automatic shrinking, in pixels.
+    pub ball_radius: f32,
+    /// Pixels per second squared.
+    pub gravity: f32,
+    /// Share of the speed kept after a bounce.
+    pub bounce: f32,
+    /// Pixels per second.
+    pub max_speed: f32,
+    /// Speed towards the wall from which a hit counts, in pixels per second.
+    pub min_impact_speed: f32,
+    /// Seconds until the same ball can multiply again.
+    pub ball_cooldown: f32,
+    /// Number of arms starting at the center.
+    pub blade_count: u32,
+    /// Radians per second.
+    pub blade_speed: f32,
+    /// Pixels.
+    pub blade_thickness: f32,
+    /// Seconds until the game ends without reaching the goal.
+    pub time_limit: f32,
+}
+
+impl Default for BallMultiplierConfig {
+    fn default() -> Self {
+        Self {
+            initial_balls: 1,
+            goal: 1000,
+            max_balls: 1000,
+            spawn_rule: SpawnRule::PlusOne,
+            ball_radius: 18.0,
+            gravity: 900.0,
+            bounce: 0.9,
+            max_speed: 1600.0,
+            min_impact_speed: 80.0,
+            ball_cooldown: 0.25,
+            blade_count: 6,
+            blade_speed: 0.8,
+            blade_thickness: 16.0,
+            time_limit: 45.0,
+        }
+    }
+}
+
+/// What a valid hit on the outer circle adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpawnRule {
+    PlusOne,
+    PlusTwo,
+    PlusThree,
+    /// Doubles the total on screen, at most once per
+    /// [`MIN_DOUBLE_COOLDOWN`](crate::limits::MIN_DOUBLE_COOLDOWN).
+    DoubleTotal,
+}
+
+impl SpawnRule {
+    pub const ALL: [Self; 4] = [
+        Self::PlusOne,
+        Self::PlusTwo,
+        Self::PlusThree,
+        Self::DoubleTotal,
+    ];
+}
+
+/// Texts drawn on the video. An empty text is not drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TextConfig {
+    pub title: String,
+    pub subtitle: String,
+    /// Word before the ball count, without the colon.
+    pub counter_label: String,
+    /// Final text when the goal is reached. May contain
+    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER).
+    pub goal_reached: String,
+    /// Final text when the time runs out. May contain
+    /// [`COUNT_PLACEHOLDER`](crate::COUNT_PLACEHOLDER).
+    pub time_up: String,
+}
+
+impl Default for TextConfig {
+    fn default() -> Self {
+        Self {
+            title: "1000 topa ulaşabilir mi?".to_owned(),
+            subtitle: "Her çarpma yeni bir top ekler".to_owned(),
+            counter_label: "Toplar".to_owned(),
+            goal_reached: "{sayı} TOPA ULAŞTI!".to_owned(),
+            time_up: "SÜRE BİTTİ: {sayı}".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SoundConfig {
+    pub timbre: Timbre,
+    /// 0 is silent, 1 is the full level of the mix.
+    pub volume: f32,
+}
+
+impl Default for SoundConfig {
+    fn default() -> Self {
+        Self {
+            timbre: Timbre::NeonPluck,
+            volume: 1.0,
+        }
+    }
+}
+
+/// Instrument that plays the hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Timbre {
+    Marimba,
+    Glass,
+    NeonPluck,
+    Kalimba,
+}
+
+impl Timbre {
+    pub const ALL: [Self; 4] = [Self::Marimba, Self::Glass, Self::NeonPluck, Self::Kalimba];
+}

@@ -1,0 +1,310 @@
+use std::fmt;
+
+use crate::field::{Rule, turkish};
+use crate::{BallMultiplierConfig, Field, GameConfig, ProjectConfig, SCHEMA_VERSION, limits};
+
+/// A setting with an unusable value. `Display` gives the Turkish message shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    pub field: Field,
+    pub message: String,
+}
+
+impl FieldError {
+    /// The value breaks the rule of the field.
+    pub(crate) fn value(field: Field, found: impl fmt::Display) -> Self {
+        Self {
+            field,
+            message: format!(
+                "“{}” {}; girilen değer: {found}.",
+                field.label(),
+                field.rule()
+            ),
+        }
+    }
+}
+
+impl fmt::Display for FieldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for FieldError {}
+
+impl ProjectConfig {
+    /// Checks every setting and returns all problems, not only the first.
+    pub fn validate(&self) -> Result<(), Vec<FieldError>> {
+        let mut errors = Vec::new();
+        if self.schema_version != SCHEMA_VERSION {
+            errors.push(FieldError::value(Field::SchemaVersion, self.schema_version));
+        }
+        match &self.mode {
+            GameConfig::BallMultiplier(config) => config.check(&mut errors),
+        }
+        for (field, text) in [
+            (Field::AppVersion, &self.app_version),
+            (Field::Title, &self.texts.title),
+            (Field::Subtitle, &self.texts.subtitle),
+            (Field::CounterLabel, &self.texts.counter_label),
+            (Field::GoalReached, &self.texts.goal_reached),
+            (Field::TimeUp, &self.texts.time_up),
+        ] {
+            let length = text.chars().count();
+            if length > limits::TEXT_MAX_CHARS {
+                errors.push(FieldError::value(field, format!("{length} karakter")));
+            }
+        }
+        check_number(Field::Volume, self.sound.volume, &mut errors);
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+impl BallMultiplierConfig {
+    fn check(&self, errors: &mut Vec<FieldError>) {
+        for (field, value) in [
+            (Field::InitialBalls, self.initial_balls),
+            (Field::Goal, self.goal),
+            (Field::MaxBalls, self.max_balls),
+            (Field::BladeCount, self.blade_count),
+        ] {
+            if let Rule::Count(range) = field.rule()
+                && !range.contains(&value)
+            {
+                errors.push(FieldError::value(field, value));
+            }
+        }
+        for (field, value) in [
+            (Field::BallRadius, self.ball_radius),
+            (Field::Gravity, self.gravity),
+            (Field::Bounce, self.bounce),
+            (Field::MaxSpeed, self.max_speed),
+            (Field::MinImpactSpeed, self.min_impact_speed),
+            (Field::BallCooldown, self.ball_cooldown),
+            (Field::BladeSpeed, self.blade_speed),
+            (Field::BladeThickness, self.blade_thickness),
+            (Field::TimeLimit, self.time_limit),
+        ] {
+            check_number(field, value, errors);
+        }
+
+        let (initial, goal, max) = (self.initial_balls, self.goal, self.max_balls);
+        if goal > max {
+            errors.push(FieldError {
+                field: Field::Goal,
+                message: format!(
+                    "“Hedef” ({goal}), “En fazla top” değerinden ({max}) büyük olamaz; \
+                     yoksa hedefe hiç ulaşılamaz."
+                ),
+            });
+        }
+        if initial >= goal {
+            errors.push(FieldError {
+                field: Field::InitialBalls,
+                message: format!(
+                    "“Başlangıç topu” ({initial}), “Hedef” değerinden ({goal}) küçük olmalı; \
+                     yoksa oyun başlamadan biter."
+                ),
+            });
+        }
+        if initial > max {
+            errors.push(FieldError {
+                field: Field::InitialBalls,
+                message: format!(
+                    "“Başlangıç topu” ({initial}), “En fazla top” değerinden ({max}) büyük olamaz."
+                ),
+            });
+        }
+    }
+}
+
+/// NaN and infinity are outside every range.
+fn check_number(field: Field, value: f32, errors: &mut Vec<FieldError>) {
+    if let Rule::Number(range, _) = field.rule()
+        && !range.contains(&value)
+    {
+        errors.push(FieldError::value(field, turkish(value)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ball(config: &mut ProjectConfig) -> &mut BallMultiplierConfig {
+        let GameConfig::BallMultiplier(ball) = &mut config.mode;
+        ball
+    }
+
+    /// Errors after changing the defaults.
+    fn errors(change: impl FnOnce(&mut ProjectConfig)) -> Vec<FieldError> {
+        let mut config = ProjectConfig::default();
+        change(&mut config);
+        config.validate().err().unwrap_or_default()
+    }
+
+    #[test]
+    fn whole_numbers_accept_exactly_their_range() {
+        type Slot = fn(&mut BallMultiplierConfig) -> &mut u32;
+        // Field, access, default, smallest and largest value of PLAN.md 4.4.
+        let table: [(Field, Slot, u32, u32, u32); 4] = [
+            (Field::InitialBalls, |b| &mut b.initial_balls, 1, 1, 50),
+            (Field::Goal, |b| &mut b.goal, 1000, 10, 5000),
+            (Field::MaxBalls, |b| &mut b.max_balls, 1000, 10, 5000),
+            (Field::BladeCount, |b| &mut b.blade_count, 6, 0, 12),
+        ];
+        for (field, slot, default, min, max) in table {
+            assert_eq!(*slot(ball(&mut ProjectConfig::default())), default);
+            let with = |value: u32| {
+                errors(|config| {
+                    let ball = ball(config);
+                    // Keeps the rules between fields out of this test.
+                    match field {
+                        Field::Goal => ball.max_balls = value,
+                        Field::MaxBalls => ball.goal = value,
+                        _ => {}
+                    }
+                    *slot(ball) = value;
+                })
+            };
+            assert_eq!(with(min), [], "{field:?}");
+            assert_eq!(with(max), [], "{field:?}");
+            for wrong in [min.checked_sub(1), Some(max + 1)].into_iter().flatten() {
+                let expected = format!(
+                    "“{}” {min} ile {max} arasında bir tam sayı olmalı; girilen değer: {wrong}.",
+                    field.label()
+                );
+                assert!(
+                    with(wrong)
+                        .iter()
+                        .any(|e| e.field == field && e.message == expected),
+                    "{expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_numbers_accept_exactly_their_range() {
+        type Slot = fn(&mut ProjectConfig) -> &mut f32;
+        // Field, access, default, smallest and largest value of PLAN.md 4.4, range in the message.
+        #[rustfmt::skip]
+        let table: [(Field, Slot, f32, f32, f32, &str); 10] = [
+            (Field::BallRadius, |c| &mut ball(c).ball_radius, 18.0, 6.0, 40.0, "6 ile 40 px"),
+            (Field::Gravity, |c| &mut ball(c).gravity, 900.0, 0.0, 3000.0, "0 ile 3000 px/s²"),
+            (Field::Bounce, |c| &mut ball(c).bounce, 0.9, 0.0, 1.0, "0 ile 1"),
+            (Field::MaxSpeed, |c| &mut ball(c).max_speed, 1600.0, 200.0, 2500.0, "200 ile 2500 px/s"),
+            (Field::MinImpactSpeed, |c| &mut ball(c).min_impact_speed, 80.0, 0.0, 500.0, "0 ile 500 px/s"),
+            (Field::BallCooldown, |c| &mut ball(c).ball_cooldown, 0.25, 0.05, 2.0, "0,05 ile 2 saniye"),
+            (Field::BladeSpeed, |c| &mut ball(c).blade_speed, 0.8, -5.0, 5.0, "-5 ile 5 rad/s"),
+            (Field::BladeThickness, |c| &mut ball(c).blade_thickness, 16.0, 6.0, 40.0, "6 ile 40 px"),
+            (Field::TimeLimit, |c| &mut ball(c).time_limit, 45.0, 5.0, 180.0, "5 ile 180 saniye"),
+            (Field::Volume, |c| &mut c.sound.volume, 1.0, 0.0, 1.0, "0 ile 1"),
+        ];
+        for (field, slot, default, min, max, range) in table {
+            assert_eq!(*slot(&mut ProjectConfig::default()), default);
+            let with = |value: f32| errors(|config| *slot(config) = value);
+            assert_eq!(with(min), [], "{field:?}");
+            assert_eq!(with(max), [], "{field:?}");
+            for (wrong, shown) in [
+                (min.next_down(), turkish(min.next_down())),
+                (max.next_up(), turkish(max.next_up())),
+                (min - 1.5, turkish(min - 1.5)),
+                (f32::NAN, "sayı değil".to_owned()),
+                (f32::INFINITY, "sonsuz".to_owned()),
+                (f32::NEG_INFINITY, "sonsuz".to_owned()),
+            ] {
+                let message = format!(
+                    "“{}” {range} arasında bir sayı olmalı; girilen değer: {shown}.",
+                    field.label()
+                );
+                assert_eq!(with(wrong), [FieldError { field, message }]);
+            }
+        }
+    }
+
+    #[test]
+    fn texts_are_limited_by_characters_not_bytes() {
+        type Slot = fn(&mut ProjectConfig) -> &mut String;
+        let table: [(Field, Slot); 6] = [
+            (Field::AppVersion, |c| &mut c.app_version),
+            (Field::Title, |c| &mut c.texts.title),
+            (Field::Subtitle, |c| &mut c.texts.subtitle),
+            (Field::CounterLabel, |c| &mut c.texts.counter_label),
+            (Field::GoalReached, |c| &mut c.texts.goal_reached),
+            (Field::TimeUp, |c| &mut c.texts.time_up),
+        ];
+        for (field, slot) in table {
+            let with = |length| errors(|config| *slot(config) = "ğ".repeat(length));
+            assert_eq!(with(0), []);
+            assert_eq!(with(60), []);
+            let message = format!(
+                "“{}” en fazla 60 karakterlik bir metin olmalı; girilen değer: 61 karakter.",
+                field.label()
+            );
+            assert_eq!(with(61), [FieldError { field, message }]);
+        }
+    }
+
+    #[test]
+    fn ball_counts_have_to_fit_together() {
+        let with = |initial, goal, max| {
+            errors(|config| {
+                let ball = ball(config);
+                (ball.initial_balls, ball.goal, ball.max_balls) = (initial, goal, max);
+            })
+        };
+        assert_eq!(with(1, 1000, 1000), []);
+        assert_eq!(with(49, 50, 50), []);
+
+        let unreachable = with(1, 1001, 1000);
+        assert_eq!(unreachable.len(), 1);
+        assert_eq!(unreachable[0].field, Field::Goal);
+        assert!(unreachable[0].message.contains("hiç ulaşılamaz"));
+
+        for goal in [50, 49] {
+            let already_over = with(50, goal, 1000);
+            assert_eq!(already_over.len(), 1);
+            assert_eq!(already_over[0].field, Field::InitialBalls);
+            assert!(already_over[0].message.contains("başlamadan biter"));
+        }
+
+        let too_many = with(50, 1000, 49);
+        assert_eq!(too_many.len(), 2);
+        assert_eq!(too_many[1].field, Field::InitialBalls);
+        assert!(
+            too_many[1]
+                .message
+                .contains("“En fazla top” değerinden (49)")
+        );
+    }
+
+    #[test]
+    fn all_problems_are_reported_together() {
+        let fields: Vec<_> = errors(|config| {
+            config.schema_version = 2;
+            config.texts.title = "a".repeat(61);
+            config.sound.volume = 2.0;
+            ball(config).gravity = -1.0;
+            ball(config).blade_count = 13;
+        })
+        .iter()
+        .map(|error| error.field)
+        .collect();
+        assert_eq!(
+            fields,
+            [
+                Field::SchemaVersion,
+                Field::BladeCount,
+                Field::Gravity,
+                Field::Title,
+                Field::Volume
+            ]
+        );
+    }
+}
