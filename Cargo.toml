@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+fvs-config = { path = "crates/config" }
+fvs-sim = { path = "crates/sim" }
+fvs-render = { path = "crates/render" }
+fvs-audio = { path = "crates/audio" }
+fvs-export = { path = "crates/export" }
+
+# Default features render through wgpu and leave the glow backend off.
+eframe = "0.38.1"
+
+[workspace.lints.rust]
+# "deny" rather than "forbid": a crate can still opt out locally if a GPU or OS call needs it.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.lints.cargo]
+# The crates are still empty, so their internal dependencies are declared but not used yet.
+# Remove this once Phase 1 code is in place.
+unused_dependencies = "allow"

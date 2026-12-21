@@ -1,0 +1,16 @@
+[package]
+name = "fvs-export"
+description = "MP4 export pipeline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fvs-audio.workspace = true
+fvs-config.workspace = true
+fvs-render.workspace = true
+fvs-sim.workspace = true
