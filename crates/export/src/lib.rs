@@ -10,7 +10,7 @@ mod probe;
 mod writer;
 
 pub use encoder::{Encoder, EncoderChoice, Rejected, select_encoder, try_encoder};
-pub use error::ExportError;
+pub use error::{ExportError, FfmpegFailure};
 pub use ffmpeg::FfmpegTools;
 pub use probe::{AudioInfo, MediaInfo, probe};
 pub use writer::{EncodedVideo, Mp4Writer};

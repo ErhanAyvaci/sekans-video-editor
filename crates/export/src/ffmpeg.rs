@@ -69,9 +69,7 @@ fn run(program: &Path, args: &[PathBuf]) -> Result<Vec<u8>, ExportError> {
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        Err(ExportError::Ffmpeg {
-            stderr: stderr_tail(&output.stderr),
-        })
+        Err(ExportError::ffmpeg(stderr_tail(&output.stderr)))
     }
 }
 

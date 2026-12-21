@@ -1,5 +1,5 @@
-use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::thread::{self, JoinHandle};
@@ -9,9 +9,10 @@ use crate::{Encoder, ExportError, FfmpegTools, MediaInfo, VideoSpec, probe};
 
 /// Streams RGBA frames to FFmpeg and produces an MP4.
 ///
-/// The file is written as `<name>.partial.mp4` and gets its real name only in [`finish`].
-/// Dropping the writer before that stops FFmpeg and deletes the partial file, which is also
-/// how an export is cancelled.
+/// The file is written as `<name>.partial.mp4` and gets its real name only in [`finish`]. A
+/// partial file that already exists is left alone; a numbered name is used instead.
+/// Dropping the writer before that stops FFmpeg and deletes its partial file, which is also how
+/// an export is cancelled.
 ///
 /// [`finish`]: Mp4Writer::finish
 #[derive(Debug)]
@@ -19,12 +20,12 @@ pub struct Mp4Writer {
     tools: FfmpegTools,
     spec: VideoSpec,
     output: PathBuf,
-    partial: PathBuf,
     child: Child,
     stdin: Option<ChildStdin>,
     stderr: Option<JoinHandle<Vec<u8>>>,
     frames: u64,
-    done: bool,
+    // Dropped after `Drop::drop` has stopped FFmpeg: Windows cannot delete an open file.
+    partial: PartialFile,
 }
 
 /// A finished and verified video.
@@ -55,6 +56,11 @@ impl Mp4Writer {
         };
         let output = absolute(output)?;
         let audio_wav = absolute(audio_wav)?;
+        // Checked here because FFmpeg would only report it in English after the first frames.
+        File::open(&audio_wav).map_err(|source| ExportError::Audio {
+            path: audio_wav.clone(),
+            source,
+        })?;
         refuse_existing(&output)?;
         if let Some(folder) = output.parent() {
             fs::create_dir_all(folder).map_err(|source| ExportError::Output {
@@ -63,8 +69,9 @@ impl Mp4Writer {
             })?;
         }
 
-        let partial = output.with_extension("partial.mp4");
-        let mut child = tools.spawn_ffmpeg(&encode_args(encoder, spec, &audio_wav, &partial))?;
+        let partial = PartialFile::create(&output)?;
+        let args = encode_args(encoder, spec, &audio_wav, &partial.path);
+        let mut child = tools.spawn_ffmpeg(&args)?;
         let stdin = child.stdin.take();
         // FFmpeg blocks once the stderr pipe is full, so it is drained the whole time.
         let stderr = child
@@ -75,12 +82,11 @@ impl Mp4Writer {
             tools: tools.clone(),
             spec,
             output,
-            partial,
             child,
             stdin,
             stderr,
             frames: 0,
-            done: false,
+            partial,
         })
     }
 
@@ -99,9 +105,10 @@ impl Mp4Writer {
         };
         if !written {
             // The pipe only breaks when FFmpeg has stopped; its stderr holds the real cause.
-            return Err(self.wait_for_exit().err().unwrap_or(ExportError::Ffmpeg {
-                stderr: String::new(),
-            }));
+            return Err(self
+                .wait_for_exit()
+                .err()
+                .unwrap_or_else(|| ExportError::ffmpeg("")));
         }
         self.frames += 1;
         Ok(())
@@ -110,15 +117,15 @@ impl Mp4Writer {
     /// Ends the video, verifies it with `ffprobe` and gives it its real name.
     pub fn finish(mut self) -> Result<EncodedVideo, ExportError> {
         self.wait_for_exit()?;
-        let info = probe(&self.tools, &self.partial)?;
+        let info = probe(&self.tools, &self.partial.path)?;
         info.check(self.spec, self.frames)?;
         // Checked again because encoding can take minutes and a rename replaces silently.
         refuse_existing(&self.output)?;
-        fs::rename(&self.partial, &self.output).map_err(|source| ExportError::Output {
+        fs::rename(&self.partial.path, &self.output).map_err(|source| ExportError::Output {
             path: self.output.clone(),
             source,
         })?;
-        self.done = true;
+        self.partial.owned = false;
         Ok(EncodedVideo {
             path: self.output.clone(),
             frames: self.frames,
@@ -133,12 +140,8 @@ impl Mp4Writer {
         let stderr = self.collect_stderr();
         match status {
             Ok(status) if status.success() => Ok(()),
-            Ok(_) => Err(ExportError::Ffmpeg {
-                stderr: stderr_tail(&stderr),
-            }),
-            Err(error) => Err(ExportError::Ffmpeg {
-                stderr: error.to_string(),
-            }),
+            Ok(_) => Err(ExportError::ffmpeg(stderr_tail(&stderr))),
+            Err(error) => Err(ExportError::ffmpeg(error.to_string())),
         }
     }
 
@@ -152,17 +155,52 @@ impl Mp4Writer {
 
 impl Drop for Mp4Writer {
     fn drop(&mut self) {
-        if self.done {
-            return;
-        }
-        // Killed before stdin closes, otherwise FFmpeg would start finalising the file. Windows
-        // cannot delete the file while the process is alive. Nothing useful can be done if a
-        // step fails here.
+        // Killed before stdin closes, otherwise FFmpeg would start finalising the file. Both
+        // calls do nothing if it has already exited.
         let _ = self.child.kill();
         let _ = self.child.wait();
         drop(self.stdin.take());
         self.collect_stderr();
-        let _ = fs::remove_file(&self.partial);
+    }
+}
+
+/// A file created by this writer, deleted on drop while it is still `owned`.
+#[derive(Debug)]
+struct PartialFile {
+    path: PathBuf,
+    owned: bool,
+}
+
+impl PartialFile {
+    /// Creates `<name>.partial.mp4`, or `<name>.2.partial.mp4` and so on if that is taken.
+    fn create(output: &Path) -> Result<Self, ExportError> {
+        const MAX_ATTEMPTS: u32 = 1000;
+        let mut attempt = 1;
+        loop {
+            let path = output.with_extension(match attempt {
+                1 => "partial.mp4".to_string(),
+                n => format!("{n}.partial.mp4"),
+            });
+            // create_new is atomic, so two writers can never get the same file.
+            match File::create_new(&path) {
+                Ok(_) => return Ok(Self { path, owned: true }),
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists && attempt < MAX_ATTEMPTS =>
+                {
+                    attempt += 1;
+                }
+                Err(source) => return Err(ExportError::Output { path, source }),
+            }
+        }
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        if self.owned {
+            // Nothing useful can be done here if the file cannot be deleted.
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -199,8 +237,8 @@ fn encode_args(encoder: Encoder, spec: VideoSpec, audio_wav: &Path, output: &Pat
     let mut args: Vec<PathBuf> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(PathBuf::from));
 
-    // -y only ever applies to a leftover partial file.
-    push(&["-hide_banner", "-v", "warning", "-nostats", "-y"]);
+    // -y is needed because the writer has already created its own empty partial file.
+    push(&["-hide_banner", "-v", "error", "-nostats", "-y"]);
     push(&["-f", "rawvideo", "-pix_fmt", "rgba", "-s", &size]);
     push(&["-r", &fps, "-i", "pipe:0", "-i"]);
     args.push(audio_wav.to_path_buf());

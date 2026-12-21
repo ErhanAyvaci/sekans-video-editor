@@ -46,7 +46,7 @@ impl Encoder {
     }
 }
 
-/// An encoder that failed its trial, with the reason.
+/// An encoder that failed its trial. `reason` is FFmpeg's own text, for logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejected {
     pub encoder: Encoder,
@@ -55,12 +55,7 @@ pub struct Rejected {
 
 impl fmt::Display for Rejected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} denemesi başarısız: {}",
-            self.encoder.name(),
-            self.reason
-        )
+        write!(f, "{} bu bilgisayarda çalışmadı.", self.encoder.name())
     }
 }
 
@@ -116,7 +111,7 @@ fn select_with(
     for encoder in Encoder::PREFERENCE {
         match trial(encoder) {
             Ok(()) => return Ok(EncoderChoice { encoder, rejected }),
-            Err(ExportError::Ffmpeg { stderr }) => rejected.push(Rejected {
+            Err(ExportError::Ffmpeg { stderr, .. }) => rejected.push(Rejected {
                 encoder,
                 reason: stderr,
             }),
@@ -132,9 +127,7 @@ mod tests {
     use super::*;
 
     fn failure() -> ExportError {
-        ExportError::Ffmpeg {
-            stderr: "sürücü yok".into(),
-        }
+        ExportError::ffmpeg("sürücü yok")
     }
 
     #[test]
@@ -154,7 +147,8 @@ mod tests {
         assert_eq!(choice.encoder, Encoder::Libx264);
         let message = choice.to_string();
         assert!(message.contains("libx264 seçildi"), "{message}");
-        assert!(message.contains("h264_amf denemesi başarısız: sürücü yok"));
+        assert!(message.contains("h264_amf bu bilgisayarda çalışmadı"));
+        assert_eq!(choice.rejected[0].reason, "sürücü yok");
     }
 
     #[test]

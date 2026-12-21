@@ -4,10 +4,12 @@ mod support;
 
 use std::fs;
 use std::io::Write;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use fvs_export::{
-    Encoder, ExportError, FfmpegTools, Mp4Writer, probe, select_encoder, try_encoder,
+    Encoder, ExportError, FfmpegFailure, FfmpegTools, Mp4Writer, probe, select_encoder, try_encoder,
 };
 use support::{FRAMES, SPEC, decode, draw, expected_mover_x, measure, write_wav};
 
@@ -27,12 +29,52 @@ fn tools() -> Option<FfmpegTools> {
     }
 }
 
+/// A folder used by one test of one process, deleted at the end even if the test panics.
+struct TestFolder(PathBuf);
+
+impl Deref for TestFolder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestFolder {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            let message = format!("{} silinemedi: {error}", self.0.display());
+            // A second panic would abort and hide the first one.
+            if std::thread::panicking() {
+                let _ = writeln!(std::io::stderr(), "{message}");
+            } else {
+                panic!("{message}");
+            }
+        }
+    }
+}
+
 /// Creates an empty folder whose name has spaces and Turkish letters.
-fn folder(test: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("Çıktı ğüşıöç İ {test}"));
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).unwrap();
-    path
+fn folder(test: &str) -> TestFolder {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("Çıktı ğüşıöç İ {test} {}-{id}", std::process::id());
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir(&path).unwrap();
+    TestFolder(path)
+}
+
+#[test]
+fn a_test_folder_is_deleted_after_a_panic() {
+    let mut path = PathBuf::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let folder = folder("panik");
+        path = folder.to_path_buf();
+        fs::write(folder.join("dosya"), "x").unwrap();
+        panic!("beklenen panik");
+    }));
+    assert!(result.is_err());
+    assert!(path.is_absolute() && !path.exists());
 }
 
 fn files(folder: &Path) -> Vec<String> {
@@ -132,20 +174,113 @@ fn dropping_the_writer_removes_the_partial_file() {
 }
 
 #[test]
-fn an_ffmpeg_failure_reports_the_cause_and_leaves_nothing() {
+fn an_ffmpeg_failure_is_explained_and_leaves_nothing() {
     let Some(tools) = tools() else { return };
     let folder = folder("hata");
-    let missing = folder.join("olmayan ses.wav");
-    let output = folder.join("video.mp4");
-    let mut writer = Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &missing, &output).unwrap();
+    let (wav, output) = (folder.join("bozuk ses.wav"), folder.join("video.mp4"));
+    fs::write(&wav, "bu bir ses dosyası değil").unwrap();
+    let mut writer = Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &wav, &output).unwrap();
     let mut frame = Vec::new();
     draw(0, &mut frame);
     let error = (0..FRAMES)
         .find_map(|_| writer.write_frame(&frame).err())
         .expect("FFmpeg durduğu hâlde kareler kabul edildi");
-    assert!(error.to_string().contains("No such file"), "{error}");
+    let expected = FfmpegFailure::Unexpected;
+    assert!(matches!(error, ExportError::Ffmpeg { cause, .. } if cause == expected));
+    assert_eq!(error.to_string(), "FFmpeg beklenmedik biçimde kapandı.");
+    let detail = error.detail().unwrap();
+    assert!(detail.contains("bozuk ses.wav"), "{detail}");
     drop(writer);
+    assert_eq!(files(&folder), ["bozuk ses.wav"]);
+}
+
+#[test]
+fn a_missing_audio_file_is_reported_before_anything_is_written() {
+    let Some(tools) = tools() else { return };
+    let folder = folder("ses yok");
+    let (wav, output) = (folder.join("olmayan.wav"), folder.join("video.mp4"));
+    let error = Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &wav, &output).unwrap_err();
+    assert!(matches!(error, ExportError::Audio { .. }), "{error}");
     assert!(files(&folder).is_empty());
+}
+
+#[test]
+fn a_partial_file_from_someone_else_is_kept() {
+    let Some(tools) = tools() else { return };
+    let folder = folder("yabancı");
+    let (wav, output) = (folder.join("ses.wav"), folder.join("video.mp4"));
+    let foreign = folder.join("video.partial.mp4");
+    write_wav(&wav, 0.5);
+    fs::write(&foreign, "başkasının").unwrap();
+
+    let start = || Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &wav, &output).unwrap();
+    let mut frame = Vec::new();
+    draw(0, &mut frame);
+    drop(start());
+    assert_eq!(fs::read_to_string(&foreign).unwrap(), "başkasının");
+
+    let mut writer = start();
+    for _ in 0..30 {
+        writer.write_frame(&frame).unwrap();
+    }
+    writer.finish().unwrap();
+    assert_eq!(fs::read_to_string(&foreign).unwrap(), "başkasının");
+    assert_eq!(
+        files(&folder),
+        ["ses.wav", "video.mp4", "video.partial.mp4"]
+    );
+}
+
+#[test]
+fn two_writers_for_the_same_output_do_not_share_a_file() {
+    let Some(tools) = tools() else { return };
+    let folder = folder("iki yazıcı");
+    let (wav, output) = (folder.join("ses.wav"), folder.join("video.mp4"));
+    write_wav(&wav, 0.5);
+    let start = || Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &wav, &output).unwrap();
+    let (mut first, mut second) = (start(), start());
+    assert_eq!(
+        files(&folder),
+        ["ses.wav", "video.2.partial.mp4", "video.partial.mp4"]
+    );
+
+    let mut frame = Vec::new();
+    draw(5, &mut frame);
+    for _ in 0..30 {
+        first.write_frame(&frame).unwrap();
+        second.write_frame(&frame).unwrap();
+    }
+    first.finish().unwrap();
+    let written = fs::read(&output).unwrap();
+    let error = second.finish().unwrap_err();
+    assert!(matches!(error, ExportError::OutputExists(_)), "{error}");
+    assert_eq!(fs::read(&output).unwrap(), written);
+    assert_eq!(files(&folder), ["ses.wav", "video.mp4"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_without_write_permission_is_explained() {
+    let Some(tools) = tools() else { return };
+    let folder = folder("izin");
+    let wav = folder.join("ses.wav");
+    write_wav(&wav, 0.1);
+    let locked = folder.join("kilitli klasör");
+    fs::create_dir(&locked).unwrap();
+    // S-1-1-0 is "Everyone" in every Windows language; WD forbids creating files.
+    let status = std::process::Command::new("icacls")
+        .arg(&locked)
+        .args(["/deny", "*S-1-1-0:(WD)"])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let output = locked.join("video.mp4");
+    let error = Mp4Writer::start(&tools, Encoder::Libx264, SPEC, &wav, &output).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("yazma izni yok"), "{message}");
+    assert!(error.detail().is_some());
 }
 
 #[test]

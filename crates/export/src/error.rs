@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use crate::encoder::Rejected;
 
-/// Export failure. `Display` gives the Turkish message shown to the user.
+/// Export failure.
+///
+/// `Display` gives the Turkish message shown to the user. [`detail`](Self::detail) gives the
+/// raw text of the system or FFmpeg, which belongs in a log or behind a "details" button.
 #[derive(Debug)]
 pub enum ExportError {
     /// `ffmpeg` or `ffprobe` could not be found.
@@ -12,9 +15,14 @@ pub enum ExportError {
     /// The tool exists but could not be started.
     ToolStart { tool: PathBuf, source: io::Error },
     /// FFmpeg exited with an error; `stderr` holds its last lines.
-    Ffmpeg { stderr: String },
+    Ffmpeg {
+        cause: FfmpegFailure,
+        stderr: String,
+    },
     /// Every encoder failed its trial.
     NoEncoder(Vec<Rejected>),
+    /// The audio file cannot be read.
+    Audio { path: PathBuf, source: io::Error },
     /// The output already exists and is never overwritten.
     OutputExists(PathBuf),
     /// The output folder or file cannot be written.
@@ -23,6 +31,47 @@ pub enum ExportError {
     FrameSize { expected: usize, actual: usize },
     /// The file was produced but does not match what was requested.
     InvalidOutput(String),
+}
+
+/// Why FFmpeg stopped, as far as its output tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfmpegFailure {
+    DiskFull,
+    AccessDenied,
+    Unexpected,
+}
+
+impl ExportError {
+    /// Builds the error from FFmpeg's stderr text.
+    pub(crate) fn ffmpeg(stderr: impl Into<String>) -> Self {
+        let stderr = stderr.into();
+        let cause = if stderr.contains("No space left on device") {
+            FfmpegFailure::DiskFull
+        } else if stderr.contains("Permission denied") {
+            FfmpegFailure::AccessDenied
+        } else {
+            FfmpegFailure::Unexpected
+        };
+        Self::Ffmpeg { cause, stderr }
+    }
+
+    /// Raw technical text behind the message, if there is any.
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            Self::Ffmpeg { stderr, .. } if !stderr.is_empty() => Some(stderr.clone()),
+            Self::ToolStart { source, .. }
+            | Self::Audio { source, .. }
+            | Self::Output { source, .. } => Some(source.to_string()),
+            Self::NoEncoder(rejected) => Some(
+                rejected
+                    .iter()
+                    .map(|item| format!("{}: {}", item.encoder.name(), item.reason))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for ExportError {
@@ -35,12 +84,20 @@ impl fmt::Display for ExportError {
                 tool.display()
             ),
             Self::ToolStart { tool, source } => {
-                write!(f, "{} başlatılamadı: {source}", tool.display())
+                write!(
+                    f,
+                    "{} başlatılamadı: {}.",
+                    tool.display(),
+                    io_reason(source)
+                )
             }
-            Self::Ffmpeg { stderr } if stderr.is_empty() => {
-                write!(f, "FFmpeg açıklama vermeden durdu.")
-            }
-            Self::Ffmpeg { stderr } => write!(f, "FFmpeg hata verdi: {stderr}"),
+            Self::Ffmpeg { cause, .. } => f.write_str(match cause {
+                FfmpegFailure::DiskFull => "Disk dolu, video yazılamadı. Yer açıp yeniden deneyin.",
+                FfmpegFailure::AccessDenied => {
+                    "FFmpeg bir dosyaya erişemedi: erişim izni yok. Başka bir klasör seçin."
+                }
+                FfmpegFailure::Unexpected => "FFmpeg beklenmedik biçimde kapandı.",
+            }),
             Self::NoEncoder(rejected) => {
                 write!(f, "Çalışan bir video kodlayıcı bulunamadı.")?;
                 for item in rejected {
@@ -48,13 +105,23 @@ impl fmt::Display for ExportError {
                 }
                 Ok(())
             }
+            Self::Audio { path, source } => write!(
+                f,
+                "Ses dosyası okunamadı: {}. {}",
+                io_reason(source),
+                path.display()
+            ),
             Self::OutputExists(path) => write!(
                 f,
                 "Bu dosya zaten var, üzerine yazılmadı: {}",
                 path.display()
             ),
             Self::Output { path, source } => {
-                write!(f, "Buraya yazılamıyor: {} ({source})", path.display())
+                let reason = match source.kind() {
+                    io::ErrorKind::PermissionDenied => "bu klasöre yazma izni yok",
+                    _ => io_reason(source),
+                };
+                write!(f, "Video yazılamadı: {reason}. {}", path.display())
             }
             Self::FrameSize { expected, actual } => write!(
                 f,
@@ -70,8 +137,50 @@ impl fmt::Display for ExportError {
 impl std::error::Error for ExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::ToolStart { source, .. } | Self::Output { source, .. } => Some(source),
+            Self::ToolStart { source, .. }
+            | Self::Audio { source, .. }
+            | Self::Output { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+fn io_reason(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => "erişim izni yok",
+        io::ErrorKind::StorageFull => "disk dolu",
+        io::ErrorKind::NotFound => "dosya veya klasör bulunamadı",
+        io::ErrorKind::ReadOnlyFilesystem => "disk yazmaya karşı korumalı",
+        _ => "beklenmeyen bir dosya hatası oluştu",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_ffmpeg_failures_get_a_turkish_reason() {
+        let full = "[out#0/mp4] Error writing trailer: No space left on device";
+        let denied = "Error opening output C:\\x.mp4: Permission denied";
+        for (stderr, message) in [
+            (full, "Disk dolu"),
+            (denied, "erişim izni yok"),
+            ("Conversion failed!", "beklenmedik biçimde kapandı"),
+        ] {
+            let error = ExportError::ffmpeg(stderr);
+            assert!(error.to_string().contains(message), "{error}");
+            assert!(!error.to_string().contains(stderr));
+            assert_eq!(error.detail().as_deref(), Some(stderr));
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_named_when_creating_the_file_fails() {
+        let error = ExportError::Output {
+            path: "video.mp4".into(),
+            source: io::ErrorKind::StorageFull.into(),
+        };
+        assert!(error.to_string().contains("disk dolu"), "{error}");
     }
 }
