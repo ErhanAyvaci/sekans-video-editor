@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920" role="img" aria-label="Top Katlama video karesi, tasarım taslağı">
+<defs>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="1080" height="1920" fill="#000"/>
+<text x="540" y="240" fill="#ffd23f" font-size="72" font-weight="800" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">1000 topa ulaşabilir mi?</text>
+<text x="540" y="330" fill="#fff" font-size="44" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Her çarpma yeni bir top ekler</text>
+<circle cx="540" cy="800" r="400" fill="none" stroke="#fff" stroke-width="8"/>
+<g filter="url(#glow)">
+<line x1="540" y1="800" x2="820.1" y2="875.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="615.1" y2="1080.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="334.9" y2="1005.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="259.9" y2="724.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="464.9" y2="519.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="745.1" y2="594.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<circle cx="540" cy="800" r="24" fill="#ff3b3b"/></g>
+<circle cx="197.9" cy="828.7" r="18" fill="#ffd23f"/>
+<circle cx="486.9" cy="455.9" r="18" fill="#ff8c2b"/>
+<circle cx="479.6" cy="1061.5" r="18" fill="#ff4b4b"/>
+<circle cx="684.3" cy="742.1" r="18" fill="#4cd964"/>
+<circle cx="775.5" cy="959.2" r="18" fill="#ffd23f"/>
+<circle cx="261.6" cy="791.2" r="18" fill="#ff8c2b"/>
+<circle cx="674.6" cy="1011.7" r="18" fill="#ff4b4b"/>
+<circle cx="615.5" cy="863.9" r="18" fill="#4cd964"/>
+<circle cx="579.6" cy="1106.7" r="18" fill="#ffd23f"/>
+<circle cx="427.0" cy="1107.4" r="18" fill="#ff8c2b"/>
+<circle cx="453.9" cy="719.2" r="18" fill="#ff4b4b"/>
+<circle cx="647.4" cy="449.8" r="18" fill="#4cd964"/>
+<circle cx="221.2" cy="690.9" r="18" fill="#ffd23f"/>
+<circle cx="341.8" cy="677.9" r="18" fill="#ff8c2b"/>
+<circle cx="900.8" cy="822.6" r="18" fill="#ff4b4b"/>
+<circle cx="554.1" cy="684.5" r="18" fill="#4cd964"/>
+<circle cx="431.7" cy="576.4" r="18" fill="#ffd23f"/>
+<circle cx="668.5" cy="1127.8" r="18" fill="#ff8c2b"/>
+<circle cx="740.1" cy="782.4" r="18" fill="#ff4b4b"/>
+<circle cx="578.9" cy="504.8" r="18" fill="#4cd964"/>
+<circle cx="800.9" cy="568.8" r="18" fill="#ffd23f"/>
+<circle cx="588.2" cy="598.8" r="18" fill="#ff8c2b"/>
+<circle cx="522.4" cy="1153.2" r="18" fill="#ff4b4b"/>
+<circle cx="587.6" cy="1154.6" r="18" fill="#4cd964"/>
+<circle cx="263.6" cy="972.9" r="18" fill="#ffd23f"/>
+<circle cx="223.8" cy="612.5" r="18" fill="#ff8c2b"/>
+<circle cx="477.8" cy="1129.1" r="18" fill="#ff4b4b"/>
+<circle cx="384.0" cy="1007.6" r="18" fill="#4cd964"/>
+<circle cx="795.1" cy="745.7" r="18" fill="#ffd23f"/>
+<circle cx="463.8" cy="678.0" r="18" fill="#ff8c2b"/>
+<circle cx="344.5" cy="530.6" r="18" fill="#ff4b4b"/>
+<circle cx="365.5" cy="593.8" r="18" fill="#4cd964"/>
+<circle cx="387.6" cy="685.3" r="18" fill="#ffd23f"/>
+<circle cx="300.8" cy="803.8" r="18" fill="#ff8c2b"/>
+<text x="540" y="1306" fill="#fff" font-size="60" font-weight="700" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Toplar: 34</text>
+<rect x="190" y="1376" width="700" height="28" rx="14" fill="#2a2a2a"/>
+<rect x="190" y="1376" width="28" height="28" rx="14" fill="#ffd23f"/>
+</svg>

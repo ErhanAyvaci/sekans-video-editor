@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" width="1280" height="800" role="img" aria-label="Uygulama arayüzü, tasarım taslağı">
+<defs>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="1280" height="800" rx="14" fill="#1b1d22"/>
+<path d="M0 44V14A14 14 0 0 1 14 0H1266A14 14 0 0 1 1280 14V44Z" fill="#25282f"/>
+<text x="24" y="29" fill="#d7dae0" font-size="17" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Fizik Video Stüdyosu</text>
+<rect x="20" y="64" width="400" height="590" rx="10" fill="#23262d"/>
+<rect x="40" y="84" width="360" height="50" rx="8" fill="#30343d"/>
+<text x="58" y="116" fill="#fff" font-size="19" font-weight="600" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Mod: Top Katlama</text>
+<rect x="40" y="154" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 172l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="186" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Toplar</text>
+<rect x="40" y="216" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 234l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="248" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Çoğalma kuralı</text>
+<rect x="40" y="278" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 296l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="310" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Kanatlar</text>
+<rect x="40" y="340" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 358l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="372" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Yazılar</text>
+<rect x="40" y="402" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 420l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="434" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Ses</text>
+<rect x="40" y="464" width="360" height="50" rx="8" fill="#292d35"/><path d="M58 482l8 7l-8 7z" fill="#8f96a3"/><text x="80" y="496" fill="#d7dae0" font-size="18" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Final</text>
+<rect x="440" y="64" width="820" height="590" rx="10" fill="#14161a"/>
+<svg x="692" y="74" width="320" height="569" viewBox="0 0 1080 1920"><rect width="1080" height="1920" fill="#000"/>
+<text x="540" y="240" fill="#ffd23f" font-size="72" font-weight="800" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">1000 topa ulaşabilir mi?</text>
+<text x="540" y="330" fill="#fff" font-size="44" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Her çarpma yeni bir top ekler</text>
+<circle cx="540" cy="800" r="400" fill="none" stroke="#fff" stroke-width="8"/>
+<g filter="url(#glow)">
+<line x1="540" y1="800" x2="820.1" y2="875.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="615.1" y2="1080.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="334.9" y2="1005.1" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="259.9" y2="724.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="464.9" y2="519.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<line x1="540" y1="800" x2="745.1" y2="594.9" stroke="#3d8bff" stroke-width="16" stroke-linecap="round"/>
+<circle cx="540" cy="800" r="24" fill="#ff3b3b"/></g>
+<circle cx="197.9" cy="828.7" r="18" fill="#ffd23f"/>
+<circle cx="486.9" cy="455.9" r="18" fill="#ff8c2b"/>
+<circle cx="479.6" cy="1061.5" r="18" fill="#ff4b4b"/>
+<circle cx="684.3" cy="742.1" r="18" fill="#4cd964"/>
+<circle cx="775.5" cy="959.2" r="18" fill="#ffd23f"/>
+<circle cx="261.6" cy="791.2" r="18" fill="#ff8c2b"/>
+<circle cx="674.6" cy="1011.7" r="18" fill="#ff4b4b"/>
+<circle cx="615.5" cy="863.9" r="18" fill="#4cd964"/>
+<circle cx="579.6" cy="1106.7" r="18" fill="#ffd23f"/>
+<circle cx="427.0" cy="1107.4" r="18" fill="#ff8c2b"/>
+<circle cx="453.9" cy="719.2" r="18" fill="#ff4b4b"/>
+<circle cx="647.4" cy="449.8" r="18" fill="#4cd964"/>
+<circle cx="221.2" cy="690.9" r="18" fill="#ffd23f"/>
+<circle cx="341.8" cy="677.9" r="18" fill="#ff8c2b"/>
+<circle cx="900.8" cy="822.6" r="18" fill="#ff4b4b"/>
+<circle cx="554.1" cy="684.5" r="18" fill="#4cd964"/>
+<circle cx="431.7" cy="576.4" r="18" fill="#ffd23f"/>
+<circle cx="668.5" cy="1127.8" r="18" fill="#ff8c2b"/>
+<circle cx="740.1" cy="782.4" r="18" fill="#ff4b4b"/>
+<circle cx="578.9" cy="504.8" r="18" fill="#4cd964"/>
+<circle cx="800.9" cy="568.8" r="18" fill="#ffd23f"/>
+<circle cx="588.2" cy="598.8" r="18" fill="#ff8c2b"/>
+<circle cx="522.4" cy="1153.2" r="18" fill="#ff4b4b"/>
+<circle cx="587.6" cy="1154.6" r="18" fill="#4cd964"/>
+<circle cx="263.6" cy="972.9" r="18" fill="#ffd23f"/>
+<circle cx="223.8" cy="612.5" r="18" fill="#ff8c2b"/>
+<circle cx="477.8" cy="1129.1" r="18" fill="#ff4b4b"/>
+<circle cx="384.0" cy="1007.6" r="18" fill="#4cd964"/>
+<circle cx="795.1" cy="745.7" r="18" fill="#ffd23f"/>
+<circle cx="463.8" cy="678.0" r="18" fill="#ff8c2b"/>
+<circle cx="344.5" cy="530.6" r="18" fill="#ff4b4b"/>
+<circle cx="365.5" cy="593.8" r="18" fill="#4cd964"/>
+<circle cx="387.6" cy="685.3" r="18" fill="#ffd23f"/>
+<circle cx="300.8" cy="803.8" r="18" fill="#ff8c2b"/>
+<text x="540" y="1306" fill="#fff" font-size="60" font-weight="700" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Toplar: 34</text>
+<rect x="190" y="1376" width="700" height="28" rx="14" fill="#2a2a2a"/>
+<rect x="190" y="1376" width="28" height="28" rx="14" fill="#ffd23f"/></svg>
+<rect x="1050" y="600" width="20" height="20" rx="4" fill="#3d8bff"/><path d="M1054 610l5 5l8 -9" fill="none" stroke="#fff" stroke-width="2.5"/><text x="1080" y="616" fill="#d7dae0" font-size="17" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Güvenli alan</text>
+<rect x="20" y="672" width="200" height="52" rx="8" fill="#30343d"/><text x="120.0" y="705" fill="#fff" font-size="18" font-weight="600" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Önizle</text>
+<rect x="240" y="672" width="200" height="52" rx="8" fill="#30343d"/><text x="340.0" y="705" fill="#fff" font-size="18" font-weight="600" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Rastgele</text>
+<rect x="460" y="672" width="260" height="52" rx="8" fill="#30343d"/><text x="590.0" y="705" fill="#fff" font-size="18" font-weight="600" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Şablon Kaydet</text>
+<rect x="740" y="672" width="520" height="52" rx="8" fill="#2f6fe0"/><text x="1000.0" y="705" fill="#fff" font-size="18" font-weight="600" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">VİDEO ÜRET</text>
+<rect x="20" y="744" width="1080" height="36" rx="8" fill="#292d35"/><rect x="20" y="744" width="454" height="36" rx="8" fill="#28508f"/><text x="36" y="768" fill="#fff" font-size="16" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">Durum: %42 · kare 820/1950</text><rect x="1120" y="744" width="140" height="36" rx="8" fill="#5a2f33"/><text x="1190" y="768" fill="#fff" font-size="16" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', Arial, sans-serif">İptal</text>
+</svg>
