@@ -7,7 +7,7 @@ use std::{error::Error, f32::consts::TAU, fs::File, io::BufWriter, path::Path};
 
 use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH};
 use sekans_sim::{
-    Arena, Ball, Blades, EventKind, FINALE_BURST_AT, FRAMES_PER_SECOND, Finale, Outcome, SimEvent,
+    Arena, Arm, Ball, EventKind, FINALE_BURST_AT, FRAMES_PER_SECOND, Finale, Outcome, SimEvent,
     Snapshot, TimedEvent,
 };
 
@@ -16,24 +16,33 @@ pub const STEPS_PER_SECOND: u64 = 240;
 pub const TICK: u64 = 2400;
 
 /// A mostly settled arena: balls lie at the bottom, some are in the air.
-pub fn arena(ball_count: usize, ball_radius: f32, blade_count: u32) -> Snapshot {
-    let blades = Blades {
-        count: blade_count,
-        angle: 0.26,
-        length: 290.0,
-        thickness: 16.0,
-        hub_radius: 28.0,
-    };
+pub fn arena(ball_count: usize, ball_radius: f32, arm_count: u32) -> Snapshot {
+    let arms = star(arm_count, 0.26);
     Snapshot {
         tick: TICK,
         sim_time: TICK as f64 / STEPS_PER_SECOND as f64,
         ball_radius,
-        balls: balls(ball_count, ball_radius, blades),
-        blades,
+        balls: balls(ball_count, ball_radius, &arms),
+        arms,
+        hub_radius: HUB_RADIUS,
         count: ball_count as u32,
         goal: 1000,
         ..Snapshot::default()
     }
+}
+
+const HUB_RADIUS: f32 = 28.0;
+
+/// Evenly spread arms from the center, 290 long and 16 wide.
+pub fn star(count: u32, angle: f32) -> Vec<Arm> {
+    let arm = |index| {
+        let angle = angle + TAU * index as f32 / count as f32;
+        Arm {
+            ends: [Arena::STANDARD.center, at(282.0, angle)],
+            thickness: 16.0,
+        }
+    };
+    (0..count).map(arm).collect()
 }
 
 /// Collisions of every kind and strength during the last quarter of a second.
@@ -101,9 +110,9 @@ fn at(distance: f32, angle: f32) -> [f32; 2] {
     [x + distance * angle.cos(), y + distance * angle.sin()]
 }
 
-/// Drops balls at random places and pushes overlapping ones apart, from the blades and from the
+/// Drops balls at random places and pushes overlapping ones apart, from the arms and from the
 /// wall. Good enough to look like a real arena.
-fn balls(count: usize, radius: f32, blades: Blades) -> Vec<Ball> {
+fn balls(count: usize, radius: f32, arms: &[Arm]) -> Vec<Ball> {
     let mut state = 12_345_u32;
     let mut random = || {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -129,7 +138,7 @@ fn balls(count: usize, radius: f32, blades: Blades) -> Vec<Ball> {
             }
         }
         for center in &mut centers {
-            keep_inside(center, limit, radius, blades);
+            keep_inside(center, limit, radius, arms);
         }
     }
     centers
@@ -165,21 +174,22 @@ fn close_pairs(centers: &[[f32; 2]], reach: f32) -> Vec<(usize, usize)> {
     pairs
 }
 
-fn keep_inside(center: &mut [f32; 2], limit: f32, radius: f32, blades: Blades) {
+fn keep_inside(center: &mut [f32; 2], limit: f32, radius: f32, arms: &[Arm]) {
     let [mut x, mut y] = [center[0] - 540.0, center[1] - 800.0];
-    for angle in blades.angles() {
-        let (sin, cos) = angle.sin_cos();
-        let along = (x * cos + y * sin).clamp(0.0, blades.length - blades.thickness / 2.0);
-        let [dx, dy] = [x - along * cos, y - along * sin];
+    for arm in arms {
+        // All of them start at the center.
+        let [ex, ey] = [arm.ends[1][0] - 540.0, arm.ends[1][1] - 800.0];
+        let share = ((x * ex + y * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
+        let [dx, dy] = [x - share * ex, y - share * ey];
         let gap = dx.hypot(dy).max(0.01);
-        let wanted = radius + blades.thickness / 2.0;
+        let wanted = radius + arm.thickness / 2.0;
         if gap < wanted {
             x += dx / gap * (wanted - gap);
             y += dy / gap * (wanted - gap);
         }
     }
     let distance = x.hypot(y).max(0.01);
-    let wanted = distance.clamp(blades.hub_radius + radius, limit);
+    let wanted = distance.clamp(HUB_RADIUS + radius, limit);
     *center = [540.0 + x / distance * wanted, 800.0 + y / distance * wanted];
 }
 

@@ -20,7 +20,7 @@ pub(crate) struct Style {
     pub(crate) ring: Material,
     /// The ring starts at the arena radius and grows outwards by this many pixels.
     pub(crate) ring_width: f32,
-    pub(crate) blades: Material,
+    pub(crate) arms: Material,
     pub(crate) hub: Material,
     pub(crate) balls: [Material; BALL_COLORS],
     pub(crate) sparks: [Material; TINTS],
@@ -206,7 +206,7 @@ fn neon() -> Style {
             2.4,
         ),
         ring_width: 14.0,
-        blades: Material {
+        arms: Material {
             core_edge: [0.0, 0.62],
             ..tube(Srgb([0xC4, 0xD8, 0xFF]), 1.3, BLUE, 1.2, 1.8)
         },
@@ -278,7 +278,7 @@ fn normal() -> Style {
         floor: Some(solid(Srgb([0x28, 0x31, 0x47]), 0.0)),
         ring: solid(Srgb([0xEC, 0xF0, 0xF8]), 0.1),
         ring_width: 14.0,
-        blades: solid(BLUE, 0.2),
+        arms: solid(BLUE, 0.2),
         hub: solid(ORANGE, 0.2),
         balls: BALLS.map(|color| Material {
             // Separates touching balls of the same color.

@@ -14,7 +14,7 @@ const FLASH_FALL_SECONDS: f32 = 0.7;
 
 const ARENA_FADE_SECONDS: f32 = 0.3;
 
-/// Opacity of ring, blades and hub, 0.0..=1.0. They fade once and stay away, so that the balls can
+/// Opacity of ring, arms and hub, 0.0..=1.0. They fade once and stay away, so that the balls can
 /// scatter freely.
 pub(crate) fn arena_opacity(finale: Option<Finale>) -> f32 {
     let Some(time) = since_burst(finale) else {

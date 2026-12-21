@@ -9,12 +9,12 @@ use std::{
     time::Duration,
 };
 
-use sekans_config::{Look, TextConfig};
+use sekans_config::{BladeMotion, GameConfig, Look, ProjectConfig, TextConfig};
 use sekans_render::{
     Effects, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameReader, FrameRenderer, Gpu, RenderError,
     SafeArea, wgpu,
 };
-use sekans_sim::{Arena, Ball, Blades, Snapshot};
+use sekans_sim::{Arena, Arm, Ball, Simulation, Snapshot};
 
 /// Colors of the Normal look, which shows them unchanged.
 const FLOOR: [u8; 3] = [0x28, 0x31, 0x47];
@@ -115,12 +115,12 @@ fn linear(value: u8) -> f32 {
 }
 
 #[test]
-fn ring_blades_and_hub_are_in_place() {
-    let Some(mut canvas) = Canvas::new("ring_blades_and_hub_are_in_place") else {
+fn ring_arms_and_hub_are_in_place() {
+    let Some(mut canvas) = Canvas::new("ring_arms_and_hub_are_in_place") else {
         return;
     };
     let mut snapshot = samples::arena(0, 18.0, 3);
-    snapshot.blades.angle = 0.0;
+    snapshot.arms = samples::star(3, 0.0);
     let frame = canvas.draw(&snapshot, Look::Normal);
 
     // The ring starts at the arena radius of 400 and is 14 pixels wide.
@@ -151,11 +151,11 @@ fn ring_blades_and_hub_are_in_place() {
     frame.assert_near(540 - 80, 800 - 139, BLUE, 12);
     frame.assert_near(540 + 80, 800 + 139, FLOOR, 1);
 
-    // Neon: bright tubes on the same places, blue blades, darkness far away.
+    // Neon: bright tubes on the same places, blue arms, darkness far away.
     let frame = canvas.draw(&snapshot, Look::Neon);
     assert!(luminance(frame.at(540, 393)) > 240.0);
     let [r, _, b] = frame.at(700, 794);
-    assert!(b > 240 && r < 150, "the edge of a blade is blue");
+    assert!(b > 240 && r < 150, "the edge of an arm is blue");
     assert!(luminance(frame.at(540, 1850)) < 8.0);
 }
 
@@ -364,7 +364,8 @@ fn the_arena_vanishes_when_the_balls_burst() {
             let gone = canvas.draw(&at(frames), look);
             let mut nothing = at(frames);
             nothing.arena.radius = 5000.0;
-            nothing.blades = Blades::default();
+            nothing.arms.clear();
+            nothing.hub_radius = 0.0;
             assert!(gone == canvas.draw(&nothing, look), "{look:?}, {frames}");
             assert!(ring(&gone) < 45.0, "{look:?}: {}", ring(&gone));
         }
@@ -400,8 +401,8 @@ fn scattered_balls_are_drawn_up_to_the_frame_edge() {
 }
 
 #[test]
-fn particles_never_hide_balls() {
-    let Some(mut canvas) = Canvas::new("particles_never_hide_balls") else {
+fn particles_stay_in_the_arena_and_hide_nothing_solid() {
+    let Some(mut canvas) = Canvas::new("particles_stay_in_the_arena_and_hide_nothing_solid") else {
         return;
     };
     let (snapshot, effects) = samples::hits();
@@ -413,7 +414,11 @@ fn particles_never_hide_balls() {
     assert!(changed > 500, "only {changed} pixels show particles");
     for (x, y) in pixels() {
         let covers = |ball: &Ball| distance(x, y, ball.center) < snapshot.ball_radius - 1.0;
-        if snapshot.balls.iter().any(covers) {
+        let center = [x as f32 + 0.5, y as f32 + 0.5];
+        let solid = snapshot.balls.iter().any(covers)
+            || outside(&snapshot.arms, center) < -1.0
+            || distance(x, y, snapshot.arena.center) > snapshot.arena.radius + 1.0;
+        if solid {
             assert_eq!(with.at(x, y), without.at(x, y), "pixel ({x}, {y})");
         }
     }
@@ -531,7 +536,7 @@ fn a_single_arm_points_where_its_angle_says() {
     let mut snapshot = samples::arena(0, 18.0, 1);
     snapshot.goal = 0;
     for angle in [0.6_f32, 2.0, 3.7, 5.9] {
-        snapshot.blades.angle = angle;
+        snapshot.arms = samples::star(1, angle);
         let frame = canvas.draw(&snapshot, Look::Normal);
         let at = |angle: f32| {
             let [x, y] = [540.0 + 200.0 * angle.cos(), 800.0 + 200.0 * angle.sin()];
@@ -790,4 +795,102 @@ fn a_reader_reports_a_lost_device() {
 
     println!("{}", reader.pop().unwrap_err());
     assert!(reader.pop().unwrap().is_none());
+}
+
+/// How far `point` lies outside of the nearest arm; negative inside.
+fn outside(arms: &[Arm], point: [f32; 2]) -> f32 {
+    let one = |arm: &Arm| {
+        let [[ax, ay], [bx, by]] = arm.ends;
+        let [wx, wy] = [bx - ax, by - ay];
+        let [px, py] = [point[0] - ax, point[1] - ay];
+        let share = ((px * wx + py * wy) / (wx * wx + wy * wy)).clamp(0.0, 1.0);
+        (px - share * wx).hypot(py - share * wy) - arm.thickness / 2.0
+    };
+    arms.iter().map(one).fold(f32::INFINITY, f32::min)
+}
+
+/// Checks every pixel in the arena against the geometry that the physics uses.
+#[test]
+fn arms_of_every_motion_cover_the_right_pixels() {
+    let Some(mut canvas) = Canvas::new("arms_of_every_motion_cover_the_right_pixels") else {
+        return;
+    };
+    for motion in BladeMotion::ALL {
+        for (length, thickness) in [(280.0, 16.0), (180.0, 40.0)] {
+            let mut config = ProjectConfig::default();
+            let GameConfig::BallMultiplier(game) = &mut config.mode;
+            game.blade_motion = motion;
+            game.blade_length = length;
+            game.blade_thickness = thickness;
+            game.blade_count = 5;
+            let mut simulation = Simulation::from_config(&config).unwrap();
+            let mut snapshot = Snapshot::default();
+            // Open, on the way, closed and opening again.
+            for wanted in [0, 25, 60, 80] {
+                while simulation.frame() < wanted {
+                    simulation.advance_frame(&mut Vec::new());
+                }
+                simulation.snapshot(&mut snapshot);
+                snapshot.balls.clear();
+                let name = format!("{motion:?}, {length}, {thickness}, frame {wanted}");
+                assert_eq!(
+                    snapshot.arms.len(),
+                    if motion == BladeMotion::Spin { 5 } else { 2 }
+                );
+                assert_eq!(
+                    snapshot.hub_radius == 0.0,
+                    motion == BladeMotion::Press,
+                    "{name}"
+                );
+                let frame = canvas.draw(&snapshot, Look::Normal);
+                let mut covered = 0;
+                for (x, y) in pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 390.0) {
+                    let center = distance(x, y, [540.0, 800.0]);
+                    if snapshot.hub_radius > 0.0 && center < snapshot.hub_radius + 20.0 {
+                        continue;
+                    }
+                    let gap = outside(&snapshot.arms, [x as f32 + 0.5, y as f32 + 0.5]);
+                    // The first pixel outside belongs to the soft edge.
+                    let [red, _, blue] = frame.at(x, y);
+                    let is_arm = blue > 150 && red < 120;
+                    if gap < -1.0 {
+                        assert!(is_arm, "{name}: no arm at ({x}, {y})");
+                        covered += 1;
+                    } else if gap > 1.0 {
+                        assert!(!is_arm, "{name}: arm at ({x}, {y})");
+                    }
+                }
+                assert!(
+                    covered as f32 > 1.2 * length * (thickness - 4.0),
+                    "{name}: {covered}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn meeting_arms_have_no_seams() {
+    let Some(mut canvas) = Canvas::new("meeting_arms_have_no_seams") else {
+        return;
+    };
+    // Two almost closed arms: along the middle of each one the color never changes, although the
+    // edge of the other one runs through it.
+    let end = |angle: f32| [540.0 + 300.0 * angle.cos(), 800.0 + 300.0 * angle.sin()];
+    let snapshot = Snapshot {
+        arms: [1.4, 1.6]
+            .map(|angle| Arm {
+                ends: [[540.0, 800.0], end(angle)],
+                thickness: 40.0,
+            })
+            .to_vec(),
+        ..Snapshot::default()
+    };
+    let frame = canvas.draw(&snapshot, Look::Normal);
+    for angle in [1.4_f32, 1.6] {
+        for along in 10..290 {
+            let [x, y] = [angle.cos(), angle.sin()].map(|part| part * along as f32);
+            frame.assert_near((540.0 + x) as u32, (800.0 + y) as u32, BLUE, 4);
+        }
+    }
 }

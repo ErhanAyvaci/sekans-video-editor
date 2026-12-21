@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use bytemuck::{Pod, Zeroable};
-use sekans_sim::Snapshot;
+use sekans_sim::{Arm, Snapshot};
 
 use crate::{
     Effects, FRAME_HEIGHT, FRAME_WIDTH,
@@ -22,24 +22,29 @@ const SPARK_BALL_RADIUS: f32 = 18.0;
 
 /// One shape; must match `Shape` in `scene.wgsl`.
 ///
-/// With `arms` = 0 it is a ring: a line of `half_width` on both sides of `radius`. A disc is a ring
-/// of radius 0. Otherwise it is a star of arms with round tips, each `radius` long.
+/// A ring is a line of `half_width` on both sides of `radius`, and a disc is a ring of radius 0. A
+/// capsule starts at its center and is `radius` long.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct Shape {
     center: [f32; 2],
     radius: f32,
     half_width: f32,
-    /// Direction of the first arm.
+    /// Direction of a capsule.
     angle: f32,
     /// Blur of the outline in pixels, 0 for a sharp one.
     blur: f32,
     opacity: f32,
     /// Scales the light given off to the bloom.
     glow: f32,
-    arms: u32,
+    kind: u32,
     material: u32,
 }
+
+const KIND_RING: u32 = 0;
+const KIND_CAPSULE: u32 = 1;
+/// All of [`Arms`], `radius` is how far they reach from the center.
+const KIND_ARMS: u32 = 2;
 
 impl Shape {
     pub(crate) const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
@@ -55,7 +60,7 @@ impl Shape {
             blur: 0.0,
             opacity: 1.0,
             glow: (FULL_GLOW_WIDTH / radius).sqrt().min(1.0),
-            arms: 0,
+            kind: KIND_RING,
             material,
         }
     }
@@ -66,7 +71,7 @@ impl Shape {
         Self {
             radius: x.hypot(y) + half_width,
             angle: y.atan2(x),
-            arms: 1,
+            kind: KIND_CAPSULE,
             ..Self::disc(from, half_width, material)
         }
     }
@@ -87,7 +92,7 @@ impl Shape {
 const FLOOR: u32 = 0;
 const SHADOW: u32 = 1;
 const RING: u32 = 2;
-const BLADES: u32 = 3;
+const ARMS: u32 = 3;
 const HUB: u32 = 4;
 const SPARKS: u32 = 5;
 const BALLS: u32 = SPARKS + TINTS as u32;
@@ -115,11 +120,45 @@ pub(crate) fn materials(style: &Style) -> [Material; MATERIALS] {
     let mut table = [floor; MATERIALS];
     table[SHADOW as usize] = shadow;
     table[RING as usize] = style.ring;
-    table[BLADES as usize] = style.blades;
+    table[ARMS as usize] = style.arms;
     table[HUB as usize] = style.hub;
     table[SPARKS as usize..BALLS as usize].copy_from_slice(&style.sparks);
     table[BALLS as usize..].copy_from_slice(&style.balls);
     table
+}
+
+/// More arms than this are not drawn.
+pub(crate) const MAX_ARMS: usize = 64;
+
+/// The arms of a frame, drawn as one shape: where several meet, no edge of one crosses another.
+pub(crate) struct Arms<'a> {
+    pub(crate) list: &'a [Arm],
+    /// Middle of the box around them.
+    pub(crate) center: [f32; 2],
+}
+
+impl<'a> Arms<'a> {
+    pub(crate) fn of(snapshot: &'a Snapshot) -> Self {
+        let list = &snapshot.arms[..snapshot.arms.len().min(MAX_ARMS)];
+        let center = [0, 1].map(|axis| {
+            let places = list.iter().flat_map(|arm| arm.ends).map(|end| end[axis]);
+            let low = places.clone().fold(f32::INFINITY, f32::min);
+            let high = places.fold(f32::NEG_INFINITY, f32::max);
+            f32::midpoint(low, high)
+        });
+        Self { list, center }
+    }
+
+    fn shape(&self) -> Option<Shape> {
+        let widest = self.list.iter().map(|arm| arm.thickness).reduce(f32::max)?;
+        let ends = self.list.iter().flat_map(|arm| arm.ends);
+        let reach = ends.map(|[x, y]| (x - self.center[0]).abs().max((y - self.center[1]).abs()));
+        Some(Shape {
+            radius: reach.fold(0.0, f32::max),
+            kind: KIND_ARMS,
+            ..Shape::disc(self.center, widest / 2.0, ARMS)
+        })
+    }
 }
 
 /// Fills `shapes` from back to front.
@@ -131,7 +170,6 @@ pub(crate) fn build(
 ) {
     shapes.clear();
     let arena = snapshot.arena;
-    let blades = snapshot.blades;
 
     // The arena is what the finale makes vanish: everything but the balls and the particles.
     let opacity = finale::arena_opacity(snapshot.finale);
@@ -141,16 +179,11 @@ pub(crate) fn build(
         radius: arena.radius + style.ring_width / 2.0,
         ..Shape::disc(arena.center, style.ring_width / 2.0, RING)
     };
-    let arms = (blades.count > 0).then(|| Shape {
+    let arms = Arms::of(snapshot).shape();
+    let arms = arms.map(|shape| Shape { opacity, ..shape });
+    let hub = (snapshot.hub_radius > 0.0).then(|| Shape {
         opacity,
-        radius: blades.length,
-        angle: blades.angle,
-        arms: blades.count,
-        ..Shape::disc(arena.center, blades.thickness / 2.0, BLADES)
-    });
-    let hub = (blades.hub_radius > 0.0).then(|| Shape {
-        opacity,
-        ..Shape::disc(arena.center, blades.hub_radius, HUB)
+        ..Shape::disc(arena.center, snapshot.hub_radius, HUB)
     });
     let solid = [Some(ring), arms, hub]
         .into_iter()
@@ -179,14 +212,20 @@ pub(crate) fn build(
         shapes.extend(balls.clone().map(|ball| ball.shadow(shadow)));
         shapes.extend(solid.clone().map(|shape| shape.shadow(shadow)));
     }
-    shapes.extend(solid);
-    // Below the balls, so that particles never hide them. Their size follows that of the balls.
+    // Below everything solid: particles never hide balls and leave no scratches on the arms. Their
+    // size follows that of the balls. Those that fall through the ring stay invisible while it is
+    // there.
     let size = (snapshot.ball_radius / SPARK_BALL_RADIUS).clamp(0.5, 1.6);
-    shapes.extend(
-        effects
-            .sparks(snapshot.sim_time)
-            .map(|spark| streak(&spark, size, style.spark_opacity)),
-    );
+    shapes.extend(effects.sparks(snapshot.sim_time).filter_map(|spark| {
+        let [x, y] = [0, 1].map(|axis| spark.position[axis] - arena.center[axis]);
+        let visible = if x.hypot(y) > arena.radius {
+            1.0 - opacity
+        } else {
+            1.0
+        };
+        (visible > 0.0).then(|| streak(&spark, size, style.spark_opacity * visible))
+    }));
+    shapes.extend(solid);
     shapes.extend(balls);
 }
 

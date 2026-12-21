@@ -93,7 +93,7 @@ impl FrameRenderer {
             &self.queue,
             &style,
             &self.shapes,
-            center,
+            snapshot,
             shake,
         );
         self.overlay

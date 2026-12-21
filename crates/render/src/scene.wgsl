@@ -13,16 +13,27 @@ struct Material {
     unused: vec2<f32>,
 }
 
+// A bar with round ends, relative to the center of its shape.
+struct Arm {
+    // Middle of the first round end, and the way from there to the second one.
+    start: vec2<f32>,
+    way: vec2<f32>,
+    half_width: f32,
+    unused: f32,
+    unused_too: vec2<f32>,
+}
+
 struct Frame {
     size: vec2<f32>,
     shake: vec2<f32>,
     arena_center: vec2<f32>,
     background_radius: f32,
-    unused: f32,
+    arm_count: u32,
     background_center: vec4<f32>,
     background_middle: vec4<f32>,
     background_edge: vec4<f32>,
     materials: array<Material, MATERIAL_COUNT>,
+    arms: array<Arm, MAX_ARMS>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -58,13 +69,18 @@ fn fs_background(@builtin(position) position: vec4<f32>) -> Targets {
     return out;
 }
 
+const RING: u32 = 0u;
+const CAPSULE: u32 = 1u;
+// All arms of the frame in one shape, which joins them without seams.
+const ARMS: u32 = 2u;
+
 struct Shape {
     @location(0) center: vec2<f32>,
-    // Radius or arm length, half of the line width.
+    // Radius, length or reach, half of the line width.
     @location(1) size: vec2<f32>,
     // Angle, blur, opacity, glow.
     @location(2) options: vec4<f32>,
-    @location(3) arms: u32,
+    @location(3) kind: u32,
     @location(4) material: u32,
 }
 
@@ -73,7 +89,7 @@ struct ShapeVertex {
     @location(0) offset: vec2<f32>,
     @location(1) @interpolate(flat) size: vec2<f32>,
     @location(2) @interpolate(flat) options: vec4<f32>,
-    @location(3) @interpolate(flat) arms: u32,
+    @location(3) @interpolate(flat) kind: u32,
     @location(4) @interpolate(flat) material: u32,
 }
 
@@ -91,35 +107,53 @@ fn vs_shape(@builtin(vertex_index) vertex: u32, shape: Shape) -> ShapeVertex {
     out.offset = offset;
     out.size = shape.size;
     out.options = shape.options;
-    out.arms = shape.arms;
+    out.kind = shape.kind;
     out.material = shape.material;
     return out;
 }
 
-// Vector from the nearest point of the center line.
-fn from_center_line(in: ShapeVertex) -> vec2<f32> {
-    let distance = length(in.offset);
-    if in.arms == 0u {
-        if in.size.x == 0.0 {
-            return in.offset;
+struct Nearest {
+    // From the nearest point of the center line.
+    away: vec2<f32>,
+    half_width: f32,
+}
+
+fn nearest(in: ShapeVertex) -> Nearest {
+    var found: Nearest;
+    found.away = in.offset;
+    found.half_width = in.size.y;
+    if in.kind == RING {
+        if in.size.x > 0.0 {
+            found.away *= 1.0 - in.size.x / max(length(in.offset), 0.001);
         }
-        return in.offset * (1.0 - in.size.x / max(distance, 0.001));
+    } else if in.kind == CAPSULE {
+        let along = vec2<f32>(cos(in.options.x), sin(in.options.x));
+        let reach = clamp(dot(in.offset, along), 0.0, max(in.size.x - in.size.y, 0.0));
+        found.away -= along * reach;
+    } else {
+        var least = 1.0e9;
+        for (var index = 0u; index < frame.arm_count; index++) {
+            let arm = frame.arms[index];
+            let from_start = in.offset - arm.start;
+            let share = clamp(dot(from_start, arm.way) / max(dot(arm.way, arm.way), 0.001), 0.0, 1.0);
+            let away = from_start - arm.way * share;
+            let outside = length(away) - arm.half_width;
+            if outside < least {
+                least = outside;
+                found.away = away;
+                found.half_width = arm.half_width;
+            }
+        }
     }
-    // Turn the point into the frame of the nearest arm, which then lies on the x axis. This joins
-    // the arms without seams.
-    let sector = 6.283185307 / f32(in.arms);
-    let angle = atan2(in.offset.y, in.offset.x) - in.options.x;
-    let arm = in.options.x + round(angle / sector) * sector;
-    let along = vec2<f32>(cos(arm), sin(arm));
-    let reach = clamp(dot(in.offset, along), 0.0, max(in.size.x - in.size.y, 0.0));
-    return in.offset - along * reach;
+    return found;
 }
 
 @fragment
 fn fs_shape(in: ShapeVertex) -> Targets {
-    let away = from_center_line(in);
+    let near = nearest(in);
+    let away = near.away;
     let distance = length(away);
-    let half_width = in.size.y;
+    let half_width = near.half_width;
     let blur = in.options.y;
 
     var coverage = clamp(0.5 - (distance - half_width) / max(2.0 * blur, 1.0), 0.0, 1.0);

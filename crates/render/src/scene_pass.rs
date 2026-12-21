@@ -1,8 +1,9 @@
 use bytemuck::{Pod, Zeroable};
+use sekans_sim::Snapshot;
 
 use crate::{
     FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT,
-    scene::{MATERIALS, Shape, materials},
+    scene::{Arms, MATERIALS, MAX_ARMS, Shape, materials},
     style::{Material, Style},
 };
 
@@ -20,7 +21,9 @@ pub(crate) struct ScenePass {
 
 impl ScenePass {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let source = include_str!("scene.wgsl").replace("MATERIAL_COUNT", &MATERIALS.to_string());
+        let source = include_str!("scene.wgsl")
+            .replace("MATERIAL_COUNT", &MATERIALS.to_string())
+            .replace("MAX_ARMS", &MAX_ARMS.to_string());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -75,10 +78,10 @@ impl ScenePass {
         queue: &wgpu::Queue,
         style: &Style,
         shapes: &[Shape],
-        arena_center: [f32; 2],
+        snapshot: &Snapshot,
         shake: [f32; 2],
     ) {
-        let uniforms = Uniforms::new(style, arena_center, shake);
+        let uniforms = Uniforms::new(style, snapshot, shake);
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let bytes: &[u8] = bytemuck::cast_slice(shapes);
         if bytes.len() as u64 > self.shape_buffer.size() {
@@ -128,28 +131,51 @@ struct Uniforms {
     shake: [f32; 2],
     arena_center: [f32; 2],
     background_radius: f32,
-    unused: f32,
+    arm_count: u32,
     background_center: [f32; 4],
     background_middle: [f32; 4],
     background_edge: [f32; 4],
     materials: [MaterialUniform; MATERIALS],
+    arms: [ArmUniform; MAX_ARMS],
 }
 
 impl Uniforms {
-    fn new(style: &Style, arena_center: [f32; 2], shake: [f32; 2]) -> Self {
+    fn new(style: &Style, snapshot: &Snapshot, shake: [f32; 2]) -> Self {
         let background = &style.background;
+        let arms = Arms::of(snapshot);
+        let mut table = [ArmUniform::zeroed(); MAX_ARMS];
+        for (place, arm) in table.iter_mut().zip(arms.list) {
+            let [start, end] = arm.ends;
+            *place = ArmUniform {
+                start: [0, 1].map(|axis| start[axis] - arms.center[axis]),
+                way: [0, 1].map(|axis| end[axis] - start[axis]),
+                half_width: arm.thickness / 2.0,
+                unused: [0.0; 3],
+            };
+        }
         Self {
             size: [FRAME_WIDTH as f32, FRAME_HEIGHT as f32],
             shake,
-            arena_center,
+            arena_center: snapshot.arena.center,
             background_radius: background.radius,
-            unused: 0.0,
+            arm_count: arms.list.len() as u32,
             background_center: with(background.center.to_linear(), 1.0),
             background_middle: with(background.middle.to_linear(), 1.0),
             background_edge: with(background.edge.to_linear(), 1.0),
             materials: materials(style).map(Into::into),
+            arms: table,
         }
     }
+}
+
+/// Must match `Arm` in `scene.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ArmUniform {
+    start: [f32; 2],
+    way: [f32; 2],
+    half_width: f32,
+    unused: [f32; 3],
 }
 
 /// Must match `Material` in `scene.wgsl`.
