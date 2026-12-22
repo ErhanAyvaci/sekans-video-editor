@@ -3181,6 +3181,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sekans-project"
+version = "0.1.0"
+dependencies = [
+ "sekans-config",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+]
+
+[[package]]
 name = "sekans-render"
 version = "0.1.0"
 dependencies = [
