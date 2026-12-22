@@ -2,6 +2,7 @@ use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use sekans_config::Timbre;
 
+use crate::level::Group;
 use crate::timbre::recipe;
 use crate::{Frame, SAMPLE_RATE};
 
@@ -31,6 +32,7 @@ impl Rng {
 /// How a note is struck.
 #[derive(Clone, Copy)]
 pub(crate) struct Strike {
+    pub group: Group,
     pub timbre: Timbre,
     pub hz: f32,
     /// 0.0..=1.0. A harder strike is louder and brighter.
@@ -80,6 +82,7 @@ impl Mode {
 
 /// One sounding note.
 pub(crate) struct Voice {
+    pub group: Group,
     /// Left and right copies, slightly apart in frequency.
     modes: [[Mode; 2]; MAX_PARTIALS],
     count: usize,
@@ -139,6 +142,7 @@ impl Voice {
         let angle = (1.0 + strike.pan.clamp(-1.0, 1.0) * 0.6) * FRAC_PI_4;
         let (noise_level, noise_seconds, noise_cutoff) = recipe.noise;
         Self {
+            group: strike.group,
             modes,
             count,
             side_gain: [angle.cos(), angle.sin()],

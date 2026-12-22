@@ -1,5 +1,6 @@
-use sekans_config::Timbre;
+use sekans_config::{SoundConfig, Timbre};
 
+use crate::level::{Group, Levels};
 use crate::limiter::Limiter;
 use crate::reverb::Reverb;
 use crate::scale::{MAX_STEP, pentatonic_hz};
@@ -25,6 +26,7 @@ type FigureNote = (f32, f32, f32);
 
 /// How all notes of a short melody are played.
 struct Figure {
+    group: Group,
     velocity: f32,
     gain: f32,
     /// Seconds until the lowest partials have fallen by 60 dB, for every timbre.
@@ -37,6 +39,7 @@ struct Figure {
 /// ahead. All numbers given to it must be finite.
 pub(crate) struct Synth {
     timbre: Timbre,
+    levels: Levels,
     slots: [Slot; MAX_VOICES],
     /// Notes that are still to come: samples to wait and strike.
     upcoming: Vec<(u64, Strike)>,
@@ -53,9 +56,10 @@ impl Synth {
     /// Most notes that wait at the same time. More would not be heard anyway.
     const MOST_UPCOMING: usize = 64;
 
-    pub fn new(timbre: Timbre) -> Self {
+    pub fn new(config: &SoundConfig) -> Self {
         Self {
-            timbre,
+            timbre: config.timbre,
+            levels: Levels::new(config),
             slots: std::array::from_fn(|_| Slot::default()),
             upcoming: Vec::with_capacity(Self::MOST_UPCOMING),
             reverb: Reverb::new(),
@@ -66,9 +70,10 @@ impl Synth {
         }
     }
 
-    /// Changes the timbre of the notes to come.
-    pub fn set_timbre(&mut self, timbre: Timbre) {
-        self.timbre = timbre;
+    /// Changes the timbre of the notes to come and the volume of each group of notes.
+    pub fn set_sound(&mut self, config: &SoundConfig) {
+        self.timbre = config.timbre;
+        self.levels.set(config);
     }
 
     /// Strikes a note of the pentatonic scale.
@@ -81,6 +86,7 @@ impl Synth {
         let busy = self.rate;
         self.rate += 1.0 / BUSY_SECONDS;
         let strike = Strike {
+            group: Group::Hit,
             timbre: self.timbre,
             hz: pentatonic_hz(step),
             velocity,
@@ -118,6 +124,7 @@ impl Synth {
         ];
         if goal {
             let style = Figure {
+                group: Group::Finale,
                 velocity: 0.9,
                 gain: 0.5,
                 ring: 5.0,
@@ -125,6 +132,7 @@ impl Synth {
             self.play(&REACHED, &style);
         } else {
             let style = Figure {
+                group: Group::Finale,
                 velocity: 0.6,
                 gain: 0.6,
                 ring: 4.0,
@@ -149,6 +157,7 @@ impl Synth {
             (6.0, 0.280, 0.9),
         ];
         let low = Figure {
+            group: Group::Finale,
             velocity: 0.9,
             gain: if goal { 0.8 } else { 0.5 },
             ring: 2.0,
@@ -156,6 +165,7 @@ impl Synth {
         self.play(&LOW, &low);
         if goal {
             let run = Figure {
+                group: Group::Finale,
                 velocity: 0.6,
                 gain: 0.45,
                 ring: 2.0,
@@ -176,6 +186,7 @@ impl Synth {
             (ratio(5), 0.16, 0.0),
         ];
         let style = Figure {
+            group: Group::Milestone,
             velocity: 0.9,
             gain: 0.7,
             ring: 1.8,
@@ -190,6 +201,7 @@ impl Synth {
         self.upcoming
             .extend(notes.iter().take(free).map(|&(ratio, delay, pan)| {
                 let strike = Strike {
+                    group: style.group,
                     timbre: self.timbre,
                     hz: pentatonic_hz(0) * ratio,
                     velocity: style.velocity,
@@ -219,14 +231,17 @@ impl Synth {
         self.start_due_notes();
         self.rate *= 1.0 - 1.0 / (BUSY_SECONDS * SAMPLE_RATE as f32);
 
+        // Muted notes keep their places, so that no volume changes which notes are heard.
+        let volumes = self.levels.next();
         let mut dry = [0.0; 2];
         for slot in &mut self.slots {
             let Some(voice) = &mut slot.voice else {
                 continue;
             };
+            let volume = volumes[voice.group as usize];
             let [left, right] = voice.next();
-            dry[0] += left;
-            dry[1] += right;
+            dry[0] += left * volume;
+            dry[1] += right * volume;
             if voice.is_finished() {
                 slot.voice = slot.waiting.take();
             }
@@ -286,9 +301,16 @@ impl Synth {
 mod tests {
     use super::*;
 
+    fn synth(timbre: Timbre) -> Synth {
+        Synth::new(&SoundConfig {
+            timbre,
+            ..SoundConfig::default()
+        })
+    }
+
     #[test]
     fn never_more_than_32_voices_and_new_notes_still_start() {
-        let mut synth = Synth::new(Timbre::Glass);
+        let mut synth = synth(Timbre::Glass);
         let mut most = 0;
         for n in 0..200 {
             synth.strike(n % 13, 1.0, 0.0, 1.0, 0);
@@ -304,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_flood_in_one_instant_is_survived() {
-        let mut synth = Synth::new(Timbre::Marimba);
+        let mut synth = synth(Timbre::Marimba);
         for n in 0..500 {
             synth.strike(n % 13, 1.0, 0.0, 1.0, 0);
         }
@@ -316,7 +338,7 @@ mod tests {
 
     #[test]
     fn fades_to_exact_silence() {
-        let mut synth = Synth::new(Timbre::Glass);
+        let mut synth = synth(Timbre::Glass);
         synth.strike(0, 1.0, 0.0, 1.0, 0);
         for _ in 0..4800 {
             synth.next_frame();
