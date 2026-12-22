@@ -100,7 +100,14 @@ fn every_motion_reaches_the_default_goal() {
 
 #[test]
 fn squeezed_balls_leave_the_picture_only_for_a_moment() {
-    for motion in motions().filter(|arms| arms.style().squeezes) {
+    let squeezing = motions().filter(|arms| arms.style().squeezes);
+    // With the long time the arms wait open, and nothing may be caught meanwhile.
+    let motions = squeezing.flat_map(|arms| {
+        let mut slow = arms.clone();
+        slow.set("duration", 7.0);
+        [arms, slow]
+    });
+    for motion in motions {
         for effect in SqueezeEffect::ALL {
             let config = change(2, |game| {
                 game.arms = motion.clone();

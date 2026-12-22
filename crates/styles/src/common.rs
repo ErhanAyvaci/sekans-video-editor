@@ -65,7 +65,7 @@ pub(crate) const fn duration(default: fn(&Situation) -> Value) -> Setting {
     Setting::new(
         "duration",
         "Sıkıştırma süresi",
-        "Kolların bir kez kapanıp yeniden açılması için geçen süre.",
+        "İki sıkıştırma arasındaki süre. 2,5 saniyeden uzunsa kollar açık bekler.",
         Kind::Number(1.0..=10.0, "saniye"),
         default,
     )
