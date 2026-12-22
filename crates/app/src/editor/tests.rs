@@ -50,7 +50,11 @@ pub fn filled() -> Editor {
 pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
     let game = ProjectConfig::default();
     editor.update(ui);
-    egui::Panel::top("toolbar").show(ui, |ui| editor.toolbar(ui, Some(&game)));
+    egui::Panel::top("toolbar").show(ui, |ui| {
+        // The export is tested with the whole window.
+        let mut exports = crate::export::tests::scripted().0;
+        editor.toolbar(ui, Some(&game), &mut exports);
+    });
     egui::Panel::bottom("status").show(ui, |ui| editor.status_line(ui));
     editor.show(ui, Some(&game));
 }

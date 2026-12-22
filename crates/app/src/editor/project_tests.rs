@@ -336,6 +336,24 @@ pub fn with_files() -> Project {
     project
 }
 
+/// All of these files are there until the disk loses them.
+pub fn with_disk(disk: &Arc<FakeDisk>) -> Editor {
+    for path in [VIDEO, SONG, VOICE] {
+        disk.put(path, 600);
+    }
+    let files: Arc<dyn Files> = disk.clone();
+    let mut editor = Editor::new(files, None, tests::blind());
+    editor.open(with_files());
+    editor
+}
+
+/// Another project is about to take the place of this one.
+pub fn waiting() -> Editor {
+    let mut editor = tests::filled();
+    editor.projects.pretend_to_wait();
+    editor
+}
+
 /// All of these files are gone.
 pub fn lossy() -> Editor {
     let mut editor = Editor::new(Arc::<FakeDisk>::default(), None, tests::blind());

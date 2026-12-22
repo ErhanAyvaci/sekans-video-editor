@@ -7,7 +7,7 @@ use eframe::egui::{self, Key, Modifiers, RichText};
 
 use crate::{
     editor::{Editor, Live, SystemFiles, Workshop},
-    export::{self, Exports, News},
+    export::{self, Exports, News, Subject},
     panel::Panel,
     preview::Preview,
     settings::{
@@ -26,6 +26,9 @@ pub const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(720.0, 430.0);
 const SYSTEM_BARS: f32 = 84.0;
 
 const PANEL_WIDTH: f32 = 400.0;
+/// With less height than this between the buttons and the status line, the editor keeps it for its
+/// stage and timeline, and the strip of the export has to do with one row.
+const LOW: f32 = 480.0;
 /// Width of the switch between the screens.
 const PAGES_WIDTH: f32 = 148.0;
 /// Extra space between buttons that do not belong together.
@@ -116,15 +119,11 @@ impl eframe::App for StudioApp {
     /// Also called while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.controls.exports.update(ctx);
-        for news in self.controls.exports.take_news() {
-            match news {
-                News::Opened => {
-                    self.preview.pause();
-                    self.editor.pause();
-                }
-                News::Say(message) => self.controls.say(message),
-            }
+        let news = self.controls.exports.take_news();
+        if news.contains(&News::Opened) {
+            self.preview.pause();
         }
+        tell(self.page, &mut self.controls, &mut self.editor, news);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -164,7 +163,7 @@ impl eframe::App for StudioApp {
         }
 
         self.controls.dialogs(ui.ctx());
-        self.controls.begin_export(ui.ctx());
+        begin_export(ui.ctx(), self.page, &mut self.controls, &self.editor);
 
         if self.controls.session.revision() != self.saved_revision {
             self.save();
@@ -176,6 +175,30 @@ impl eframe::App for StudioApp {
             saver.finish();
         }
         self.editor.finish();
+    }
+}
+
+/// Passes on what the export has to say. A message appears on the screen that is open.
+fn tell(page: Page, controls: &mut Controls, editor: &mut Editor, news: Vec<News>) {
+    for news in news {
+        match (news, page) {
+            (News::Opened, _) => editor.pause(),
+            (News::ProjectFailed, _) => editor.look(),
+            (News::Say(message), Page::Produce) => controls.say(message),
+            (News::Say(message), Page::Edit) => editor.say(message),
+        }
+    }
+}
+
+/// Call it when everything had the chance to change the settings or the project.
+fn begin_export(ctx: &egui::Context, page: Page, controls: &mut Controls, editor: &Editor) {
+    match page {
+        Page::Produce => controls.begin_export(ctx),
+        Page::Edit => {
+            let is_possible = editor.obstacle().is_none();
+            let project = is_possible.then(|| Subject::Project(editor.project()));
+            controls.exports.begin(ctx, project);
+        }
     }
 }
 
@@ -212,7 +235,10 @@ fn window(
                         ui.add_space(BUTTON_GROUP_GAP);
                         match shown {
                             Page::Produce => controls.toolbar(ui),
-                            Page::Edit => editor.toolbar(ui, controls.game()),
+                            Page::Edit => {
+                                let game = controls.session.usable();
+                                editor.toolbar(ui, game, &mut controls.exports);
+                            }
                         }
                     });
                 });
@@ -230,9 +256,32 @@ fn window(
 
             match shown {
                 Page::Produce => produce_page(ui, controls, preview),
-                Page::Edit => editor.show(ui, controls.game()),
+                Page::Edit => {
+                    let is_low = ui.available_height() < LOW;
+                    let project = Subject::Project(editor.project());
+                    export_strip(ui, &mut controls.exports, project, is_low);
+                    editor.show(ui, controls.session.usable());
+                }
             }
         });
+}
+
+/// What the export is doing, on both screens in the same place.
+fn export_strip(ui: &mut egui::Ui, exports: &mut Exports, now: Subject, is_low: bool) {
+    if !exports.has_strip() {
+        return;
+    }
+    let gap = theme::GAP;
+    let mut strip = egui::Frame::new()
+        .fill(theme::GROUND)
+        .corner_radius(theme::CARD_RADIUS);
+    strip.inner_margin = egui::Margin::symmetric(gap, if is_low { gap / 4 } else { gap / 2 });
+    strip.outer_margin.bottom = gap * 3 / 4;
+    egui::Panel::top("export")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(strip)
+        .show(ui, |ui| exports.strip(ui, now, is_low));
 }
 
 /// Settings and preview of one game.
@@ -245,17 +294,8 @@ fn produce_page(
     let card = egui::Frame::new()
         .corner_radius(theme::CARD_RADIUS)
         .inner_margin(gap);
-    if controls.exports.has_strip() {
-        let mut strip = card.fill(theme::GROUND);
-        strip.inner_margin.top = gap / 2;
-        strip.inner_margin.bottom = gap / 2;
-        strip.outer_margin.bottom = gap * 3 / 4;
-        egui::Panel::top("export")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(strip)
-            .show(ui, |ui| controls.export_strip(ui));
-    }
+    let game = Subject::Game(controls.session.config());
+    export_strip(ui, &mut controls.exports, game, false);
 
     // The list scrolls all the way to the lower edge.
     let mut list = card.fill(theme::GROUND);
@@ -391,12 +431,6 @@ impl Controls {
         self.panel.show(ui, &mut self.session, &mut self.rng);
     }
 
-    /// What the editor adds as a clip. `None` while the settings are wrong.
-    fn game(&self) -> Option<&sekans_config::ProjectConfig> {
-        let is_valid = self.session.errors().is_empty();
-        is_valid.then(|| self.session.config())
-    }
-
     /// The main action is on the right, everything else on the left.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_top(|ui| {
@@ -409,7 +443,10 @@ impl Controls {
             });
             let right = egui::Layout::right_to_left(egui::Align::Min);
             ui.with_layout(right, |ui| {
-                self.exports.button(ui, self.session.errors().is_empty());
+                let obstacle = "Önce soldaki “düzeltilmeli” yazan bölümdeki ayarları düzelt.";
+                let obstacle = self.session.usable().is_none().then_some(obstacle);
+                let game = Subject::Game(self.session.config());
+                self.exports.button(ui, game, obstacle);
             });
         });
     }
@@ -449,13 +486,10 @@ impl Controls {
         ui.label(RichText::new(text).color(color).small());
     }
 
-    fn export_strip(&mut self, ui: &mut egui::Ui) {
-        self.exports.strip(ui, &self.session);
-    }
-
     /// Call it when everything had the chance to change the settings.
     fn begin_export(&mut self, ctx: &egui::Context) {
-        self.exports.begin(ctx, &self.session);
+        let game = self.session.usable().map(Subject::Game);
+        self.exports.begin(ctx, game);
     }
 
     /// Windows on top of everything else.
@@ -515,6 +549,8 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
+    mod producing;
+
     use sekans_config::ProjectConfig;
 
     use super::*;
@@ -827,17 +863,24 @@ mod tests {
             controls,
             editor,
         };
-        let mut screen = Screen::with_width(size.x, whole, |whole, ui| {
-            let Whole {
-                page,
-                controls,
-                editor,
-            } = whole;
-            let saved = Some(&SaveState::Saved);
-            window(ui, page, controls, editor, saved, |_, _| {});
-        });
+        let mut screen = Screen::with_width(size.x, whole, draw);
         screen.set_height(size.y);
         screen
+    }
+
+    fn draw(whole: &mut Whole, ui: &mut egui::Ui) {
+        let Whole {
+            page,
+            controls,
+            editor,
+        } = whole;
+        controls.exports.update(ui.ctx());
+        let news = controls.exports.take_news();
+        tell(*page, controls, editor, news);
+        let saved = Some(&SaveState::Saved);
+        window(ui, page, controls, editor, saved, |_, _| {});
+        controls.dialogs(ui.ctx());
+        begin_export(ui.ctx(), *page, controls, editor);
     }
 
     fn wait_for(screen: &mut Screen<Whole>, text: &str) {

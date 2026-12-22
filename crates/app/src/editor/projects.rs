@@ -96,6 +96,12 @@ impl Projects {
         self.is_waiting
     }
 
+    /// As if another project was being opened.
+    #[cfg(test)]
+    pub fn pretend_to_wait(&mut self) {
+        self.is_waiting = true;
+    }
+
     /// Name of the file of the open project, once it has one.
     pub fn saved_name(&self) -> Option<&str> {
         self.saved_name.as_deref()

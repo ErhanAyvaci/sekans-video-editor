@@ -33,6 +33,11 @@ impl Session {
         &self.errors
     }
 
+    /// The settings if a game can be made of them.
+    pub fn usable(&self) -> Option<&ProjectConfig> {
+        self.errors.is_empty().then_some(&self.config)
+    }
+
     /// Rises with every change.
     pub fn revision(&self) -> u64 {
         self.revision

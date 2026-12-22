@@ -214,18 +214,24 @@ fn explain(error: &ExportError, purpose: &str) -> String {
             "Önizleme beklenmedik biçimde durdu; ekran kartı sürücüsü çökmüş olabilir. Yeniden dene."
                 .to_owned()
         }
-        ExportError::MediaOpen { path, .. }
-        | ExportError::MediaUnsupported { path, .. }
-        | ExportError::MediaDamaged { path, .. }
-        | ExportError::MediaEmpty(path)
-        | ExportError::MediaChanged(path) => {
-            // The name is known from elsewhere, and the folder makes it too long.
-            let (message, path) = (error.to_string(), path.display());
-            let message = message.replace(&format!(": {path}"), ".");
-            message.replace(&format!(" {path}"), "")
-        }
-        _ => error.to_string(),
+        // The name is known from elsewhere, and the folder makes it too long.
+        _ => about_file(error).map_or_else(|| error.to_string(), |(_, message)| message),
     }
+}
+
+/// The file that cannot be used, and why, without its path. `None` if it is about something else.
+pub fn about_file(error: &ExportError) -> Option<(&Path, String)> {
+    let (ExportError::MediaOpen { path, .. }
+    | ExportError::MediaUnsupported { path, .. }
+    | ExportError::MediaDamaged { path, .. }
+    | ExportError::MediaEmpty(path)
+    | ExportError::MediaChanged(path)) = error
+    else {
+        return None;
+    };
+    let (message, shown) = (error.to_string(), path.display());
+    let message = message.replace(&format!(": {shown}"), ".");
+    Some((path, message.replace(&format!(" {shown}"), "")))
 }
 
 #[cfg(test)]

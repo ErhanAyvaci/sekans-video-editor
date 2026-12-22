@@ -1,6 +1,7 @@
 //! The editor: clips, texts and sounds on a timeline, with the settings of what is selected.
 
 mod desk;
+mod explain;
 mod inspector;
 mod live;
 #[cfg(test)]
@@ -30,12 +31,14 @@ use sekans_config::ProjectConfig;
 use sekans_project::{Project, SoundKind};
 
 use crate::{
+    export::{self, Exports, Subject},
     preview::fit_frame,
     theme,
     threads::wait_for,
     widgets::{self, TITLE_PADDING},
 };
 use desk::Desk;
+pub use explain::explain;
 use inspector::Inspector;
 pub use live::Live;
 use missing::Watch;
@@ -60,9 +63,10 @@ const BAR_WIDTH: f32 = 60.0;
 const REFRESH: Duration = Duration::from_millis(33);
 /// How often a bar with a known share grows.
 const SLOW_REFRESH: Duration = Duration::from_millis(100);
+/// The empty stage explains itself if it is at least as high.
+const HINT_HEIGHT: f32 = 120.0;
 /// Longest line of the message on the empty stage.
 const MESSAGE_WIDTH: f32 = 300.0;
-const EXPORT_NAME: &str = crate::export::NAME;
 
 /// What can be added to the project.
 #[derive(Clone, Copy, PartialEq)]
@@ -116,6 +120,8 @@ pub struct Editor {
     search: Option<Search>,
     projects: Projects,
     watch: Watch,
+    /// Result of the last button, and the revision it belongs to.
+    message: Option<(u64, &'static str)>,
 }
 
 impl Editor {
@@ -130,6 +136,7 @@ impl Editor {
             search: None,
             projects: Projects::new(folder),
             watch: Watch::default(),
+            message: None,
         }
     }
 
@@ -144,7 +151,36 @@ impl Editor {
     pub fn leave(&mut self) {
         self.pause();
         // Much may have happened to the files before the user is back.
+        self.look();
+    }
+
+    /// Looks again whether all files are there.
+    pub fn look(&mut self) {
         self.watch.look();
+    }
+
+    /// What a video is made of, also while that is not possible.
+    pub fn project(&self) -> &Project {
+        self.desk.project()
+    }
+
+    /// Why no video can be made of the project right now.
+    pub fn obstacle(&self) -> Option<&'static str> {
+        if self.projects.is_waiting() {
+            Some("Proje açılıyor; açılınca video üretebilirsin.")
+        } else if self.desk.project().clips().is_empty() {
+            Some("Önce bir klip ekle.")
+        } else if self.lost_file().is_some() {
+            Some("Projedeki bir dosya bulunamadı. Önce “Dosyayı bul”a basıp yerini göster.")
+        } else {
+            None
+        }
+    }
+
+    /// Remembers a message until the next change.
+    pub fn say(&mut self, message: &'static str) {
+        self.desk.forget_problem();
+        self.message = Some((self.desk.revision(), message));
     }
 
     /// Call it before the application closes. Waits until everything is saved.
@@ -162,6 +198,7 @@ impl Editor {
         self.inspector = Inspector::default();
         self.search = None;
         self.watch = Watch::default();
+        self.message = None;
         self.live.forget();
     }
 
@@ -261,44 +298,51 @@ impl Editor {
     }
 
     /// `game` is what "Oyunu ekle" adds; `None` while its settings are wrong.
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
-        if self.projects.is_waiting() {
-            ui.disable();
-        }
+    pub fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        game: Option<&ProjectConfig>,
+        exports: &mut Exports,
+    ) {
         let spacing = ui.spacing().item_spacing.x;
         let width = |ui: &egui::Ui, names: &[&str]| -> f32 {
             let widths = names.iter().map(|name| theme::button_width(ui, name));
             widths.sum::<f32>() + spacing * names.len() as f32
         };
-        let main = theme::button_width(ui, EXPORT_NAME);
+        let main = theme::button_width(ui, export::NAME);
         let edits = width(ui, &["Böl", "Geri al", "Yinele"]) + 2.0 * GROUP_GAP;
         let additions = width(ui, &Addition::ALL.map(Addition::name));
         let projects = width(ui, &[projects::NAME]) + GROUP_GAP;
         let has_room = projects + additions + edits + main <= ui.available_width();
         ui.horizontal_top(|ui| {
-            if self.projects.button(ui) {
-                self.pause();
-            }
-            ui.add_space(GROUP_GAP);
-            if has_room {
-                for addition in Addition::ALL {
-                    self.add_button(ui, addition, game);
+            // The main button may have to cancel, whatever the project does.
+            ui.add_enabled_ui(!self.projects.is_waiting(), |ui| {
+                if self.projects.button(ui) {
+                    self.pause();
                 }
-            } else {
-                let menu = ui.menu_button("Ekle", |ui| {
+                ui.add_space(GROUP_GAP);
+                if has_room {
                     for addition in Addition::ALL {
                         self.add_button(ui, addition, game);
                     }
-                });
-                menu.response
-                    .on_hover_text("Oyun, video, ses ve yazı eklemek için.");
-            }
-            ui.add_space(GROUP_GAP);
-            self.edit_buttons(ui);
+                } else {
+                    let menu = ui.menu_button("Ekle", |ui| {
+                        for addition in Addition::ALL {
+                            self.add_button(ui, addition, game);
+                        }
+                    });
+                    menu.response
+                        .on_hover_text("Oyun, video, ses ve yazı eklemek için.");
+                }
+                ui.add_space(GROUP_GAP);
+                self.edit_buttons(ui);
+            });
             let right = egui::Layout::right_to_left(egui::Align::Min);
             ui.with_layout(right, |ui| {
-                theme::primary_button(ui, false, EXPORT_NAME)
-                    .on_disabled_hover_text("Düzenlenen videoyu üretme henüz hazır değil.");
+                let subject = Subject::Project(self.desk.project());
+                if exports.button(ui, subject, self.obstacle()) {
+                    self.pause();
+                }
             });
         });
     }
@@ -356,25 +400,20 @@ impl Editor {
         }
     }
 
-    /// One line: the last problem or whether everything is saved, and what this screen cannot do
-    /// yet.
+    /// One line: the last problem, what the last button did, or whether everything is saved.
     pub fn status_line(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().interact_size.y = 0.0;
-            let (text, color) = match self.desk.problem() {
-                // Work that may get lost is worse than anything else.
-                Some(problem) if !self.projects.has_failed() => {
-                    (problem.to_owned(), ui.visuals().error_fg_color)
-                }
-                _ => self.projects.status(ui.visuals()),
-            };
-            ui.add(egui::Label::new(RichText::new(text).color(color).small()).truncate());
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(right, |ui| {
-                let note = "Bu ekranda video üretme henüz hazır değil.";
-                ui.add(egui::Label::new(RichText::new(note).weak().small()).truncate());
-            });
-        });
+        let visuals = ui.visuals();
+        let message = self
+            .message
+            .filter(|(revision, _)| *revision == self.desk.revision());
+        let (text, color) = match (self.desk.problem(), message) {
+            // Work that may get lost is worse than anything else.
+            _ if self.projects.has_failed() => self.projects.status(visuals),
+            (Some(problem), _) => (problem.to_owned(), visuals.error_fg_color),
+            (None, Some((_, message))) => (message.to_owned(), visuals.weak_text_color()),
+            (None, None) => self.projects.status(visuals),
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(color).small()).truncate());
     }
 
     /// Lets the user show where the file is now.
@@ -478,6 +517,7 @@ impl Editor {
     fn empty_stage(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
         // Only known once it was drawn.
         let id = egui::Id::unique("height of the empty stage");
+        let has_room = ui.available_height() >= HINT_HEIGHT;
         let known: f32 = ui.data(|data| data.get_temp(id)).unwrap_or_default();
         ui.add_space(((ui.available_height() - known) / 2.0).max(0.0));
         let shown = ui.vertical_centered(|ui| {
@@ -487,8 +527,12 @@ impl Editor {
                 return;
             }
             ui.heading("Videonun ilk klibini ekle");
-            let hint = "Klipler arka arkaya oynar. Üzerlerine yazı, müzik ve konuşma koyabilirsin.";
-            ui.label(RichText::new(hint).weak());
+            // The buttons are more important in the smallest window.
+            if has_room {
+                let hint =
+                    "Klipler arka arkaya oynar. Üzerlerine yazı, müzik ve konuşma koyabilirsin.";
+                ui.label(RichText::new(hint).weak());
+            }
             ui.add_space(4.0);
             let names = [Addition::Game, Addition::File(FileKind::Video)];
             let width: f32 = names

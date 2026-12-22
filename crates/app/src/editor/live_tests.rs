@@ -194,7 +194,7 @@ pub fn copy_of_a_beep(folder: &TestFolder) -> Arc<SmallCopy> {
     }
 }
 
-const BEEP: &str = "-f lavfi -i sine=440:r=48000:d=1";
+pub const BEEP: &str = "-f lavfi -i sine=440:r=48000:d=1";
 
 #[test]
 fn files_are_measured_or_refused_with_a_reason() {
