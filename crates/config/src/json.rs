@@ -208,6 +208,9 @@ fn upgrade(json: &mut Value) {
     }
     // The default of back then. Together with it, everything else was valid.
     game.entry("ball_radius").or_insert(9.0.into());
+    // Back then every goal ended with a burst.
+    game.entry("burst_condition")
+        .or_insert("goal_reached".into());
     // Whoever already wrote them by hand knows better.
     game.entry("arms").or_insert(Value::Object(arms));
 }
@@ -608,7 +611,7 @@ mod tests {
         assert_eq!((game.goal, game.arms.style().id), (900, "scissors"));
         let numbers = ["length", "thickness", "duration"].map(|id| game.arms.number(id));
         assert_eq!(numbers, [280.0, 16.0, 3.0]);
-        assert_eq!(game.burst_condition, BurstCondition::CircleFull);
+        assert_eq!(game.burst_condition, BurstCondition::GoalReached);
         assert_eq!(game.squeeze_effect, SqueezeEffect::Squash);
     }
 
@@ -620,6 +623,24 @@ mod tests {
             let GameConfig::BallMultiplier(game) = config.mode;
             game
         })
+    }
+
+    #[test]
+    fn only_files_from_before_the_burst_condition_burst_at_every_goal() {
+        use BurstCondition::{CircleFull, GoalReached};
+        for (version, setting, expected) in [
+            (1, "", GoalReached),
+            (1, r#""burst_condition": "circle_full""#, CircleFull),
+            (1, r#""burst_condition": "goal_reached""#, GoalReached),
+            (2, "", CircleFull),
+            (2, r#""burst_condition": "goal_reached""#, GoalReached),
+        ] {
+            let config = ProjectConfig::from_json(&format!(
+                r#"{{"schema_version": {version}, "mode": {{"ball_multiplier": {{{setting}}}}}}}"#
+            ));
+            let GameConfig::BallMultiplier(game) = config.unwrap().mode;
+            assert_eq!(game.burst_condition, expected, "{version}: {setting}");
+        }
     }
 
     #[test]
@@ -650,6 +671,7 @@ mod tests {
             assert_eq!(config.look, look);
             let GameConfig::BallMultiplier(game) = &config.mode;
             assert_eq!(game.arms.style().id, style);
+            assert!(game.bursts_at_goal(), "as in the video");
             let sizes = ["length", "thickness"].map(|id| game.arms.number(id));
             assert_eq!(sizes, [280.0, 16.0]);
             match style {
