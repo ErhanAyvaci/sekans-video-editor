@@ -863,6 +863,9 @@ fn check_arms(canvas: &mut Canvas, arms: &ArmConfig, frames: &[u64]) {
     let mut config = ProjectConfig::default();
     let GameConfig::BallMultiplier(game) = &mut config.mode;
     game.arms = arms.clone();
+    // Thick arms leave less room, and only the arms matter here.
+    game.max_balls = game.max_balls.min(game.ball_capacity());
+    game.goal = game.goal.min(game.max_balls);
     let (length, thickness) = (arms.number("length"), arms.number("thickness"));
     let mut simulation = Simulation::from_config(&config).unwrap();
     let mut snapshot = Snapshot::default();
@@ -1034,6 +1037,125 @@ fn squeezed_balls_have_the_right_shape() {
     // Still a line when it is pressed completely flat, and gone at size 0.
     assert!(measure(1.0, 1.0, 0.0)[1] > 25.0);
     assert_eq!(measure(0.0, 0.0, 0.0), [0.0; 2]);
+}
+
+#[test]
+fn closed_arms_hide_balloons_but_no_other_balls() {
+    /// Pixels on both sides of the line where two faces meet, on which light may get out.
+    const LEAK: f32 = 3.5;
+    /// Share of the time between two meetings at which all arms are closed.
+    const CLOSED: f64 = 0.49;
+    let Some(mut canvas) = Canvas::new("closed_arms_hide_balloons_but_no_other_balls") else {
+        return;
+    };
+    let radius = game(&ProjectConfig::default()).ball_radius;
+    let configs = arm_configs().into_iter();
+    let configs =
+        configs.filter(|arms| ["press", "scissors", "opposed"].contains(&arms.style().id));
+    let configs: Vec<ArmConfig> = configs.collect();
+    // The press comes from the top and from the sides.
+    assert_eq!(configs.len(), 4);
+    for arms in &configs {
+        let motion = arms.motion(radius);
+        let duration = f64::from(arms.number("duration"));
+        let along = match arms.style().id {
+            "press" => 40.0,
+            _ => 0.6 * arms.number("length"),
+        };
+        let mouth_at = |share: f64| motion.mouths(share * duration)[0].unwrap();
+        // Closed, and with a gap that is still half as wide as a ball.
+        let shares = (0..490).map(|share| f64::from(share) / 1000.0);
+        let mut late = shares.filter(|&share| mouth_at(share).width(along) < radius);
+        for share in [CLOSED, late.next().unwrap()] {
+            let mouth = mouth_at(share);
+            let mut empty = balls_only(radius, Vec::new());
+            motion.place(share * duration, &mut empty.arms);
+            motion.parts(share * duration, &empty.arms, &mut empty.parts);
+            empty.hub_radius = motion.hub_radius();
+            let center = mouth.point(along, mouth.meeting_aside());
+            let (sin, cos) = mouth.pressing().sin_cos();
+            // Along and across the direction in which the arms press.
+            let from_center = |x: u32, y: u32| {
+                let [dx, dy] = [x as f32 + 0.5 - center[0], y as f32 + 0.5 - center[1]];
+                [dx * cos + dy * sin, dy * cos - dx * sin]
+            };
+            let is_face = |part: &Part| part.material == Material::Face;
+            let has_faces = empty.parts.iter().any(is_face);
+            let filling = motion.filling(&empty.arms);
+            let body: Vec<(u32, u32)> = pixels()
+                .filter(|&(x, y)| {
+                    let point = [x as f32 + 0.5, y as f32 + 0.5];
+                    let arms = outside(&empty.arms, point);
+                    let gap = filling.map_or(arms, |all| arms.min(outside_triangle(all, point)));
+                    let is_solid = gap < -1.0 || motion.floor().is_some_and(|y| point[1] > y + 1.0);
+                    let is_leak = has_faces && from_center(x, y)[0].abs() < LEAK;
+                    is_solid && !is_leak && distance(x, y, [540.0, 800.0]) < 390.0
+                })
+                .collect();
+            let with = |scale: f32, squash: f32, glow: f32| {
+                let mut one = ball(center[0], center[1], 1);
+                (one.scale, one.squash, one.glow) = (scale, squash, glow);
+                one.squash_direction = mouth.pressing();
+                let mut snapshot = empty.clone();
+                snapshot.balls.push(one);
+                snapshot
+            };
+            let closed = Look::ALL.map(|look| (look, canvas.draw(&empty, look)));
+            // Swelling, full, and two that burst.
+            for (scale, glow) in [(1.2, 0.2), (1.8, 1.0), (1.0, 1.0), (0.6, 1.0)] {
+                for (look, closed) in &closed {
+                    // Neon balloons throw light on what hides them, a lot of it if they stick out
+                    // of thin arms. The order of drawing is the same in both looks.
+                    let most = match look {
+                        Look::Normal => 0,
+                        Look::Neon if has_faces => 40,
+                        Look::Neon => continue,
+                    };
+                    let name = format!("{arms:?}, {share}, {look:?}, balloon {scale}");
+                    let frame = canvas.draw(&with(scale, 0.0, glow), *look);
+                    for &(x, y) in &body {
+                        let [before, now] = [closed, &frame].map(|frame| frame.at(x, y));
+                        let change = before.iter().zip(now).map(|(a, b)| a.abs_diff(b));
+                        assert!(
+                            change.max() <= Some(most),
+                            "{name}: ({x}, {y}) is {now:?}, not {before:?}"
+                        );
+                    }
+                    if has_faces && share == CLOSED && glow == 1.0 {
+                        let [x, y] = center.map(|part| part as u32);
+                        let [before, now] = [closed, &frame].map(|frame| frame.at(x, y));
+                        let brighter = luminance(now) - luminance(before);
+                        assert!(
+                            brighter > 15.0,
+                            "{name}: no light, {now:?} after {before:?}"
+                        );
+                    }
+                }
+            }
+            // Usual balls, pressed ones and new ones look as if there were no arms.
+            for (scale, squash, glow) in [(1.0, 0.0, 0.0), (1.0, 0.4, 0.8), (0.6, 0.0, 0.9)] {
+                let name = format!("{arms:?}, {share}, ball {scale}, {squash}");
+                let mut snapshot = with(scale, squash, glow);
+                let frame = canvas.draw(&snapshot, Look::Normal);
+                snapshot.parts.clear();
+                let alone = canvas.draw(&snapshot, Look::Normal);
+                // Without the soft edge.
+                let reach = [1.0 - squash, 1.0 + 0.5 * squash];
+                let reach = reach.map(|part| radius * scale * part - 1.5);
+                let mut covered = 0;
+                for &(x, y) in &body {
+                    let [a, b] = from_center(x, y);
+                    if (a / reach[0]).hypot(b / reach[1]) < 1.0 {
+                        let [now, wanted] = [&frame, &alone].map(|frame| frame.at(x, y));
+                        assert_eq!(now, wanted, "{name}: ({x}, {y})");
+                        covered += 1;
+                    }
+                }
+                // The small ones fit into a gap.
+                assert!(covered >= 20 || share < CLOSED, "{name}: {covered}");
+            }
+        }
+    }
 }
 
 #[test]

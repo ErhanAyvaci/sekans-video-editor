@@ -53,7 +53,7 @@ const KIND_CAPSULE: u32 = 1;
 /// how far they reach from the center.
 pub(crate) const KIND_UNION: u32 = 2;
 /// Ellipse that reaches `radius` in its direction and `half_width` across.
-const KIND_ELLIPSE: u32 = 3;
+pub(crate) const KIND_ELLIPSE: u32 = 3;
 /// Heavy body made of `pieces`. Its center is the middle of the plate that carries the face, its
 /// direction is that of the plate, and the face is on the side of the negative second axis.
 /// `half_width` belongs to the plate. Details: half length of the plate, place of the socket of the
@@ -219,21 +219,26 @@ impl Scene {
             ..Shape::disc(arena.center, style.ring_width / 2.0, RING)
         };
         let ball_glow = ball_glow(snapshot, style, opacity);
-        let visible = snapshot.balls.iter().filter(|ball| ball.scale > 0.01);
-        let balls = visible.map(|ball| {
+        let shape_of = |ball: &Ball| {
             let shape = Shape::ball(ball, snapshot.ball_radius);
             Shape {
                 glow: shape.glow * ball_glow,
                 ..shape
             }
-        });
+        };
+        let visible = snapshot.balls.iter().filter(|ball| ball.scale > 0.01);
+        // Balloons are wider than the gap they are in, so whatever squeezes them covers the rest.
+        let (balloons, balls) = (
+            visible.clone().filter(|ball| is_balloon(ball)),
+            visible.clone().filter(|ball| !is_balloon(ball)),
+        );
 
         if style.floor.is_some() && opacity > 0.0 {
             shapes.push(shown(&Shape::disc(arena.center, outer, FLOOR)));
         }
         if let Some(shadow) = &style.shadow {
             // All shadows lie on the floor, below every solid shape.
-            shapes.extend(balls.clone().map(|ball| ball.shadow(shadow)));
+            shapes.extend(visible.map(|ball| shape_of(ball).shadow(shadow)));
             if opacity > 0.0 {
                 let solid = machine.behind.iter().chain([&ring]).chain(&machine.front);
                 // Faces are part of a body that has a shadow already.
@@ -257,12 +262,24 @@ impl Scene {
             };
             (visible > 0.0).then(|| streak(&spark, size, style.spark_opacity * visible))
         }));
+        shapes.extend(balloons.clone().map(shape_of));
         if opacity > 0.0 {
             let solid = machine.base.iter().chain([&ring]).chain(&machine.front);
             shapes.extend(solid.map(shown));
+            let leaks = balloons.filter_map(|ball| machine.leak(ball, &shape_of(ball)));
+            shapes.extend(leaks.map(|leak| Shape {
+                opacity: opacity * leak.opacity,
+                ..leak
+            }));
         }
-        shapes.extend(balls);
+        shapes.extend(balls.map(shape_of));
     }
+}
+
+/// Whether a ball is swollen, or a full balloon that is bursting. Balls that grow out of the arms
+/// are smaller than usual and dim from their first step on.
+fn is_balloon(ball: &Ball) -> bool {
+    ball.scale > 1.0 || (ball.squash == 0.0 && ball.glow >= 1.0)
 }
 
 /// Halos of many balls add up; dimming them keeps the arena from turning into one bright patch.

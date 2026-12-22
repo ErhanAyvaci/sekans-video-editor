@@ -37,6 +37,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("Adapter: {}", gpu.description());
     let mut renderer = FrameRenderer::new(gpu.device, gpu.queue)?;
 
+    whole_games(&mut renderer, &folder)?;
+    neon_arms(&mut renderer, &folder)?;
     for (direction, name) in [("from_top", "yukaridan"), ("from_sides", "yandan")] {
         let config = press(direction, |_| {});
         let moments = stroke(&config, balls)?;
@@ -108,6 +110,68 @@ fn main() -> Result<(), Box<dyn Error>> {
                 &pictures,
                 ARENA,
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// The crowded circle just before the end, and calm finales with the goal and without it.
+fn whole_games(renderer: &mut FrameRenderer, folder: &Path) -> Result<(), Box<dyn Error>> {
+    for (direction, name) in [("from_top", "yukaridan"), ("from_sides", "yandan")] {
+        for (seconds, ending) in [(None, "hedef"), (Some(9.0), "sure")] {
+            let config = press(direction, |game| {
+                game.time_limit = seconds.unwrap_or(game.time_limit);
+            });
+            let moments = moments(
+                &config,
+                &[
+                    &|now, before| {
+                        now.finale.is_some() || (now.count >= 930 && pressure(now) < before)
+                    },
+                    &|now, _| now.finale.is_some_and(|finale| finale.elapsed > 2.4),
+                ],
+            )?;
+            for (snapshot, _) in &moments {
+                println!(
+                    "{name} {ending}: {} balls of {} px, finale {:?}",
+                    snapshot.count, snapshot.ball_radius, snapshot.finale
+                );
+            }
+            for look in Look::ALL {
+                let pictures = draw(renderer, &config, &moments, look)?;
+                let file = format!("oyun-{name}-{ending}-{look:?}.png").to_lowercase();
+                strip(&folder.join(file), &pictures, ARENA)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Balloons between neon arms.
+fn neon_arms(renderer: &mut FrameRenderer, folder: &Path) -> Result<(), Box<dyn Error>> {
+    for id in ["scissors", "opposed"] {
+        let mut config = ProjectConfig::default();
+        let GameConfig::BallMultiplier(game) = &mut config.mode;
+        let style = styles::find(id).ok_or("unknown style")?;
+        game.arms.change_style(style, game.ball_radius);
+        game.squeeze_effect = SqueezeEffect::Swell;
+        let swollen = |now: &Snapshot| {
+            let balloons = now.balls.iter().filter(|ball| ball.scale > 1.6);
+            now.count >= 200 && balloons.count() >= 3
+        };
+        let later = std::cell::Cell::new(0);
+        let moments = moments(
+            &config,
+            &[
+                &|now, _| swollen(now),
+                &|_, _| later.replace(later.get() + 1) == 5,
+                &|_, _| later.replace(later.get() + 1) == 12,
+            ],
+        )?;
+        for look in Look::ALL {
+            let pictures = draw(renderer, &config, &moments, look)?;
+            let file = format!("sisme-{id}-{look:?}.png").to_lowercase();
+            strip(&folder.join(file), &pictures, ARENA)?;
         }
     }
     Ok(())
