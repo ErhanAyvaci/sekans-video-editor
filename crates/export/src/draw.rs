@@ -153,12 +153,12 @@ pub(crate) fn mode_name(config: &ProjectConfig) -> &'static str {
     }
 }
 
-fn simulation(config: &ProjectConfig) -> Result<Simulation, ExportError> {
+pub(crate) fn simulation(config: &ProjectConfig) -> Result<Simulation, ExportError> {
     Simulation::from_config(config)
         .map_err(|errors| ExportError::Config(ConfigError::Invalid(errors)))
 }
 
-fn check(cancel: &CancelToken) -> Result<(), ExportError> {
+pub(crate) fn check(cancel: &CancelToken) -> Result<(), ExportError> {
     if cancel.is_cancelled() {
         Err(ExportError::Cancelled)
     } else {
