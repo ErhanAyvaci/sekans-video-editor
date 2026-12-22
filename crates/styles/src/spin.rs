@@ -63,6 +63,7 @@ pub(crate) static STYLE: Style = Style {
         },
     ],
     squeezes: false,
+    ball_cooldown: 0.45,
     covered: |situation| {
         let [length, thickness] = ["length", "thickness"].map(|id| situation.number(id));
         let hub = hub_radius(length, thickness);

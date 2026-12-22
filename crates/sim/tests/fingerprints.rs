@@ -78,6 +78,10 @@ fn every_motion_still_gives_the_same_pictures() {
                     game.arms = arms.clone();
                     // Everything that matters here is fixed, so that new defaults change nothing.
                     game.ball_radius = 9.0;
+                    game.ball_cooldown = 0.25;
+                    if game.arms.style().squeezes {
+                        game.arms.set("duration", 2.0);
+                    }
                     // Both effects take part.
                     game.squeeze_effect = SqueezeEffect::ALL[seed as usize % 2];
                     game.burst_condition = if seed == 3 {

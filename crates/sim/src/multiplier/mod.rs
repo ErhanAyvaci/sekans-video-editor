@@ -887,6 +887,7 @@ mod tests {
             // Ends while the arms are closed.
             let mut game = game(&motion, 1, |config| {
                 config.initial_balls = 50;
+                config.arms.set("duration", 2.0);
                 config.time_limit = 5.05;
             });
             let mut events = Vec::new();

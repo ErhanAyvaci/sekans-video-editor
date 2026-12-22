@@ -103,10 +103,10 @@ impl Default for BallMultiplierConfig {
             bounce: 0.9,
             max_speed: 1600.0,
             min_impact_speed: 80.0,
-            ball_cooldown: 0.25,
+            ball_cooldown: sekans_styles::ALL[0].ball_cooldown,
             arms: ArmConfig::new(sekans_styles::ALL[0], BALL_RADIUS),
             squeeze_effect: SqueezeEffect::Squash,
-            time_limit: 45.0,
+            time_limit: 50.0,
         }
     }
 }

@@ -42,6 +42,8 @@ fn short_config() -> ProjectConfig {
             goal: 12,
             max_balls: 12,
             spawn_rule: SpawnRule::PlusThree,
+            // Many balls soon, so that no two frames look the same.
+            ball_cooldown: 0.25,
             // The sound of the burst is looked for below.
             burst_condition: BurstCondition::GoalReached,
             ball_radius: 20.0,

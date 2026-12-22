@@ -2,6 +2,8 @@
 
 use std::ops::RangeInclusive;
 
+use sekans_styles::Style;
+
 use crate::{BallMultiplierConfig, BurstCondition};
 
 /// Inner radius of the outer circle, in pixels.
@@ -69,6 +71,14 @@ fn capacity(fill: f64, ball_radius: f32) -> u32 {
 }
 
 impl BallMultiplierConfig {
+    /// Call this after the user chose another style of the arms instead of `old`. A cooldown that
+    /// the user did not touch becomes the one that suits the new style.
+    pub fn follow_style(&mut self, old: &Style) {
+        if self.ball_cooldown == old.ball_cooldown {
+            self.ball_cooldown = self.arms.style().ball_cooldown;
+        }
+    }
+
     /// Most balls of the chosen size that fit into the circle beside its solid parts.
     pub fn ball_capacity(&self) -> u32 {
         let free = 1.0 - self.arms.covered(self.ball_radius);
@@ -152,6 +162,20 @@ mod tests {
             let fits = game.full_from()..=game.ball_capacity();
             assert!(fits.contains(&game.goal), "{fits:?}, {:?}", game.arms);
             assert!(game.bursts_at_goal());
+        }
+    }
+
+    #[test]
+    fn only_an_untouched_cooldown_follows_the_style() {
+        let [spin, press] = ["spin", "press"].map(|id| sekans_styles::find(id).unwrap());
+        for (cooldown, expected) in [(0.45, 2.0), (0.7, 0.7)] {
+            let mut game = BallMultiplierConfig {
+                arms: ArmConfig::new(press, 10.5),
+                ball_cooldown: cooldown,
+                ..BallMultiplierConfig::default()
+            };
+            game.follow_style(spin);
+            assert_eq!(game.ball_cooldown, expected);
         }
     }
 
