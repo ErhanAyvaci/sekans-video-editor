@@ -2,8 +2,15 @@
 
 mod desk;
 mod inspector;
+mod live;
+#[cfg(test)]
+pub mod live_tests;
 mod missing;
+mod pictures;
+#[cfg(test)]
+pub use pictures::tests as pictures_tests;
 mod playback;
+mod prepare;
 #[cfg(test)]
 pub mod project_tests;
 mod projects;
@@ -14,6 +21,7 @@ mod stage;
 pub mod tests;
 mod time;
 mod timeline;
+mod workshop;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -24,16 +32,19 @@ use sekans_project::{Project, SoundKind};
 use crate::{
     preview::fit_frame,
     theme,
+    threads::wait_for,
     widgets::{self, TITLE_PADDING},
 };
 use desk::Desk;
 use inspector::Inspector;
+pub use live::Live;
 use missing::Watch;
+pub use playback::Playback;
 use projects::Projects;
 pub use sources::SystemFiles;
 use sources::{FileKind, Files, Found, Search};
-use stage::{Placeholder, Stage};
 use timeline::Timeline;
+pub use workshop::{SmallCopy, Workshop};
 
 const PANEL_WIDTH: f32 = 400.0;
 /// Height of the timeline with its buttons: a share of the window within these limits.
@@ -47,6 +58,8 @@ const GROUP_GAP: f32 = 12.0;
 const BAR_WIDTH: f32 = 60.0;
 /// How often it moves.
 const REFRESH: Duration = Duration::from_millis(33);
+/// How often a bar with a known share grows.
+const SLOW_REFRESH: Duration = Duration::from_millis(100);
 /// Longest line of the message on the empty stage.
 const MESSAGE_WIDTH: f32 = 300.0;
 const EXPORT_NAME: &str = crate::export::NAME;
@@ -97,7 +110,7 @@ pub struct Editor {
     desk: Desk,
     timeline: Timeline,
     inspector: Inspector,
-    stage: Box<dyn Stage>,
+    live: Live,
     files: Arc<dyn Files>,
     /// Finds out how long the next clip or sound is.
     search: Option<Search>,
@@ -107,12 +120,12 @@ pub struct Editor {
 
 impl Editor {
     /// The projects are kept in `folder`. It is not touched before the editor is shown.
-    pub fn new(files: Arc<dyn Files>, folder: Option<PathBuf>) -> Self {
+    pub fn new(files: Arc<dyn Files>, folder: Option<PathBuf>, live: Live) -> Self {
         Self {
             desk: Desk::new(Project::new("")),
             timeline: Timeline::new(),
             inspector: Inspector::default(),
-            stage: Box::new(Placeholder),
+            live,
             files,
             search: None,
             projects: Projects::new(folder),
@@ -136,7 +149,11 @@ impl Editor {
 
     /// Call it before the application closes. Waits until everything is saved.
     pub fn finish(&mut self) {
+        self.pause();
+        let search = self.search.take().and_then(Search::stop);
         self.projects.finish(&self.desk);
+        self.live.finish();
+        wait_for(search);
     }
 
     fn open(&mut self, project: Project) {
@@ -145,10 +162,18 @@ impl Editor {
         self.inspector = Inspector::default();
         self.search = None;
         self.watch = Watch::default();
+        self.live.forget();
     }
 
+    /// Picture and sound stand still.
     pub fn pause(&mut self) {
         self.desk.playback.pause();
+        self.live.hush(&mut self.desk);
+    }
+
+    #[cfg(test)]
+    pub fn seek(&mut self, frame: u64) {
+        self.desk.seek(frame);
     }
 
     /// Call it before drawing.
@@ -176,11 +201,19 @@ impl Editor {
         }
         self.watch.update(ui, &mut self.desk, &self.files);
         self.shortcuts(ui);
-        self.desk.update(ui.input(|input| input.time));
+        let now = ui.input(|input| input.time);
+        self.desk.update(now);
+        self.live.update(&mut self.desk, now);
         if self.desk.playback.is_playing() {
             ui.ctx().request_repaint();
         } else if self.search.is_some() {
             ui.ctx().request_repaint_after(REFRESH);
+        } else if self.live.preparations.is_busy() {
+            let frame = self.desk.playback.frame();
+            let progress = self.live.preparations.progress(self.desk.project(), frame);
+            let is_moving = progress.is_some_and(|(_, share, _)| share.is_none());
+            let pause = if is_moving { REFRESH } else { SLOW_REFRESH };
+            ui.ctx().request_repaint_after(pause);
         }
     }
 
@@ -289,6 +322,7 @@ impl Editor {
         match (addition, game) {
             (Addition::Text, _) => self.desk.add_text(),
             (Addition::File(kind), _) => {
+                self.pause();
                 self.search = Some(Search::file(kind, Arc::clone(&self.files)));
             }
             (Addition::Game, Some(game)) => self.search = Some(Search::game(game.clone())),
@@ -346,6 +380,7 @@ impl Editor {
     /// Lets the user show where the file is now.
     fn find_file(&mut self, path: &str) {
         self.desk.forget_problem();
+        self.pause();
         self.search = missing::find(&self.desk, path, Arc::clone(&self.files));
     }
 
@@ -424,10 +459,7 @@ impl Editor {
                 return;
             }
             let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-            // The playhead may be behind the last frame.
-            let frame = self.desk.playback.frame().min(duration - 1);
-            let area = fit_frame(area);
-            self.stage.paint(ui, self.desk.project(), frame, area);
+            self.live.paint(ui, &self.desk, fit_frame(area));
         });
 
         // A drag ends with the mouse button, typing with the text field.
@@ -507,6 +539,9 @@ impl Editor {
                 }
             }
             let lost = self.search.is_none().then(|| self.lost_file()).flatten();
+            if self.search.is_none() {
+                self.preparation(ui, lost.is_some());
+            }
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
                 // From right to left, but read and reached from left to right.
@@ -528,6 +563,46 @@ impl Editor {
                 ui.add(egui::Label::new(text).truncate());
             });
         });
+    }
+
+    /// What is being prepared for the preview, or why that did not work. Alone, the bar needs less
+    /// room.
+    fn preparation(&mut self, ui: &mut egui::Ui, is_short: bool) {
+        const NAME: &str = "Önizleme hazırlanıyor";
+        let (project, frame) = (self.desk.project(), self.desk.playback.frame());
+        if let Some((source, share, count)) = self.live.preparations.progress(project, frame) {
+            let mut help = format!(
+                "Akıcı oynatmak için küçük bir kopya hazırlanıyor: {}.",
+                timeline::source_name(source)
+            );
+            if count > 1 {
+                help += &format!(" Sırada {} kaynak daha var.", count - 1);
+            }
+            help += " Bu sırada düzenlemeye devam edebilirsin.";
+            ui.add_space(GROUP_GAP);
+            ui.scope(|ui| {
+                ui.set_max_width(BAR_WIDTH);
+                theme::progress_bar(ui, share, NAME).on_hover_text(&help);
+            });
+            if !is_short {
+                let label = egui::Label::new(RichText::new(NAME).weak().small());
+                ui.add(label).on_hover_text(help);
+            }
+        } else if let Some((source, message)) = self.live.preparations.failure()
+            && !is_short
+        {
+            let help = format!("{}: {message}", timeline::source_name(source));
+            ui.add_space(GROUP_GAP);
+            let text = RichText::new("Önizleme hazırlanamadı");
+            ui.label(text.color(ui.visuals().warn_fg_color).small())
+                .on_hover_text(help);
+            let retry = ui
+                .button("Yeniden dene")
+                .on_hover_text("Önizlemeyi yeniden hazırlar.");
+            if retry.clicked() {
+                self.live.preparations.retry();
+            }
+        }
     }
 
     /// The first file that is missing, and what to say about it.

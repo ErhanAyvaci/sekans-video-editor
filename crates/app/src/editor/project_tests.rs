@@ -1,12 +1,9 @@
 //! Projects on disk and missing files, operated like a user does it.
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::{Mutex, atomic::AtomicBool},
-};
+use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
 use eframe::egui::{Event, Key, Modifiers};
+use sekans_export::CancelToken;
 use sekans_project::{SoundLayer, Source, TextLayer};
 
 use super::{tests::draw, *};
@@ -34,7 +31,7 @@ impl Files for FakeDisk {
         self.choice.lock().unwrap().take()
     }
 
-    fn inspect(&self, _: FileKind, path: &Path, _: &AtomicBool) -> Result<u32, String> {
+    fn inspect(&self, _: FileKind, path: &Path, _: &CancelToken) -> Result<u32, String> {
         let files = self.files.lock().unwrap();
         files
             .get(path)
@@ -49,7 +46,7 @@ impl Files for FakeDisk {
 
 pub fn editor_in(folder: &Path, disk: &Arc<FakeDisk>) -> Editor {
     let files: Arc<dyn Files> = disk.clone();
-    Editor::new(files, Some(folder.to_owned()))
+    Editor::new(files, Some(folder.to_owned()), tests::blind())
 }
 
 /// A few projects to look at. The last one has two games, two texts, a song and a voice.
@@ -341,7 +338,7 @@ pub fn with_files() -> Project {
 
 /// All of these files are gone.
 pub fn lossy() -> Editor {
-    let mut editor = Editor::new(Arc::<FakeDisk>::default(), None);
+    let mut editor = Editor::new(Arc::<FakeDisk>::default(), None, tests::blind());
     editor.open(with_files());
     editor
 }

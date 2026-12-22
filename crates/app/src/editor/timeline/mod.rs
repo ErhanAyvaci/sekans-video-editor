@@ -515,7 +515,11 @@ fn speed(percent: u32) -> String {
 }
 
 pub fn clip_name(clip: &Clip) -> String {
-    match &clip.source {
+    source_name(&clip.source)
+}
+
+pub fn source_name(source: &Source) -> String {
+    match source {
         // The only game so far.
         Source::Simulation(_) => sekans_config::Field::BallMultiplier.label().to_owned(),
         Source::Video { path } => file_name(path),

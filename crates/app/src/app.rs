@@ -6,7 +6,7 @@ use std::{error::Error, sync::Arc, time::Duration};
 use eframe::egui::{self, Key, Modifiers, RichText};
 
 use crate::{
-    editor::{Editor, SystemFiles},
+    editor::{Editor, Live, SystemFiles, Workshop},
     export::{self, Exports, News},
     panel::Panel,
     preview::Preview,
@@ -87,11 +87,14 @@ impl StudioApp {
                 (fresh, Some(notice.to_owned()), None)
             }
         };
+        let workshop = Arc::new(Workshop::new(store::cache_folder()));
+        let live = Live::new(state, &cc.egui_ctx, Arc::clone(&workshop))?;
+        let files = SystemFiles::new(cc, workshop);
         let mut app = Self {
             page: Page::Produce,
             preview: Preview::new(state, cc.egui_ctx.clone())?,
             controls: Controls::new(config, rng, notice, templates, exports),
-            editor: Editor::new(Arc::new(SystemFiles::new(cc)), projects),
+            editor: Editor::new(Arc::new(files), projects, live),
             saver,
             saved_revision: 0,
             size_checked: false,
@@ -1031,6 +1034,47 @@ mod tests {
             screen.click("Klip 2: Dosya bulunamadı: tatil.mp4, 0:03,20");
             screen.frame(vec![]);
             save(&screen, "5-kayip-dosya-secili");
+        }
+    }
+
+    /// Writes pictures of the preview to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_preview() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let home = TestFolder::new();
+            let (editor, picture) = editor::live_tests::shown(&gpu, &home);
+            let mut screen = whole(size, Page::Edit, editor);
+            screen.native = Some(picture);
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let settle = |screen: &mut Screen<Whole>| {
+                for _ in 0..60 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    screen.frame(vec![]);
+                }
+            };
+            wait_for(&mut screen, "Önizleme hazırlanıyor");
+            settle(&mut screen);
+            save(&screen, "1-hazirlaniyor");
+            while screen.shows("Önizleme hazırlanıyor") {
+                settle(&mut screen);
+            }
+            for (frame, name) in [
+                (100, "2-video"),
+                (700, "3-oyun"),
+                (1000, "4-yakinlastirilmis"),
+                (1300, "5-bozuk-dosya"),
+            ] {
+                screen.state.editor.seek(frame);
+                settle(&mut screen);
+                save(&screen, name);
+            }
         }
     }
 

@@ -1,5 +1,7 @@
 //! Where the playhead is, and the clock that moves it.
 
+use sekans_sim::FRAMES_PER_SECOND;
+
 use crate::preview::clock::Clock;
 
 #[derive(Default)]
@@ -8,6 +10,8 @@ pub struct Playback {
     frame: u64,
     /// Only while it plays.
     clock: Option<Clock>,
+    /// Grows whenever the playhead does not simply go on.
+    jumps: u64,
 }
 
 impl Playback {
@@ -29,6 +33,7 @@ impl Playback {
                 self.frame = 0;
             }
             self.clock = Some(Clock::new());
+            self.jumps += 1;
         }
     }
 
@@ -38,7 +43,26 @@ impl Playback {
 
     /// Goes on playing from there if it plays.
     pub fn seek(&mut self, frame: u64) {
+        self.jumps += u64::from(self.frame != frame);
         self.frame = frame;
+    }
+
+    /// Changes with every start and every jump.
+    pub fn jumps(&self) -> u64 {
+        self.jumps
+    }
+
+    /// The very second of the video that is seen now.
+    pub fn time(&self) -> f64 {
+        let rest = self.clock.as_ref().map_or(0.0, Clock::rest);
+        self.frame as f64 / f64::from(FRAMES_PER_SECOND) + rest
+    }
+
+    /// Corrects the clock while it plays, so that the picture stays with the sound.
+    pub fn shift(&mut self, seconds: f64) {
+        if let Some(clock) = &mut self.clock {
+            clock.shift(seconds);
+        }
     }
 
     /// `now` is any clock in seconds.

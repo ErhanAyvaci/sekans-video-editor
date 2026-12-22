@@ -7,17 +7,22 @@
 mod aim;
 mod device;
 mod engine;
+mod feeder;
+mod outlet;
+mod tape;
+pub mod timeline;
 
 use std::{collections::VecDeque, time::Instant};
 
-use sekans_audio::{Cue, Player as Synth, Sound as Kind};
+use sekans_audio::{Cue, Frame, Player as Synth, Sound as Kind};
 use sekans_config::SoundConfig;
 use sekans_sim::TimedEvent;
 
 use crate::trial;
 use aim::Aim;
-use device::{Device, Report, SystemSpeakers};
-use engine::{Gone, Link, Order};
+use engine::{Gone, Order, Voice};
+use outlet::Outlet;
+pub use tape::{Recorder, Tape};
 
 /// Seconds after which a note is too late to be played at all.
 const TOO_LATE: f64 = 0.1;
@@ -33,15 +38,36 @@ pub enum Mode {
     Ended,
 }
 
+/// What can be changed while the synthesizer plays.
+pub enum SynthChange {
+    Sound(SoundConfig),
+    Cue(Cue),
+}
+
+impl Voice for Synth {
+    const LATENCY: usize = Synth::LATENCY;
+    type Change = SynthChange;
+
+    fn next_frame(&mut self) -> Frame {
+        self.next_frame()
+    }
+
+    fn position(&self) -> Option<f64> {
+        Some(self.position())
+    }
+
+    fn change(&mut self, change: SynthChange) {
+        match change {
+            SynthChange::Sound(config) => self.set_sound(&config),
+            SynthChange::Cue(cue) => self.push_cue(cue),
+        }
+    }
+}
+
 pub struct Sound {
     epoch: Instant,
-    /// `None` when not even its thread could be started, and in tests.
-    device: Option<Device>,
-    link: Option<Link>,
-    is_missing: bool,
+    outlet: Outlet<Synth>,
     is_on: bool,
-    /// What the device was told last.
-    is_wanted: bool,
     /// Whether the synthesizer over there belongs to this run.
     has_begun: bool,
     is_running: bool,
@@ -61,34 +87,23 @@ impl Sound {
 
     fn start(is_muted: bool, wake: impl Fn() + Send + 'static) -> Self {
         let epoch = Instant::now();
-        if is_muted {
-            return Self {
-                is_missing: true,
-                is_on: false,
-                ..Self::with(epoch, None)
-            };
-        }
-        let device = Device::start(SystemSpeakers { epoch }, wake).ok();
         Self {
-            is_missing: device.is_none(),
-            ..Self::with(epoch, device)
+            is_on: !is_muted,
+            ..Self::with(epoch, Outlet::start(is_muted, epoch, wake))
         }
     }
 
     /// For tests that are not about sound.
     #[cfg(test)]
     pub fn silent() -> Self {
-        Self::with(Instant::now(), None)
+        Self::with(Instant::now(), Outlet::with(None))
     }
 
-    fn with(epoch: Instant, device: Option<Device>) -> Self {
+    fn with(epoch: Instant, outlet: Outlet<Synth>) -> Self {
         Self {
             epoch,
-            device,
-            link: None,
-            is_missing: false,
+            outlet,
             is_on: true,
-            is_wanted: false,
             has_begun: false,
             is_running: false,
             number: 0,
@@ -109,7 +124,7 @@ impl Sound {
 
     /// Whether it should be heard, but there is nothing to hear it with.
     pub fn is_missing(&self) -> bool {
-        self.is_on && self.is_missing
+        self.is_on && self.outlet.is_missing()
     }
 
     /// A new run starts at second 0.
@@ -131,46 +146,29 @@ impl Sound {
     }
 
     fn update_at(&mut self, now: f64, mode: Mode, time: f64, config: &SoundConfig) {
-        self.take_reports();
-        let is_wanted = self.is_on && mode == Mode::Playing;
-        if let Some(device) = &self.device
-            && is_wanted != self.is_wanted
-        {
-            device.want(is_wanted);
-            self.is_wanted = is_wanted;
+        if self.outlet.refresh() {
+            self.forget();
         }
+        self.outlet.want(self.is_on && mode == Mode::Playing);
         while let Some(cue) = self.cues.front()
             && time - cue.time > patience(cue)
         {
             self.cues.pop_front();
         }
         if self.speak(now, mode, time, config).is_err() {
-            self.disconnect();
+            self.outlet.disconnect();
+            self.forget();
         }
     }
 
-    fn take_reports(&mut self) {
-        while let Some(report) = self.device.as_ref().and_then(Device::report) {
-            self.disconnect();
-            match report {
-                Report::Connected(link) => {
-                    self.link = Some(link);
-                    self.is_missing = false;
-                }
-                Report::Closed => {}
-                Report::Missing => self.is_missing = true,
-            }
-        }
-    }
-
-    fn disconnect(&mut self) {
-        self.link = None;
+    /// The synthesizer over there is gone.
+    fn forget(&mut self) {
         self.has_begun = false;
         self.is_running = false;
     }
 
     fn speak(&mut self, now: f64, mode: Mode, time: f64, config: &SoundConfig) -> Result<(), Gone> {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.outlet.link() else {
             return Ok(());
         };
         link.clean();
@@ -203,7 +201,7 @@ impl Sound {
             self.number = number;
             self.aim = Aim::new();
         }
-        if self.config != *config && link.send(Order::Sound(config.clone()))? {
+        if self.config != *config && link.send(Order::Change(SynthChange::Sound(config.clone())))? {
             self.config = config.clone();
         }
 
@@ -212,15 +210,15 @@ impl Sound {
         {
             self.aim.measure(now, time, zero);
         }
-        while link.has_room_for_cue()
+        while link.has_room()
             && let Some(cue) = self.cues.front()
             && let Some(place) = self.aim.place(cue.time)
         {
-            link.send(Order::Cue(Cue {
+            link.send(Order::Change(SynthChange::Cue(Cue {
                 // What is due already is played at once.
                 time: place.max(0.0),
                 ..*cue
-            }))?;
+            })))?;
             self.cues.pop_front();
         }
         Ok(())
@@ -241,7 +239,11 @@ mod tests {
     use sekans_config::Timbre;
     use sekans_sim::{EventKind, FINALE_DURATION, SimEvent};
 
-    use super::{device::Command, engine::Engine, *};
+    use super::{
+        device::{Command, Device, Report},
+        engine::Engine,
+        *,
+    };
 
     /// Seconds between two pictures and between two blocks of the sound card.
     const PICTURE: f64 = 1.0 / 60.0;
@@ -254,23 +256,23 @@ mod tests {
     #[test]
     fn it_can_be_muted_for_tests_and_only_on_request() {
         let mut muted = Sound::start(true, || {});
-        assert!(!muted.is_on() && muted.device.is_none());
+        assert!(!muted.is_on() && muted.outlet.is_closed());
         // Not even the switch opens the speakers.
         muted.turn(true);
         muted.update(Mode::Playing, 0.0, &SoundConfig::default());
-        assert!(muted.device.is_none() && muted.link.is_none());
+        assert!(muted.outlet.is_closed() && muted.outlet.link().is_none());
 
         // The thread alone opens nothing before something is played.
         let usual = Sound::start(false, || {});
-        assert!(usual.is_on() && usual.device.is_some() && !usual.is_wanted);
+        assert!(usual.is_on() && !usual.outlet.is_closed() && !usual.outlet.is_wanted());
     }
 
     /// A sound card and a video in which a ball hits the wall twice per second.
     struct Stage {
         sound: Sound,
-        reports: Sender<Report>,
+        reports: Sender<Report<Synth>>,
         commands: Receiver<Command>,
-        engine: Option<Engine>,
+        engine: Option<Engine<Synth>>,
         config: SoundConfig,
         now: f64,
         next_picture: f64,
@@ -302,7 +304,7 @@ mod tests {
         fn new() -> Self {
             let (device, reports, commands) = Device::fake();
             let mut stage = Self {
-                sound: Sound::with(Instant::now(), Some(device)),
+                sound: Sound::with(Instant::now(), Outlet::with(Some(device))),
                 reports,
                 commands,
                 engine: None,
@@ -475,7 +477,10 @@ mod tests {
         stage.run(2.0);
         stage.engine = None;
         stage.run(1.0);
-        assert!(stage.sound.link.is_none(), "noticed without a report");
+        assert!(
+            stage.sound.outlet.link().is_none(),
+            "noticed without a report"
+        );
         stage.reports.send(Report::Missing).unwrap();
         stage.run(20.0);
         assert!(stage.sound.is_missing());

@@ -8,16 +8,11 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 use sekans_export::{CancelToken, ExportError, Progress};
 
-use crate::error_report;
-
-/// How long the closing application waits for FFmpeg to stop and for the unfinished files to be
-/// deleted. It takes a moment; only a stuck driver needs longer.
-const LONGEST_GOODBYE: Duration = Duration::from_secs(5);
+use crate::{error_report, threads::wait_for};
 
 /// A finished video, as far as the user is concerned.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,18 +134,7 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel.cancel();
-        let Some(thread) = self.thread.take() else {
-            return;
-        };
-        let end = Instant::now() + LONGEST_GOODBYE;
-        while !thread.is_finished() && Instant::now() < end {
-            thread::sleep(Duration::from_millis(1));
-        }
-        if thread.is_finished() {
-            // Also waits until Windows has told the graphics driver about the end of the thread.
-            // That must not happen while the closing window gives up its own graphics device.
-            let _ = thread.join();
-        }
+        wait_for(self.thread.take());
     }
 }
 
@@ -159,6 +143,7 @@ mod tests {
     use std::{
         panic,
         sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
     };
 
     use super::*;

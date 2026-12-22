@@ -4,16 +4,17 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
-    thread,
+    thread::{self, JoinHandle},
 };
 
 use sekans_config::ProjectConfig;
+use sekans_export::CancelToken;
 use sekans_project::SoundKind;
 use sekans_sim::Simulation;
 
+use super::workshop::Workshop;
 use crate::trial;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,13 +30,8 @@ pub trait Files: Send + Sync {
     fn choose(&self, kind: FileKind) -> Option<PathBuf>;
 
     /// Length in frames of a 60 FPS video, or a Turkish message. May stop early with any result
-    /// once `is_cancelled` is set.
-    fn inspect(
-        &self,
-        kind: FileKind,
-        path: &Path,
-        is_cancelled: &AtomicBool,
-    ) -> Result<u32, String>;
+    /// once `cancel` is set.
+    fn inspect(&self, kind: FileKind, path: &Path, cancel: &CancelToken) -> Result<u32, String>;
 
     /// Whether the file is there.
     fn exists(&self, path: &Path) -> bool;
@@ -45,11 +41,13 @@ pub trait Files: Send + Sync {
 pub struct SystemFiles {
     /// In front of the window, which waits for it.
     dialog: rfd::FileDialog,
+    workshop: Arc<Workshop>,
 }
 
 impl SystemFiles {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, workshop: Arc<Workshop>) -> Self {
         Self {
+            workshop,
             dialog: rfd::FileDialog::new().set_parent(cc),
         }
     }
@@ -76,8 +74,8 @@ impl Files for SystemFiles {
         dialog.add_filter(name, endings).pick_file()
     }
 
-    fn inspect(&self, _: FileKind, _: &Path, _: &AtomicBool) -> Result<u32, String> {
-        Err("Dosya ekleme henüz hazır değil; yakında gelecek.".to_owned())
+    fn inspect(&self, kind: FileKind, path: &Path, cancel: &CancelToken) -> Result<u32, String> {
+        self.workshop.length(kind, path, cancel)
     }
 
     fn exists(&self, path: &Path) -> bool {
@@ -102,46 +100,53 @@ pub struct Search {
     /// What the user waits for.
     pub name: &'static str,
     outcome: Receiver<Outcome>,
-    is_cancelled: Arc<AtomicBool>,
+    cancel: CancelToken,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Search {
     /// Plays the whole game without drawing it.
     pub fn game(config: ProjectConfig) -> Self {
-        Self::start("Oyun hazırlanıyor...", move |is_cancelled| {
-            let frames = count_frames(&config, is_cancelled)?;
+        Self::start("Oyun hazırlanıyor...", move |cancel| {
+            let frames = count_frames(&config, cancel)?;
             Ok(frames.map(|frames| Found::Game(Arc::new(config), frames)))
         })
     }
 
     pub fn file(kind: FileKind, files: Arc<dyn Files>) -> Self {
-        Self::start("Dosya hazırlanıyor...", move |is_cancelled| {
+        Self::start("Dosya hazırlanıyor...", move |cancel| {
             let Some(path) = files.choose(kind) else {
                 return Ok(None);
             };
-            let frames = files.inspect(kind, &path, is_cancelled)?;
+            let frames = files.inspect(kind, &path, cancel)?;
             Ok(Some(Found::File(kind, into_text(path)?, frames)))
         })
     }
 
     pub fn start(
         name: &'static str,
-        work: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
+        work: impl FnOnce(&CancelToken) -> Outcome + Send + 'static,
     ) -> Self {
         let (sender, outcome) = mpsc::channel();
-        let is_cancelled = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&is_cancelled);
+        let cancel = CancelToken::new();
+        let token = cancel.clone();
         // Without a thread the sender is dropped, which `outcome` reports.
-        let _ = thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("search".to_owned())
             .spawn(move || {
-                let _ = sender.send(work(&flag));
+                let _ = sender.send(work(&token));
             });
         Self {
             name,
             outcome,
-            is_cancelled,
+            cancel,
+            thread: thread.ok(),
         }
+    }
+
+    /// Cancels it. The thread ends a moment later.
+    pub fn stop(mut self) -> Option<JoinHandle<()>> {
+        self.thread.take()
     }
 
     /// Returns at once: `None` while it runs.
@@ -158,7 +163,7 @@ impl Search {
 
 impl Drop for Search {
     fn drop(&mut self) {
-        self.is_cancelled.store(true, Ordering::Relaxed);
+        self.cancel.cancel();
     }
 }
 
@@ -169,14 +174,14 @@ pub fn into_text(path: PathBuf) -> Result<String, String> {
 }
 
 /// `None` when it was cancelled.
-fn count_frames(config: &ProjectConfig, is_cancelled: &AtomicBool) -> Result<Option<u32>, String> {
+fn count_frames(config: &ProjectConfig, cancel: &CancelToken) -> Result<Option<u32>, String> {
     let mut simulation = Simulation::from_config(config).map_err(|errors| {
         let first = errors.first().map(ToString::to_string);
         format!("Oyun eklenemedi. {}", first.unwrap_or_default())
     })?;
     let mut events = Vec::new();
     while !simulation.is_finished() {
-        if is_cancelled.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(None);
         }
         simulation.advance_frame(&mut events);
@@ -204,9 +209,9 @@ pub mod tests {
             self.path.map(PathBuf::from)
         }
 
-        fn inspect(&self, _: FileKind, _: &Path, stop: &AtomicBool) -> Result<u32, String> {
+        fn inspect(&self, _: FileKind, _: &Path, cancel: &CancelToken) -> Result<u32, String> {
             // A file without frames is never done.
-            while self.frames == Ok(0) && !stop.load(Ordering::Relaxed) {
+            while self.frames == Ok(0) && !cancel.is_cancelled() {
                 thread::sleep(Duration::from_millis(1));
             }
             self.frames.map_err(str::to_owned)
@@ -244,8 +249,9 @@ pub mod tests {
 
     #[test]
     fn a_cancelled_game_is_not_counted() {
-        let is_cancelled = AtomicBool::new(true);
-        let frames = count_frames(&ProjectConfig::default(), &is_cancelled);
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let frames = count_frames(&ProjectConfig::default(), &cancel);
         assert_eq!(frames, Ok(None));
     }
 

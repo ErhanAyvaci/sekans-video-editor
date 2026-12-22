@@ -4,14 +4,23 @@ use eframe::egui::{Event, Key, Modifiers, Rect, pos2, vec2};
 use sekans_project::{Clip, SoundLayer, Source, TextLayer};
 
 use super::{sources::tests::FakeFiles, *};
-use crate::screen::Screen;
+use crate::{screen::Screen, sound::timeline::TimelineSound};
 
 pub fn editor() -> Editor {
     let files = Arc::new(FakeFiles {
         path: Some("C:\\Müzik\\şarkı.mp3"),
         frames: Ok(600),
     });
-    Editor::new(files, None)
+    Editor::new(files, None, blind())
+}
+
+/// A preview that never gets ready.
+pub fn blind() -> Live {
+    Live::with(
+        prepare::Preparations::none(),
+        Box::new(stage::Placeholder::new()),
+        TimelineSound::silent(),
+    )
 }
 
 /// Two games of 10 and 5 seconds, a text, a song and a voice.

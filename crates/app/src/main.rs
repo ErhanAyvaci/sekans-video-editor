@@ -19,6 +19,7 @@ mod settings;
 mod sound;
 mod templates;
 mod theme;
+mod threads;
 mod trial;
 mod widgets;
 

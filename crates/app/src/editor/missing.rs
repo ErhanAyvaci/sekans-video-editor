@@ -5,13 +5,13 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     thread,
 };
 
 use eframe::egui;
+use sekans_export::CancelToken;
 use sekans_project::{Project, Source};
 
 use super::{
@@ -138,16 +138,16 @@ pub fn find(desk: &Desk, path: &str, files: Arc<dyn Files>) -> Option<Search> {
     let lost = missing.remove(index);
     let folder = |path: &str| Path::new(path).parent().map(Path::to_owned);
     missing.retain(|file| folder(&file.path) == folder(&lost.path));
-    Some(Search::start("Dosya inceleniyor...", move |is_cancelled| {
-        relink(&lost, missing, &*files, is_cancelled)
+    Some(Search::start("Dosya inceleniyor...", move |cancel| {
+        relink(&lost, missing, &*files, cancel)
     }))
 }
 
-fn relink(lost: &Used, others: Vec<Used>, files: &dyn Files, is_cancelled: &AtomicBool) -> Outcome {
+fn relink(lost: &Used, others: Vec<Used>, files: &dyn Files, cancel: &CancelToken) -> Outcome {
     let Some(new) = files.choose(lost.kind) else {
         return Ok(None);
     };
-    let frames = files.inspect(lost.kind, &new, is_cancelled)?;
+    let frames = files.inspect(lost.kind, &new, cancel)?;
     let new_path = into_text(new.clone())?;
     if frames < lost.frames {
         return Err(format!(
@@ -161,12 +161,12 @@ fn relink(lost: &Used, others: Vec<Used>, files: &dyn Files, is_cancelled: &Atom
     let mut links = vec![(lost.path.clone(), new_path, frames)];
     for other in others {
         let path = new.with_file_name(file_name(&other.path));
-        if is_cancelled.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(None);
         }
         // One that does not fit stays missing.
         if files.exists(&path)
-            && let Ok(frames) = files.inspect(other.kind, &path, is_cancelled)
+            && let Ok(frames) = files.inspect(other.kind, &path, cancel)
             && frames >= other.frames
             && let Ok(path) = into_text(path)
         {

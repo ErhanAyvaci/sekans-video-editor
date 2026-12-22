@@ -121,7 +121,8 @@ impl Preview {
     }
 }
 
-fn paint(ui: &egui::Ui, texture: egui::TextureId, area: egui::Rect) {
+/// Shows the whole texture.
+pub fn paint(ui: &egui::Ui, texture: egui::TextureId, area: egui::Rect) {
     let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     ui.painter()
         .image(texture, area, whole, egui::Color32::WHITE);

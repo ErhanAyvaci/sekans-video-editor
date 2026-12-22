@@ -30,6 +30,8 @@ pub struct Screen<T> {
     pub commands: Vec<ViewportCommand>,
     /// The last text that was copied.
     pub copied: Option<String>,
+    /// The only texture that does not come from the interface itself, for pictures.
+    pub native: Option<wgpu::TextureView>,
 }
 
 impl<T> Screen<T> {
@@ -53,6 +55,7 @@ impl<T> Screen<T> {
             time: 0.0,
             commands: Vec::new(),
             copied: None,
+            native: None,
         };
         screen.frame(vec![]);
         screen.frame(vec![]);
@@ -141,6 +144,9 @@ impl<T> Screen<T> {
         let letters = self.ctx.fonts(|fonts| fonts.image());
         let letters = ImageDelta::full(letters, egui::TextureOptions::LINEAR);
         renderer.update_texture(device, queue, TextureId::default(), &letters);
+        if let Some(native) = &self.native {
+            renderer.register_native_texture(device, native, wgpu::FilterMode::Linear);
+        }
 
         let size = wgpu::Extent3d {
             width,
