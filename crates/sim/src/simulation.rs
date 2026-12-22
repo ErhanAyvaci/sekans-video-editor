@@ -149,6 +149,7 @@ mod tests {
             out.tick = self.tick;
             out.finale = (self.tick >= self.goal_tick).then(|| Finale {
                 outcome: Outcome::GoalReached,
+                bursts: true,
                 count: 1,
                 elapsed: self.elapsed(),
             });

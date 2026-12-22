@@ -15,4 +15,5 @@ Her tarz tek dosyadır: adı, ayarları, hareketi ve çizim parçaları orada du
 - `id` değerleri ayar dosyalarına yazılır; sonradan değiştirilmez.
 - Bir ayar yalnız kendinden önceki ayarlara bağlı olabilir. Neye bağlıysa `follows` içinde yazar.
 - Kollar top sıkıştırıyorsa `squeezes: true` ve `mouths`: kapanınca genişlik 0 veya altı olmalı.
+- `covered`: kolların ve öbür katı parçaların çemberde kapladığı pay. Sığan top sayısı bundan hesaplanır; kollar ortadan çıkıyorsa `common::covered_by_arms` yeter.
 - `parts` yazılmazsa kollar neon tüp olarak çizilir. Yeni malzeme gerekiyorsa o ayrı bir çizim işidir.

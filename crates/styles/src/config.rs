@@ -145,7 +145,8 @@ impl ArmConfig {
         Some(start..=most.map_or(end, |most| most.value.min(end).max(start)))
     }
 
-    /// Share of the circle that is solid, 0.0..1.0.
+    /// Share of the circle that takes room from the balls, 0.0..1.0. Useless if a setting is
+    /// outside of its range.
     pub fn covered(&self, ball_radius: f32) -> f64 {
         (self.style.covered)(&self.situation(ball_radius))
     }

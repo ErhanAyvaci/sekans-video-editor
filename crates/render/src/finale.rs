@@ -51,8 +51,10 @@ pub(crate) fn flash(finale: Option<Finale>) -> f32 {
     }
 }
 
+/// `None` before the burst, and always in a calm finale: then nothing shakes, flashes or vanishes.
 fn since_burst(finale: Option<Finale>) -> Option<f32> {
     finale
+        .filter(|finale| finale.bursts)
         .map(|finale| finale.elapsed - FINALE_BURST_AT)
         .filter(|&time| time >= 0.0)
 }
@@ -67,6 +69,7 @@ mod tests {
         (0..(FINALE_DURATION * FRAMES_PER_SECOND as f32) as u32).map(|frame| {
             Some(Finale {
                 outcome: Outcome::GoalReached,
+                bursts: true,
                 count: 1000,
                 elapsed: frame as f32 / FRAMES_PER_SECOND as f32,
             })
@@ -95,6 +98,20 @@ mod tests {
         assert!((0.4..0.6).contains(&opacities[69]), "{}", opacities[69]);
         assert_eq!(opacities[79..], [0.0; 101]);
         assert_eq!(arena_opacity(None), 1.0);
+    }
+
+    #[test]
+    fn nothing_happens_to_the_picture_in_a_calm_finale() {
+        for finale in frames().flatten() {
+            let calm = Some(Finale {
+                bursts: false,
+                ..finale
+            });
+            assert_eq!(
+                (arena_opacity(calm), shake(calm), flash(calm)),
+                (1.0, [0.0; 2], 0.0)
+            );
+        }
     }
 
     #[test]

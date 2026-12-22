@@ -3,8 +3,8 @@
 use std::f64::consts::PI;
 
 use crate::common::{
-    Swing, closing_or_opening, duration, from_center, hinged, length, longest_reach,
-    most_for_passing, round_length, small_hub, thickness,
+    Swing, closing_or_opening, covered_by_arms, duration, from_center, hinged, length,
+    longest_reach, most_for_passing, round_length, small_hub, thickness,
 };
 use crate::{Arm, Motion, Mouth, Style, Value};
 
@@ -25,7 +25,10 @@ pub(crate) static STYLE: Style = Style {
         thickness(),
     ],
     squeezes: true,
-    covered: |_| 0.0,
+    covered: |situation| {
+        let [length, thickness] = ["length", "thickness"].map(|id| situation.number(id));
+        covered_by_arms(2, length, thickness, small_hub(length, thickness))
+    },
     motion: |situation| {
         let length = situation.number("length");
         let thickness = situation.number("thickness");

@@ -7,8 +7,8 @@ use std::{error::Error, f32::consts::TAU, fs::File, io::BufWriter, path::Path};
 
 use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH};
 use sekans_sim::{
-    Arena, Arm, Ball, EventKind, FINALE_BURST_AT, FRAMES_PER_SECOND, Finale, Outcome, SimEvent,
-    Snapshot, TimedEvent,
+    Arena, Arm, Ball, EventKind, FINALE_BURST_AT, FRAMES_PER_SECOND, Finale, Material, Outcome,
+    Part, Shape, SimEvent, Snapshot, TimedEvent,
 };
 
 pub const STEPS_PER_SECOND: u64 = 240;
@@ -18,17 +18,37 @@ pub const TICK: u64 = 2400;
 /// A mostly settled arena: balls lie at the bottom, some are in the air.
 pub fn arena(ball_count: usize, ball_radius: f32, arm_count: u32) -> Snapshot {
     let arms = star(arm_count, 0.26);
-    Snapshot {
+    let mut snapshot = Snapshot {
         tick: TICK,
         sim_time: TICK as f64 / STEPS_PER_SECOND as f64,
         ball_radius,
         balls: balls(ball_count, ball_radius, &arms),
-        arms,
         hub_radius: HUB_RADIUS,
         count: ball_count as u32,
         goal: 1000,
         ..Snapshot::default()
+    };
+    set_arms(&mut snapshot, arms);
+    snapshot
+}
+
+/// Neon tubes on these places, and the hub if there is one.
+pub fn set_arms(snapshot: &mut Snapshot, arms: Vec<Arm>) {
+    snapshot.parts = arms
+        .iter()
+        .map(|arm| Part::bar(arm.ends, arm.thickness, Material::Neon))
+        .collect();
+    if snapshot.hub_radius > 0.0 {
+        snapshot.parts.push(Part {
+            shape: Shape::Disc {
+                center: snapshot.arena.center,
+                radius: snapshot.hub_radius,
+            },
+            material: Material::Hub,
+            pressure: 0.0,
+        });
     }
+    snapshot.arms = arms;
 }
 
 const HUB_RADIUS: f32 = 28.0;
@@ -79,6 +99,7 @@ pub fn burst(frames: u32, ball_count: usize, ball_radius: f32) -> (Snapshot, Eff
     }
     snapshot.finale = Some(Finale {
         outcome: Outcome::GoalReached,
+        bursts: true,
         count: 1000,
         elapsed: FINALE_BURST_AT + passed,
     });

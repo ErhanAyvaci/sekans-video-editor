@@ -206,6 +206,11 @@ fn upgrade(json: &mut Value) {
     if let Some(style) = style {
         arms.retain(|id, _| id == "style" || style.settings.iter().any(|s| s.id == id));
     }
+    // The default of back then. Together with it, everything else was valid.
+    game.entry("ball_radius").or_insert(9.0.into());
+    // Back then every goal ended with a burst.
+    game.entry("burst_condition")
+        .or_insert("goal_reached".into());
     // Whoever already wrote them by hand knows better.
     game.entry("arms").or_insert(Value::Object(arms));
 }
@@ -606,7 +611,7 @@ mod tests {
         assert_eq!((game.goal, game.arms.style().id), (900, "scissors"));
         let numbers = ["length", "thickness", "duration"].map(|id| game.arms.number(id));
         assert_eq!(numbers, [280.0, 16.0, 3.0]);
-        assert_eq!(game.burst_condition, BurstCondition::CircleFull);
+        assert_eq!(game.burst_condition, BurstCondition::GoalReached);
         assert_eq!(game.squeeze_effect, SqueezeEffect::Squash);
     }
 
@@ -618,6 +623,24 @@ mod tests {
             let GameConfig::BallMultiplier(game) = config.mode;
             game
         })
+    }
+
+    #[test]
+    fn only_files_from_before_the_burst_condition_burst_at_every_goal() {
+        use BurstCondition::{CircleFull, GoalReached};
+        for (version, setting, expected) in [
+            (1, "", GoalReached),
+            (1, r#""burst_condition": "circle_full""#, CircleFull),
+            (1, r#""burst_condition": "goal_reached""#, GoalReached),
+            (2, "", CircleFull),
+            (2, r#""burst_condition": "goal_reached""#, GoalReached),
+        ] {
+            let config = ProjectConfig::from_json(&format!(
+                r#"{{"schema_version": {version}, "mode": {{"ball_multiplier": {{{setting}}}}}}}"#
+            ));
+            let GameConfig::BallMultiplier(game) = config.unwrap().mode;
+            assert_eq!(game.burst_condition, expected, "{version}: {setting}");
+        }
     }
 
     #[test]
@@ -648,6 +671,7 @@ mod tests {
             assert_eq!(config.look, look);
             let GameConfig::BallMultiplier(game) = &config.mode;
             assert_eq!(game.arms.style().id, style);
+            assert!(game.bursts_at_goal(), "as in the video");
             let sizes = ["length", "thickness"].map(|id| game.arms.number(id));
             assert_eq!(sizes, [280.0, 16.0]);
             match style {
@@ -695,6 +719,39 @@ mod tests {
             old_game(r#""blade_count": 13"#),
             Err(ConfigError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn old_files_with_as_many_balls_as_possible_open() {
+        // The most that each of them could have, also with the size of the balls left out.
+        for (settings, most) in [
+            (r#""blade_motion": "spin""#, 1086),
+            (r#""blade_count": 12, "blade_thickness": 40.0"#, 1086),
+            (r#""blade_motion": "opposed""#, 1086),
+            (r#""blade_motion": "scissors""#, 1086),
+            (r#""blade_motion": "press""#, 1008),
+            (
+                r#""blade_motion": "press", "press_direction": "from_sides",
+                   "blade_thickness": 60.0, "blade_length": 742.0"#,
+                1086,
+            ),
+        ] {
+            let game = old_game(&format!(
+                r#"{settings}, "goal": {most}, "max_balls": {most}"#
+            ));
+            let game = game.unwrap();
+            assert_eq!((game.goal, game.ball_radius), (most, 9.0));
+        }
+        for (radius, most) in [(2.0, 22_000), (4.0, 5500), (18.0, 271), (40.0, 55)] {
+            let game = |version: u32| {
+                ProjectConfig::from_json(&format!(
+                    r#"{{"schema_version": {version}, "mode": {{"ball_multiplier": {{
+                        "ball_radius": {radius}, "goal": {most}, "max_balls": {most}}}}}}}"#
+                ))
+            };
+            assert!(game(1).is_ok(), "{radius} px");
+            assert!(game(2).is_ok(), "{radius} px");
+        }
     }
 
     #[test]
@@ -812,7 +869,7 @@ mod tests {
                 &ball_error(&format!("\"goal\": {value}")),
                 Field::Goal,
                 &format!(
-                    "“Hedef” 10 ile 22000 arasında bir tam sayı olmalı; girilen değer: {value}."
+                    "“Hedef” 10 ile 33200 arasında bir tam sayı olmalı; girilen değer: {value}."
                 ),
             );
         }

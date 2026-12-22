@@ -49,6 +49,8 @@ const LAST_FRAME: u32 = (FINALE_DURATION * FRAMES_PER_SECOND as f32) as u32;
 pub(crate) struct BallMultiplier {
     rule: SpawnRule,
     goal: u32,
+    /// Whether reaching the goal ends with a burst.
+    bursts_at_goal: bool,
     min_impact_speed: f32,
     /// In steps, like all times below.
     ball_cooldown: u64,
@@ -99,6 +101,7 @@ enum Phase {
         /// Step that started it.
         tick: u64,
         outcome: Outcome,
+        bursts: bool,
         /// Video frames that began since.
         frames: u32,
     },
@@ -176,6 +179,7 @@ impl BallMultiplier {
         let mut game = Self {
             rule: config.spawn_rule,
             goal: config.goal,
+            bursts_at_goal: config.bursts_at_goal(),
             min_impact_speed: config.min_impact_speed,
             ball_cooldown: steps(config.ball_cooldown),
             double_cooldown: steps(limits::MIN_DOUBLE_COOLDOWN),
@@ -303,7 +307,7 @@ impl BallMultiplier {
 
     /// Plans the balls that follow from a fast hit on the wall. Returns whether there are any.
     fn multiply_at_wall(&mut self, ball: u32, intensity: f32) -> bool {
-        if self.tick < self.balls[ball as usize].ready_from {
+        if self.tick < self.balls[ball as usize].ready_from || self.is_complete() {
             return false;
         }
         let births = match self.rule {
@@ -495,9 +499,14 @@ impl BallMultiplier {
         self.balls.len() + self.births.len() + self.returns.children()
     }
 
+    /// Whether every ball that the goal needs is there or on its way.
+    fn is_complete(&self) -> bool {
+        self.planned() >= self.goal as usize
+    }
+
     /// Adds a ball to the queue. There are never more than the goal needs.
     fn plan(&mut self, parent: u32, intensity: f32) {
-        if self.planned() < self.goal as usize {
+        if !self.is_complete() {
             self.births.plan(Birth {
                 parent,
                 intensity,
@@ -561,6 +570,8 @@ impl BallMultiplier {
         self.phase = Phase::Finale {
             tick: self.tick,
             outcome,
+            // Without the goal there is nothing to celebrate, however full the circle is.
+            bursts: outcome == Outcome::GoalReached && self.bursts_at_goal,
             frames: 0,
         };
     }
@@ -572,11 +583,11 @@ impl GameMode for BallMultiplier {
     }
 
     fn begin_frame(&mut self) -> Speed {
-        let Phase::Finale { frames, .. } = &mut self.phase else {
+        let Phase::Finale { frames, bursts, .. } = &mut self.phase else {
             return Speed::Normal;
         };
         *frames += 1;
-        if *frames <= BURST_FRAME {
+        if *frames <= BURST_FRAME || !*bursts {
             Speed::SlowMotion
         } else {
             Speed::Normal
@@ -585,8 +596,8 @@ impl GameMode for BallMultiplier {
 
     fn step(&mut self, events: &mut Vec<SimEvent>) {
         self.tick += 1;
-        let is_over = matches!(self.phase, Phase::Finale { frames, .. } if frames > BURST_FRAME);
-        if !is_over {
+        let has_burst = matches!(self.phase, Phase::Finale { frames, bursts: true, .. } if frames > BURST_FRAME);
+        if !has_burst {
             self.play_step(events);
             return;
         }
@@ -643,9 +654,13 @@ impl GameMode for BallMultiplier {
         *finale = match self.phase {
             Phase::Playing => None,
             Phase::Finale {
-                outcome, frames, ..
+                outcome,
+                bursts,
+                frames,
+                ..
             } => Some(Finale {
                 outcome,
+                bursts,
                 count: self.count(),
                 elapsed: frames as f32 / FRAMES_PER_SECOND as f32,
             }),
@@ -663,6 +678,7 @@ impl GameMode for BallMultiplier {
 
 #[cfg(test)]
 mod tests {
+    use sekans_config::BurstCondition;
     use sekans_styles::ArmConfig;
 
     use super::*;
@@ -670,7 +686,7 @@ mod tests {
     /// All arms, with their usual sizes.
     fn motions() -> impl Iterator<Item = ArmConfig> {
         let styles = sekans_styles::ALL.iter();
-        styles.flat_map(|style| ArmConfig::variants(style, 9.0))
+        styles.flat_map(|style| ArmConfig::variants(style, 10.5))
     }
 
     /// Those that squeeze.
@@ -854,7 +870,7 @@ mod tests {
                             // Births at the wall may be crowded.
                             .filter(|&other| game.balls[other].effect != Effect::None || other < 50)
                             .map(|other| game.world.center(other));
-                        let clearance = births::ball_clearance(others, 9.0, place);
+                        let clearance = births::ball_clearance(others, 10.5, place);
                         assert!(clearance > -0.01, "{motion:?}: {clearance}");
                         let solid = game.solids.clearance(&game.world, place);
                         assert!(solid > -0.01, "{motion:?}: {solid}");
@@ -889,6 +905,137 @@ mod tests {
             }
             assert_eq!(game.count(), balls);
             assert!(held.is_empty(), "{held:?}");
+        }
+    }
+
+    #[test]
+    fn there_are_never_more_births_than_the_goal_needs() {
+        let mut game = game(&motions().next().unwrap(), 1, |config| {
+            config.initial_balls = 50;
+            config.goal = 300;
+        });
+        assert!(game.multiply_at_wall(0, 1.0));
+        (0..1000).for_each(|ball| game.plan(ball % 50, 1.0));
+        assert_eq!((game.births.len(), game.planned()), (250, 300));
+        // Nothing follows from more hits, so they are no longer important.
+        assert!(!game.multiply_at_wall(1, 1.0));
+        assert_eq!(game.planned(), 300);
+    }
+
+    #[test]
+    fn hits_do_not_flood_the_events_once_all_births_are_planned() {
+        let mut game = game(&motions().next().unwrap(), 1, |config| {
+            config.initial_balls = 50;
+            config.min_impact_speed = 0.0;
+            config.ball_cooldown = 0.05;
+            config.time_limit = 60.0;
+            // Like a gas that never comes to rest.
+            config.gravity = 0.0;
+            config.bounce = 1.0;
+            config.ball_radius = 5.0;
+        });
+        let mut events = Vec::new();
+        while game.count() < 800 {
+            game.step(&mut events);
+        }
+        game.births.clear();
+        (0..1000).for_each(|_| game.plan(0, 1.0));
+        // The parent waits, and so do its children.
+        game.world.hold(0);
+        events.clear();
+        for _ in 0..game.step_rate().hz() {
+            game.step(&mut events);
+        }
+        assert!(matches!(game.phase, Phase::Playing));
+        let hits = events
+            .iter()
+            .filter(|event| event.kind == EventKind::WallHit);
+        let hits = hits.count();
+        // The budget was used up, and nothing went beyond it.
+        assert!((240..=248).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn doubling_waits_for_the_children_of_the_last_one() {
+        let mut game = game(&motions().next().unwrap(), 1, |config| {
+            config.initial_balls = 20;
+            config.spawn_rule = SpawnRule::DoubleTotal;
+        });
+        assert!(game.multiply_at_wall(0, 1.0));
+        assert_eq!(game.births.len(), 20);
+        // Even if the queue took longer than the cooldown.
+        game.double_from = 0;
+        assert!(!game.multiply_at_wall(1, 1.0));
+        assert_eq!(game.births.len(), 20);
+        game.births.clear();
+        assert!(game.multiply_at_wall(1, 1.0));
+    }
+
+    #[test]
+    fn no_ball_is_born_after_the_end() {
+        let mut game = game(&motions().next().unwrap(), 1, |config| {
+            config.initial_balls = 20;
+        });
+        (0..500).for_each(|ball| game.plan(ball % 20, 1.0));
+        game.time_limit = 10;
+        let mut events = Vec::new();
+        while matches!(game.phase, Phase::Playing) {
+            game.step(&mut events);
+        }
+        let count = game.count();
+        assert!((21..500).contains(&count), "{count}");
+        assert!(game.births.is_empty());
+        // Not even one that somebody plans later.
+        game.plan(0, 1.0);
+        for _ in 0..game.step_rate().hz() {
+            game.step(&mut events);
+        }
+        assert_eq!(game.count(), count);
+    }
+
+    #[test]
+    fn the_goal_counts_in_the_last_moment() {
+        let mut game = game(&motions().next().unwrap(), 1, |config| {
+            config.initial_balls = 9;
+            config.goal = 10;
+            config.burst_condition = BurstCondition::GoalReached;
+        });
+        game.plan(0, 1.0);
+        // The ball appears in the step in which the time is up.
+        game.time_limit = 1;
+        game.step(&mut Vec::new());
+        let Phase::Finale {
+            outcome, bursts, ..
+        } = game.phase
+        else {
+            panic!("the time is up");
+        };
+        assert_eq!((outcome, bursts), (Outcome::GoalReached, true));
+    }
+
+    #[test]
+    fn events_are_as_strong_as_the_hit() {
+        for max_speed in [800.0, 2500.0] {
+            let mut game = game(&motions().next().unwrap(), 1, |config| {
+                config.arms.set("count", 0u32);
+                config.max_speed = max_speed;
+            });
+            let mut events = Vec::new();
+            loop {
+                // Towards the wall, right before the hit.
+                let ([x, y], [vx, vy]) = (game.world.center(0), game.world.velocity(0));
+                let (dx, dy) = (x - 540.0, y - 800.0);
+                let speed = (dx * vx + dy * vy) / dx.hypot(dy);
+                game.step(&mut events);
+                let hit = events.iter().find(|event| event.kind == EventKind::WallHit);
+                if let Some(hit) = hit {
+                    let expected = speed / max_speed;
+                    assert!(expected > 0.1);
+                    let off = (hit.intensity - expected).abs();
+                    assert!(off < 0.02, "{} instead of {expected}", hit.intensity);
+                    break;
+                }
+            }
         }
     }
 }

@@ -9,6 +9,8 @@ use crate::{Arm, Kind, Most, Setting, Situation, Value, turkish};
 pub const CENTER: [f32; 2] = [540.0, 800.0];
 /// Inner radius of the circle in pixels.
 pub const RADIUS: f32 = 400.0;
+/// Area of the circle.
+pub(crate) const CIRCLE: f64 = PI * RADIUS as f64 * RADIUS as f64;
 
 /// For [`Setting::follows`]: the size of the balls, which is no setting of a style.
 pub const BALL_RADIUS: &str = "ball_radius";
@@ -137,6 +139,13 @@ pub(crate) fn hinged(
         },
         thickness,
     }
+}
+
+/// Share of the circle that this many arms from the center cover together with their hub.
+pub(crate) fn covered_by_arms(count: u32, length: f32, thickness: f32, hub_radius: f32) -> f64 {
+    let [length, thickness, hub_radius] = [length, thickness, hub_radius].map(f64::from);
+    let arms = f64::from(count) * (length - hub_radius).max(0.0) * thickness;
+    (arms + PI * hub_radius * hub_radius) / CIRCLE
 }
 
 /// Hub that only holds two arms. Short arms have to stick out of it.

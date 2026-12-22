@@ -33,7 +33,8 @@ pub enum EventKind {
     Goal,
     /// The finale started, with or without the goal.
     Finale,
-    /// The balls burst outwards, [`FINALE_BURST_AT`](crate::FINALE_BURST_AT) into the finale.
+    /// The balls burst outwards, [`FINALE_BURST_AT`](crate::FINALE_BURST_AT) into the finale. Does
+    /// not happen in a calm finale, see [`Finale::bursts`](crate::Finale::bursts).
     Burst,
 }
 

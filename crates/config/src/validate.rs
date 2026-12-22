@@ -123,16 +123,23 @@ impl BallMultiplierConfig {
             });
         }
 
+        let mut arm_errors = Vec::new();
+        self.check_arms(&mut arm_errors);
         // A radius outside its range is already reported and says nothing about the rest.
         if limits::BALL_RADIUS.contains(&self.ball_radius) {
-            self.check_capacity(errors);
+            // Neither do unusable arms. Then only what never fits is wrong for sure.
+            let capacity = if arm_errors.is_empty() {
+                self.ball_capacity()
+            } else {
+                limits::ball_capacity(self.ball_radius)
+            };
+            self.check_capacity(capacity, errors);
         }
-        self.check_arms(errors);
+        errors.append(&mut arm_errors);
     }
 
     /// Both counts have the same cause and cure, so they share one message.
-    fn check_capacity(&self, errors: &mut Vec<FieldError>) {
-        let capacity = self.ball_capacity();
+    fn check_capacity(&self, capacity: u32, errors: &mut Vec<FieldError>) {
         let (goal, max) = (self.goal, self.max_balls);
         let (field, counts, cure) = match (max > capacity, goal > capacity) {
             (false, false) => return,
@@ -247,8 +254,8 @@ mod tests {
         // Field, access, default, smallest and largest value of PLAN.md 4.4.
         let table: [(Field, Slot, u32, u32, u32); 3] = [
             (Field::InitialBalls, |b| &mut b.initial_balls, 1, 1, 50),
-            (Field::Goal, |b| &mut b.goal, 1000, 10, 22000),
-            (Field::MaxBalls, |b| &mut b.max_balls, 1000, 10, 22000),
+            (Field::Goal, |b| &mut b.goal, 1000, 10, 33200),
+            (Field::MaxBalls, |b| &mut b.max_balls, 1000, 10, 33200),
         ];
         for (field, slot, default, min, max) in table {
             assert_eq!(*slot(ball(&mut ProjectConfig::default())), default);
@@ -266,7 +273,10 @@ mod tests {
                 })
             };
             assert_eq!(with(min), [], "{field:?}");
-            assert_eq!(with(max), [], "{field:?}");
+            // Only the empty circle would have room for the most balls.
+            let largest = with(max);
+            let is_about_room = |e: &FieldError| e.message.contains("çembere sığmıyor");
+            assert!(largest.iter().all(is_about_room), "{largest:?}");
             for wrong in [min.checked_sub(1), Some(max + 1)].into_iter().flatten() {
                 let expected = format!(
                     "“{}” {min} ile {max} arasında bir tam sayı olmalı; girilen değer: {wrong}.",
@@ -288,7 +298,7 @@ mod tests {
         // Field, access, default, smallest and largest value of PLAN.md 4.4, range in the message.
         #[rustfmt::skip]
         let table: [(Field, Slot, f32, f32, f32, &str); 11] = [
-            (Field::BallRadius, |c| &mut ball(c).ball_radius, 9.0, 2.0, 40.0, "2 ile 40 px"),
+            (Field::BallRadius, |c| &mut ball(c).ball_radius, 10.5, 2.0, 40.0, "2 ile 40 px"),
             (Field::Gravity, |c| &mut ball(c).gravity, 900.0, 0.0, 3000.0, "0 ile 3000 px/s²"),
             (Field::Bounce, |c| &mut ball(c).bounce, 0.9, 0.0, 1.0, "0 ile 1"),
             (Field::MaxSpeed, |c| &mut ball(c).max_speed, 1600.0, 200.0, 2500.0, "200 ile 2500 px/s"),
@@ -397,18 +407,18 @@ mod tests {
                 ball.arms.set("length", 300.0);
             })
         };
-        for (ball_radius, capacity) in [(9.0, 1086), (18.0, 271), (40.0, 55)] {
+        for (ball_radius, capacity) in [(9.0, 1543), (18.0, 385), (40.0, 78)] {
             assert_eq!(with(ball_radius, capacity, capacity), []);
             assert_eq!(with(ball_radius, capacity, capacity + 1).len(), 1);
         }
-        assert_eq!(with(2.0, 22_000, 22_000), []);
+        assert_eq!(with(2.0, 30_000, 30_000), []);
 
         assert_eq!(
             with(12.5, 500, 900),
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (900) çembere sığmıyor: “Top yarıçapı” 12,5 px iken en \
-                          fazla 563 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
+                          fazla 800 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
                     .to_owned(),
             }]
         );
@@ -418,17 +428,17 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (1000) ve “Hedef” (800) çembere sığmıyor: “Top yarıçapı” \
-                          18 px iken en fazla 271 top sığar. Top yarıçapını küçült veya bu \
+                          18 px iken en fazla 385 top sığar. Top yarıçapını küçült veya bu \
                           sayıları azalt."
                     .to_owned(),
             }]
         );
         // Smaller balls alone would not make this goal reachable.
-        let goal_only = with(18.0, 300, 200);
+        let goal_only = with(18.0, 450, 200);
         assert_eq!(goal_only.len(), 2);
         assert!(goal_only.iter().all(|error| error.field == Field::Goal));
         assert!(goal_only[0].message.contains("hiç ulaşılamaz"));
-        assert!(goal_only[1].message.starts_with("“Hedef” (300) çembere"));
+        assert!(goal_only[1].message.starts_with("“Hedef” (450) çembere"));
     }
 
     #[test]

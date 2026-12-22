@@ -3,8 +3,8 @@
 use std::f64::consts::PI;
 
 use crate::common::{
-    BALL_RADIUS, CENTER, PASSAGE, RADIUS, closing_or_opening, duration, most_for_passing, phase,
-    round_length, thickness, tip_gap,
+    BALL_RADIUS, CENTER, CIRCLE, PASSAGE, RADIUS, closing_or_opening, duration, most_for_passing,
+    phase, round_length, thickness, tip_gap,
 };
 use crate::{
     Arm, Choice, Kind, Material, Motion, Mouth, MouthShape, Part, Setting, Shape, Situation, Style,
@@ -93,12 +93,15 @@ pub(crate) static STYLE: Style = Style {
     squeezes: true,
     covered: |situation| {
         if !has_table(situation) {
-            return 0.0;
+            // Two bars with round ends.
+            let [length, thickness] =
+                ["length", "thickness"].map(|id| f64::from(situation.number(id)));
+            let corners = (1.0 - PI / 4.0) * thickness * thickness;
+            return 2.0 * (length * thickness - corners) / CIRCLE;
         }
+        // Not the plate: it hides at least as many balls under it as it takes room from.
         let (radius, depth) = (f64::from(RADIUS), f64::from(TABLE));
-        let whole = PI * radius * radius;
-        let below = radius * radius * (depth / radius).acos() - depth * half_table();
-        below / whole
+        (radius * radius * (depth / radius).acos() - depth * half_table()) / CIRCLE
     },
     motion: |situation| Box::new(Press::new(situation)),
 };
@@ -450,7 +453,8 @@ mod tests {
         }
         // The table covers 7.2 % of the circle.
         assert!((press(FROM_TOP).covered(9.0) - 0.0721).abs() < 1e-3);
-        assert_eq!(press(FROM_SIDES).covered(9.0), 0.0);
+        // Two plates of 690 x 44 px.
+        assert!((press(FROM_SIDES).covered(9.0) - 0.1191).abs() < 1e-3);
     }
 
     #[test]

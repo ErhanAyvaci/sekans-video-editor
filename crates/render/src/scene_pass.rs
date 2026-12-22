@@ -3,8 +3,9 @@ use sekans_sim::Snapshot;
 
 use crate::{
     FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT,
-    scene::{Arms, MATERIALS, MAX_ARMS, Shape, materials},
-    style::{Material, Style},
+    machine::{MAX_PIECES, Piece},
+    scene::{MATERIALS, Scene, Shape, materials},
+    style::{Machine, Material, SURFACES, Style, Surface},
 };
 
 const INITIAL_SHAPE_CAPACITY: usize = 2048;
@@ -23,7 +24,8 @@ impl ScenePass {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let source = include_str!("scene.wgsl")
             .replace("MATERIAL_COUNT", &MATERIALS.to_string())
-            .replace("MAX_ARMS", &MAX_ARMS.to_string());
+            .replace("SURFACE_COUNT", &SURFACES.to_string())
+            .replace("MAX_PIECES", &MAX_PIECES.to_string());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -77,15 +79,15 @@ impl ScenePass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         style: &Style,
-        shapes: &[Shape],
+        scene: &Scene,
         snapshot: &Snapshot,
         shake: [f32; 2],
     ) {
-        let uniforms = Uniforms::new(style, snapshot, shake);
+        let uniforms = Uniforms::new(style, snapshot, &scene.pieces, shake);
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
-        let bytes: &[u8] = bytemuck::cast_slice(shapes);
+        let bytes: &[u8] = bytemuck::cast_slice(&scene.shapes);
         if bytes.len() as u64 > self.shape_buffer.size() {
-            self.shape_buffer = create_shape_buffer(device, shapes.len().next_power_of_two());
+            self.shape_buffer = create_shape_buffer(device, scene.shapes.len().next_power_of_two());
         }
         queue.write_buffer(&self.shape_buffer, 0, bytes);
     }
@@ -131,51 +133,68 @@ struct Uniforms {
     shake: [f32; 2],
     arena_center: [f32; 2],
     background_radius: f32,
-    arm_count: u32,
+    arena_radius: f32,
     background_center: [f32; 4],
     background_middle: [f32; 4],
     background_edge: [f32; 4],
     materials: [MaterialUniform; MATERIALS],
-    arms: [ArmUniform; MAX_ARMS],
+    machine: MachineUniform,
+    pieces: [Piece; MAX_PIECES],
 }
 
 impl Uniforms {
-    fn new(style: &Style, snapshot: &Snapshot, shake: [f32; 2]) -> Self {
+    fn new(style: &Style, snapshot: &Snapshot, pieces: &[Piece], shake: [f32; 2]) -> Self {
         let background = &style.background;
-        let arms = Arms::of(snapshot);
-        let mut table = [ArmUniform::zeroed(); MAX_ARMS];
-        for (place, arm) in table.iter_mut().zip(arms.list) {
-            let [start, end] = arm.ends;
-            *place = ArmUniform {
-                start: [0, 1].map(|axis| start[axis] - arms.center[axis]),
-                way: [0, 1].map(|axis| end[axis] - start[axis]),
-                half_width: arm.thickness / 2.0,
-                unused: [0.0; 3],
-            };
-        }
+        let mut table = [Piece::zeroed(); MAX_PIECES];
+        table[..pieces.len()].copy_from_slice(pieces);
         Self {
             size: [FRAME_WIDTH as f32, FRAME_HEIGHT as f32],
             shake,
             arena_center: snapshot.arena.center,
             background_radius: background.radius,
-            arm_count: arms.list.len() as u32,
+            arena_radius: snapshot.arena.radius,
             background_center: with(background.center.to_linear(), 1.0),
             background_middle: with(background.middle.to_linear(), 1.0),
             background_edge: with(background.edge.to_linear(), 1.0),
             materials: materials(style).map(Into::into),
-            arms: table,
+            machine: (&style.machine).into(),
+            pieces: table,
         }
     }
 }
 
-/// Must match `Arm` in `scene.wgsl`.
+/// Must match `Machine` in `scene.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ArmUniform {
-    start: [f32; 2],
-    way: [f32; 2],
-    half_width: f32,
-    unused: [f32; 3],
+struct MachineUniform {
+    surfaces: [[[f32; 4]; 2]; SURFACES],
+    line_core: [f32; 4],
+    line_body: [f32; 4],
+    line_halo: [f32; 4],
+    warmth: [f32; 4],
+    bevel: f32,
+    brush: f32,
+    wear: f32,
+    unused: f32,
+}
+
+impl From<&Machine> for MachineUniform {
+    fn from(machine: &Machine) -> Self {
+        let line = &machine.line;
+        Self {
+            surfaces: machine
+                .surfaces
+                .map(|Surface { light, dark }| [light, dark].map(|color| with(color, 0.0))),
+            line_core: with(line.core, line.half_width),
+            line_body: with(line.body, 0.0),
+            line_halo: with(line.halo, 0.0),
+            warmth: with(machine.warmth, 0.0),
+            bevel: machine.bevel,
+            brush: machine.brush,
+            wear: machine.wear,
+            unused: 0.0,
+        }
+    }
 }
 
 /// Must match `Material` in `scene.wgsl`.

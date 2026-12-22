@@ -1,12 +1,13 @@
 use std::f32::consts::{PI, TAU};
 
-use sekans_sim::{EventKind, Snapshot, TimedEvent};
+use sekans_sim::{EventKind, Material, Shape, Snapshot, TimedEvent};
 
 /// Upper limit of particles alive at once.
-pub(crate) const MAX_PARTICLES: usize = 600;
-/// Collisions leave the rest of [`MAX_PARTICLES`] to the finale burst.
+pub(crate) const MAX_PARTICLES: usize = MAX_HIT_PARTICLES + MAX_PRESS_PARTICLES + BURST_PARTICLES;
 const MAX_HIT_PARTICLES: usize = 420;
-const BURST_PARTICLES: usize = MAX_PARTICLES - MAX_HIT_PARTICLES;
+/// Sparks of a press have their own share, or a crowded arena would leave none to them.
+const MAX_PRESS_PARTICLES: usize = 60;
+const BURST_PARTICLES: usize = 180;
 
 /// Fraction of speed lost per second, as the exponent of the decay.
 const DRAG: f32 = 5.0;
@@ -22,6 +23,8 @@ const GRAVITY: f32 = 500.0;
 pub struct Effects {
     random: Random,
     particles: Vec<Particle>,
+    /// How many of them come from a press.
+    press_sparks: usize,
 }
 
 /// Selects the particle color of a look.
@@ -30,6 +33,8 @@ pub(crate) enum Tint {
     Wall,
     Blade,
     Ball,
+    /// Struck from the hardened faces of a press.
+    Press,
 }
 
 /// The path is a formula of the age, so nothing has to be stepped.
@@ -75,6 +80,7 @@ impl Effects {
         Self {
             random: Random(seed),
             particles: Vec::with_capacity(MAX_PARTICLES),
+            press_sparks: 0,
         }
     }
 
@@ -82,6 +88,7 @@ impl Effects {
     pub fn reset(&mut self, seed: u64) {
         self.random = Random(seed);
         self.particles.clear();
+        self.press_sparks = 0;
     }
 
     /// Number of particles alive, for tests and diagnostics.
@@ -94,6 +101,13 @@ impl Effects {
     /// Call it after every `Simulation::advance_frame`, or once after several, with all events
     /// since the last call and a snapshot taken after them.
     pub fn advance(&mut self, now: &Snapshot, events: &[TimedEvent]) {
+        // A press keeps its direction during a whole run, so skipped frames make no difference.
+        let face = now.parts.iter().find_map(|part| match part.shape {
+            Shape::Bar { ends: [a, b], .. } if part.material == Material::Face => {
+                Some([b[0] - a[0], b[1] - a[1]])
+            }
+            _ => None,
+        });
         for TimedEvent { event, .. } in events {
             let born = seconds_at(event.tick, now);
             self.drop_ended(born);
@@ -136,6 +150,25 @@ impl Effects {
                     size: 5.0,
                     tint: Tint::Ball,
                 },
+                // Out of the closing gap on the nearer side.
+                EventKind::Squeeze if let Some([x, y]) = face => {
+                    let side = if x * inwards[0] + y * inwards[1] > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    // Sideways ones fly up a little, or the table would hide them.
+                    let lift = if x.abs() > y.abs() { 0.35 } else { 0.0 };
+                    Spray {
+                        count: 2.5,
+                        direction: (side * y - lift * x.abs()).atan2(side * x),
+                        half_angle: 0.3,
+                        speed: 2600.0,
+                        lifetime: 0.65,
+                        size: 6.5,
+                        tint: Tint::Press,
+                    }
+                }
                 EventKind::Burst => {
                     self.burst(now.arena.center, born);
                     continue;
@@ -158,9 +191,15 @@ impl Effects {
     fn hit(&mut self, position: [f32; 2], born: f64, spray: &Spray) {
         // Each hit throws fewer particles the more there are, so a crowded arena fades into a
         // steady shimmer instead of flickering at the limit.
-        let free = 1.0 - self.particles.len() as f32 / MAX_HIT_PARTICLES as f32;
+        let (used, limit) = if spray.tint == Tint::Press {
+            (self.press_sparks, MAX_PRESS_PARTICLES)
+        } else {
+            let others = self.particles.len() - self.press_sparks;
+            (others, MAX_HIT_PARTICLES)
+        };
+        let free = 1.0 - used as f32 / limit as f32;
         let wanted = (spray.count * free.max(0.0) + self.random.unit()) as usize;
-        let room = MAX_HIT_PARTICLES.saturating_sub(self.particles.len());
+        let room = limit.saturating_sub(used);
         for _ in 0..wanted.min(room) {
             let angle = spray.direction + self.random.between(-1.0, 1.0) * spray.half_angle;
             let speed = spray.speed * self.random.between(0.25, 1.0);
@@ -189,6 +228,7 @@ impl Effects {
     }
 
     fn throw(&mut self, start: [f32; 2], born: f64, angle: f32, speed: f32, spray: &Spray) {
+        self.press_sparks += usize::from(spray.tint == Tint::Press);
         self.particles.push(Particle {
             start,
             velocity: [angle.cos() * speed, angle.sin() * speed],
@@ -200,8 +240,12 @@ impl Effects {
     }
 
     fn drop_ended(&mut self, sim_time: f64) {
-        self.particles
-            .retain(|particle| particle.is_alive(sim_time));
+        let press_sparks = &mut self.press_sparks;
+        self.particles.retain(|particle| {
+            let is_alive = particle.is_alive(sim_time);
+            *press_sparks -= usize::from(!is_alive && particle.tint == Tint::Press);
+            is_alive
+        });
     }
 }
 
@@ -323,6 +367,7 @@ mod tests {
         for _ in 0..20 {
             effects.advance(&snapshot(960), &[event(960, EventKind::Burst)]);
         }
+        // No press, so its share stays free for the burst.
         assert_eq!(effects.particle_count(), MAX_PARTICLES);
 
         effects.advance(&snapshot(960 + 2 * STEPS_PER_SECOND), &[]);
@@ -404,6 +449,37 @@ mod tests {
         let left = at(0.375).len();
         assert!(left > 0 && left < born.len(), "{left} of {}", born.len());
         assert!(at(0.5).is_empty());
+    }
+
+    #[test]
+    fn a_press_strikes_sparks_out_of_its_gap() {
+        let press = |tick| {
+            let mut now = snapshot(tick);
+            let ends = [[340.0, 1097.0], [740.0, 1097.0]];
+            now.parts = vec![sekans_sim::Part::bar(ends, 6.0, Material::Face)];
+            now
+        };
+        // As many wall hits as possible must not take the place of the sparks.
+        let mut events = crowded(1..=8);
+        let mut squeeze = event(8, EventKind::Squeeze);
+        squeeze.event.position = [700.0, 1097.0];
+        events.extend([squeeze; 40]);
+        let mut effects = Effects::new(1);
+        effects.advance(&press(8), &events);
+        let sparks: Vec<_> = effects
+            .sparks(press(8).sim_time)
+            .filter(|spark| spark.tint == Tint::Press)
+            .collect();
+        assert!((20..=MAX_PRESS_PARTICLES).contains(&sparks.len()));
+        for spark in sparks {
+            let [x, y] = spark.velocity;
+            assert!(x > 1.3 * y.abs(), "to the nearer side");
+        }
+
+        // Arms without faces do not strike any.
+        let mut effects = Effects::new(1);
+        effects.advance(&snapshot(8), &[squeeze; 40]);
+        assert_eq!(effects.particle_count(), 0);
     }
 
     #[test]
