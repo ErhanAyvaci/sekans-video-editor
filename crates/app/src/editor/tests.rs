@@ -389,6 +389,15 @@ fn settings_change_the_clip() {
 
 /// A slider that is dragged is one step back.
 #[test]
+fn music_comes_with_a_word_about_copyright() {
+    let mut screen = screen(filled());
+    screen.click(MUSIC);
+    assert!(screen.shows(inspector::COPYRIGHT));
+    screen.click(VOICE);
+    assert!(!screen.shows(inspector::COPYRIGHT));
+}
+
+#[test]
 fn a_slider_is_one_step() {
     let mut screen = screen(filled());
     screen.click(MUSIC);

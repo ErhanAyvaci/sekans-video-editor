@@ -743,10 +743,14 @@ pub mod tests {
         screen.close();
         wait(&mut screen, question, true);
         screen.click("Üretimi iptal edip kapat");
+        // Maybe already in the last frame of the click.
         let is_closed = (0..2000).any(|_| {
-            thread::sleep(Duration::from_millis(2));
-            screen.frame(vec![]);
-            screen.commands.contains(&ViewportCommand::Close)
+            let is_closed = screen.commands.contains(&ViewportCommand::Close);
+            if !is_closed {
+                thread::sleep(Duration::from_millis(2));
+                screen.frame(vec![]);
+            }
+            is_closed
         });
         assert!(is_closed && !screen.state.exports.is_running());
         screen.close();

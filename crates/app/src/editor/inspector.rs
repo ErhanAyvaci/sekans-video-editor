@@ -39,6 +39,10 @@ const SHORTCUTS: [(&str, &str); 8] = [
     ("Ctrl + tekerlek", "Çizelgeyi yakınlaştırır"),
 ];
 
+/// Shown with every piece of music.
+pub const COPYRIGHT: &str = "Başkasının müziğini izinsiz kullanırsan video kaldırılabilir veya sesi \
+                         kapatılabilir. Telifsiz ya da izinli müzik seç.";
+
 #[derive(Default)]
 pub struct Inspector {
     /// The text that is being typed. It may be empty for a moment, which a project does not allow.
@@ -230,6 +234,9 @@ impl Inspector {
         };
         title(ui, desk, kind, "Sesi sil");
         note(ui, file_name(&sound.path));
+        if sound.kind == SoundKind::Music {
+            note(ui, COPYRIGHT);
+        }
         let mut new = sound.clone();
         let mut changed = None;
         let volume = row("Düzey", "%100 dosyanın kendi sesidir.", Unit::Percent);

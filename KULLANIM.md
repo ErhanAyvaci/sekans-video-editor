@@ -1,6 +1,6 @@
 # Sekans kullanım kılavuzu
 
-Sekans, topların çoğaldığı bir fizik oyunundan sesli ve dikey video (1080x1920, 60 FPS, MP4) üretir. İnternet gerekmez.
+Sekans, topların çoğaldığı bir fizik oyunundan sesli ve dikey video (1080x1920, 60 FPS, MP4) üretir. Bu oyunları kendi videoların, yazılar ve müzikle birleştirebilirsin. İnternet gerekmez.
 
 ## İlk açılış
 
@@ -58,6 +58,31 @@ Kendi ayarını saklamak için **Şablon kaydet**'e bas. Kendi şablonların lis
 
 Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman süre sınırını artır.
 
+## Videoyu düzenleme
+
+Üstteki **Düzenle** ekranında oyunları ve kendi videolarını arka arkaya dizer, üzerlerine yazı, müzik ve konuşma koyarsın. Asıl dosyaların değişmez.
+
+1. **Oyunu ekle**, "Üret" ekranındaki oyunu o anki ayarlarıyla sona ekler. **Video ekle** bilgisayarındaki bir videoyu ekler (MP4, MOV, MKV, WEBM).
+2. **Müzik ekle**, **Ses kaydı ekle** ve **Yazı ekle** imlecin olduğu yere koyar. Önce imleci istediğin ana götür.
+3. Yeni eklenen klip için "Önizleme hazırlanıyor" yazar. Beklerken düzenlemeye devam edebilirsin.
+4. Boşluk tuşuyla izle, **Video üret**'e bas. Dosyanın adı `duzenleme` ile başlar ve aynı **Videolar\Sekans** klasörüne kaydedilir.
+
+| İstediğin | Yapılacak |
+|---|---|
+| Klibi kısaltmak | Çizelgede kenarından çek |
+| Ortadan bir yeri çıkarmak | İmleci başına götürüp **Böl**, sonuna götürüp yine **Böl**, aradaki parçayı seçip **Delete** |
+| Sırayı değiştirmek | Klibi sürükle |
+| Hızlandırmak, yavaşlatmak | Klibe tıkla, soldan **Hız** seç (0,25x-4x) |
+| Finali yavaş tekrar göstermek | Oyun klibine tıkla, **Final tekrarı ekle** |
+| Yatay videoda görünen yeri seçmek | Klibe tıkla, **Kırpma** bölümünde **Yatay orta**'yı değiştir |
+| Müziği kısmak, yavaşça bitirmek | Müziğe tıkla, **Düzey** ve **Kısılma** |
+
+Bütün değişiklikler **Geri al** ile dönülebilir. Projen kendiliğinden kaydedilir, eskileri **Projeler**'den açarsın.
+
+- **Müzik ve telif:** Başkasının müziğini izinsiz kullanırsan video kaldırılabilir veya sesi kapatılabilir. Telifsiz ya da izinli müzik seç.
+- **Konuşma:** Ses kaydına tıklayıp **Konuşulan metin**'i yazarsan replik dosyasına da girer.
+- **Dosyaların yerini değiştirme:** Proje, videolarını ve müziklerini bulundukları yerden okur. Taşıdıysan **Dosyayı bul** ile yeni yerini göster.
+
 ## Sorun olursa
 
 | Sorun | Çözüm |
@@ -66,4 +91,6 @@ Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman s�
 | Önizleme takılıyor | Çok fazla top var. Videoyu etkilemez, o yine akıcı olur |
 | Video üretilemedi | Ekrandaki açıklamayı oku. **Ayrıntıyı kopyala** ile hatayı saklayabilirsin |
 
-Ayarların ve şablonların `%APPDATA%\Sekans` klasöründe durur. Bilgisayar değiştirirken bu klasörü de kopyala.
+Ayarların, şablonların ve projelerin `%APPDATA%\Sekans` klasöründe durur. Bilgisayar değiştirirken bu klasörü de kopyala. Projelere eklediğin video ve müzik dosyaları bunun içinde değildir, onları ayrıca taşı.
+
+Önizleme için hazırlanan kopyalar `%LOCALAPPDATA%\Sekans\onbellek` klasöründedir ve yaklaşık 10 GB'ta sınırlanır. Sekans kapalıyken silebilirsin, gerekince yeniden hazırlanır.
