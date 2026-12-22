@@ -2,6 +2,8 @@
 //!
 //! [`export_video`] does everything. The parts it is made of are public as well: encoder selection,
 //! frame streaming, output files and verification of the result.
+//!
+//! [`media`] reads videos and sounds that were made elsewhere.
 
 mod cancel;
 mod draw;
@@ -9,6 +11,7 @@ mod encoder;
 mod error;
 mod export;
 mod ffmpeg;
+pub mod media;
 mod output;
 mod probe;
 mod process;

@@ -1,7 +1,7 @@
 //! Runs an FFmpeg program under supervision, so that no call can wait forever.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -24,12 +24,17 @@ pub(crate) enum Mode {
     Query,
     /// Input through [`Process::write`]; stdout carries FFmpeg's `-progress` report.
     Stream,
+    /// No input; the caller reads stdout through [`Process::take_output`].
+    Read,
+    /// Input through [`Process::write`] while another thread reads [`Process::take_output`].
+    Filter,
 }
 
 /// A running program. Dropping it kills the program and waits until it is gone.
 #[derive(Debug)]
 pub(crate) struct Process {
     stdin: Option<ChildStdin>,
+    output: Option<Output>,
     stdout: Receiver<Vec<u8>>,
     stderr: Receiver<Vec<u8>>,
     activity: Arc<Activity>,
@@ -75,8 +80,8 @@ impl Process {
     ) -> io::Result<Self> {
         let mut child = command
             .stdin(match mode {
-                Mode::Query => Stdio::null(),
-                Mode::Stream => Stdio::piped(),
+                Mode::Query | Mode::Read => Stdio::null(),
+                Mode::Stream | Mode::Filter => Stdio::piped(),
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -89,6 +94,7 @@ impl Process {
         // The program blocks once a pipe is full, so both are drained the whole time.
         let stdin = child.stdin.take();
         let stderr = drain(child.stderr.take(), read_tail);
+        let mut output = None;
         let stdout = match mode {
             Mode::Query => drain(child.stdout.take(), read_all),
             Mode::Stream => {
@@ -98,6 +104,14 @@ impl Process {
                     Vec::new()
                 })
             }
+            Mode::Read | Mode::Filter => {
+                output = child.stdout.take().map(|pipe| Output {
+                    pipe,
+                    activity: Arc::clone(&activity),
+                    timed: mode == Mode::Read,
+                });
+                drain(None::<ChildStdout>, read_all)
+            }
         };
         let watcher = {
             let (activity, cancel) = (Arc::clone(&activity), cancel.clone());
@@ -105,12 +119,23 @@ impl Process {
         };
         Ok(Self {
             stdin,
+            output,
             stdout,
             stderr,
             activity,
             cancel: cancel.clone(),
             watcher: Some(watcher),
         })
+    }
+
+    /// The stdout of [`Mode::Read`] and [`Mode::Filter`]. It ends when the program has ended for
+    /// any reason; [`wait`](Self::wait) tells which.
+    ///
+    /// # Panics
+    ///
+    /// In the other modes and when called twice.
+    pub(crate) fn take_output(&mut self) -> Output {
+        self.output.take().expect("stdout is read elsewhere")
     }
 
     /// Sends input. After `false` the program no longer reads and [`wait`](Self::wait) says why.
@@ -153,6 +178,32 @@ impl Process {
             Some(Ok(Ended::Lost(error))) => Err(ExportError::ffmpeg(error.to_string())),
             _ => Err(ExportError::ffmpeg(stderr_tail(&received(&self.stderr)))),
         }
+    }
+}
+
+/// Stdout of a running program.
+#[derive(Debug)]
+pub(crate) struct Output {
+    pipe: ChildStdout,
+    activity: Arc<Activity>,
+    /// Whether waiting for output counts towards the time limit. Not while the program may in
+    /// turn be waiting for its input.
+    timed: bool,
+}
+
+impl Read for Output {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.timed {
+            self.activity.waiting.store(true, Ordering::Relaxed);
+        }
+        let read = self.pipe.read(buffer);
+        if matches!(read, Ok(1..)) {
+            self.activity.advance();
+        }
+        if self.timed {
+            self.activity.waiting.store(false, Ordering::Relaxed);
+        }
+        read
     }
 }
 

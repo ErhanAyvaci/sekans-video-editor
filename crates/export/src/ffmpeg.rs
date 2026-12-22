@@ -81,6 +81,33 @@ impl FfmpegTools {
         self.start(&self.ffmpeg, args, Mode::Stream, cancel)
     }
 
+    /// Starts `ffmpeg` with its data on stdout, for [`Process::take_output`].
+    pub(crate) fn read_ffmpeg(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Process, ExportError> {
+        self.start(&self.ffmpeg, args, Mode::Read, cancel)
+    }
+
+    /// Starts `ffprobe` with its report on stdout, for [`Process::take_output`].
+    pub(crate) fn read_ffprobe(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Process, ExportError> {
+        self.start(&self.ffprobe, args, Mode::Read, cancel)
+    }
+
+    /// Starts `ffmpeg` to turn the data on stdin into data on stdout.
+    pub(crate) fn filter_ffmpeg(
+        &self,
+        args: &[PathBuf],
+        cancel: &CancelToken,
+    ) -> Result<Process, ExportError> {
+        self.start(&self.ffmpeg, args, Mode::Filter, cancel)
+    }
+
     fn run(
         &self,
         program: &Path,

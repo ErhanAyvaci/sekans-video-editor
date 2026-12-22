@@ -51,6 +51,22 @@ pub enum ExportError {
     FrameSize { expected: usize, actual: usize },
     /// The file was produced but does not match what was requested.
     InvalidOutput(String),
+    /// A media file cannot be opened, for example because it was moved.
+    MediaOpen { path: PathBuf, source: io::Error },
+    /// FFmpeg cannot read the file; `detail` holds its own words.
+    MediaUnsupported { path: PathBuf, detail: String },
+    /// The file has neither moving pictures nor sound.
+    MediaEmpty(PathBuf),
+    /// The pictures stop long before the end of the file.
+    MediaDamaged { path: PathBuf, seconds: f64 },
+    /// The file is not the one that was inspected any more.
+    MediaChanged(PathBuf),
+    /// Speed outside of the supported range.
+    Speed(u32),
+    /// The preview copy cannot be written or read.
+    Proxy { path: PathBuf, source: io::Error },
+    /// The preview copy is damaged or has another format, and must be made again.
+    ProxyInvalid(PathBuf),
 }
 
 /// Why FFmpeg stopped, as far as its output tells.
@@ -86,7 +102,10 @@ impl ExportError {
             }
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
-            | Self::Output { source, .. } => Some(source.to_string()),
+            | Self::Output { source, .. }
+            | Self::MediaOpen { source, .. }
+            | Self::Proxy { source, .. } => Some(source.to_string()),
+            Self::MediaUnsupported { detail, .. } if !detail.is_empty() => Some(detail.clone()),
             Self::NoEncoder(rejected) => Some(
                 rejected
                     .iter()
@@ -184,6 +203,54 @@ impl fmt::Display for ExportError {
             Self::InvalidOutput(detail) => {
                 write!(f, "Üretilen video beklenen özelliklerde değil: {detail}")
             }
+            Self::MediaOpen { path, source } if source.kind() == io::ErrorKind::NotFound => write!(
+                f,
+                "Dosya bulunamadı; taşınmış, adı değişmiş veya silinmiş olabilir: {}",
+                path.display()
+            ),
+            Self::MediaOpen { path, source } => {
+                write!(
+                    f,
+                    "Dosya açılamadı: {}. {}",
+                    io_reason(source),
+                    path.display()
+                )
+            }
+            Self::MediaUnsupported { path, .. } => write!(
+                f,
+                "Bu dosya okunamıyor; bozuk veya desteklenmeyen bir biçimde: {}",
+                path.display()
+            ),
+            Self::MediaEmpty(path) => write!(
+                f,
+                "Bu dosyada oynatılabilir video veya ses yok: {}",
+                path.display()
+            ),
+            Self::MediaDamaged { path, seconds } => write!(
+                f,
+                "Video dosyası bozuk, {seconds:.1}. saniyeden sonrası okunamıyor: {}",
+                path.display()
+            ),
+            Self::MediaChanged(path) => write!(
+                f,
+                "Dosya eklendikten sonra değişmiş, yeniden ekleyin: {}",
+                path.display()
+            ),
+            Self::Speed(percent) => write!(
+                f,
+                "Hız yüzde 25 ile yüzde 400 arasında olabilir, yüzde {percent} olamaz."
+            ),
+            Self::Proxy { path, source } => write!(
+                f,
+                "Önizleme kopyası yazılamadı veya okunamadı: {}. {}",
+                io_reason(source),
+                path.display()
+            ),
+            Self::ProxyInvalid(path) => write!(
+                f,
+                "Önizleme kopyası bozuk veya eski, yeniden hazırlanmalı: {}",
+                path.display()
+            ),
         }
     }
 }
@@ -196,7 +263,9 @@ impl std::error::Error for ExportError {
             Self::Render(error) => Some(error),
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
-            | Self::Output { source, .. } => Some(source),
+            | Self::Output { source, .. }
+            | Self::MediaOpen { source, .. }
+            | Self::Proxy { source, .. } => Some(source),
             _ => None,
         }
     }

@@ -16,6 +16,7 @@ sekans-audio.workspace = true
 sekans-config.workspace = true
 sekans-render.workspace = true
 sekans-sim.workspace = true
+zune-jpeg = "0.5.17"
 
 # Plays a slow or stuck FFmpeg by starting itself, so it needs its own main function.
 [[test]]
