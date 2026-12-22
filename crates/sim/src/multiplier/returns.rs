@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
 
 use crate::physics::{Arm, World};
-use crate::{Arena, StepRate};
+use crate::{Arena, Speed, StepRate};
 
 use super::births::{ball_clearance, solid_clearance};
+use super::effect::Effect;
 use super::mouth::Mouth;
 use super::random::Random;
 
@@ -19,6 +20,18 @@ pub(super) struct Return {
     pub along: f32,
     /// First step in which it may come out.
     pub from: u64,
+    /// Where it is shown as a balloon. A balloon only comes out right there. If that takes too long,
+    /// it bursts and is gone for a moment.
+    pub balloon: Option<[f32; 2]>,
+}
+
+/// What happens to a ball that waits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Change {
+    /// It comes out at this place.
+    Appears([f32; 2]),
+    /// The balloon is gone; the ball comes out later.
+    Bursts,
 }
 
 /// Balls that wait between the arms.
@@ -33,6 +46,8 @@ pub(super) struct Returns {
     tries: usize,
     /// Steps after which a ball may come out anywhere.
     patience: u64,
+    /// Steps that a balloon takes to burst.
+    bursting: u64,
     /// Centers of the balls around a place. Kept only for its memory.
     nearby: Vec<[f32; 2]>,
 }
@@ -41,6 +56,8 @@ impl Returns {
     const TRIES_PER_SECOND: u32 = 1920;
     /// Seconds.
     const PATIENCE: f32 = 0.35;
+    /// How far from its balloon a ball may come out, in ball radii. Looks like the same place.
+    const BALLOON_REACH: f32 = 3.0;
     /// Places to try next to the own one, in both directions.
     const NEIGHBORS: i16 = 6;
 
@@ -51,6 +68,9 @@ impl Returns {
             met: (0, 0),
             tries: (Self::TRIES_PER_SECOND / rate.hz()) as usize,
             patience: (Self::PATIENCE * rate.hz() as f32) as u64,
+            // One frame more, so that it is really gone in between.
+            bursting: (Effect::BURSTING * rate.hz() as f32).ceil() as u64
+                + u64::from(rate.steps_per_frame(Speed::Normal)),
             nearby: Vec::with_capacity(256),
         }
     }
@@ -76,7 +96,7 @@ impl Returns {
         self.children = 0;
     }
 
-    /// Tries the first balls of the queue and calls `appear` with the place of each that fits.
+    /// Tries the first balls of the queue and calls `change` for each to which something happens.
     pub fn step(
         &mut self,
         tick: u64,
@@ -84,7 +104,7 @@ impl Returns {
         world: &mut World,
         arms: &[Arm],
         random: &mut Random,
-        mut appear: impl FnMut(&mut World, &mut Random, Return, [f32; 2]),
+        mut change: impl FnMut(&mut World, &mut Random, Return, Change),
     ) {
         if let Some(mouth) = opening
             && mouth.number > self.met.0
@@ -93,7 +113,7 @@ impl Returns {
         }
         let mut searches = 1;
         for _ in 0..self.tries.min(self.queue.len()) {
-            let Some(entry) = self.queue.pop_front() else {
+            let Some(mut entry) = self.queue.pop_front() else {
                 break;
             };
             let is_ready = entry.meeting <= self.met.0
@@ -103,7 +123,18 @@ impl Returns {
             if is_ready {
                 let mouth = opening.filter(|mouth| mouth.number == entry.meeting);
                 place = mouth.and_then(|mouth| self.place(entry, mouth, world, arms, random));
-                let is_late = entry.meeting < self.met.0 || tick >= self.met.1 + self.patience;
+                let since = self.met.1.max(entry.from);
+                let mut is_late = entry.meeting < self.met.0 || tick >= since + self.patience;
+                if let Some([x, y]) = entry.balloon {
+                    let reach = Self::BALLOON_REACH * world.settings().ball_radius;
+                    place = place.filter(|place| (place[0] - x).hypot(place[1] - y) <= reach);
+                    if place.is_none() && is_late {
+                        change(world, random, entry, Change::Bursts);
+                        entry.balloon = None;
+                        entry.from = tick + self.bursting;
+                    }
+                    is_late = false;
+                }
                 if place.is_none() && is_late && searches > 0 {
                     searches -= 1;
                     place = search(world, arms, world.center(entry.ball as usize), random);
@@ -112,7 +143,7 @@ impl Returns {
             match place {
                 Some(place) => {
                     self.children -= usize::from(entry.is_child);
-                    appear(world, random, entry, place);
+                    change(world, random, entry, Change::Appears(place));
                 }
                 None => self.queue.push_back(entry),
             }
@@ -140,7 +171,17 @@ impl Returns {
             if free <= 0.0 {
                 continue;
             }
-            let place = mouth.point(along, random.between(-free, free));
+            let (mut low, mut high) = (-free, free);
+            if entry.balloon.is_some() {
+                // Anywhere else would be too far from the balloon.
+                let aside = mouth.meeting_aside();
+                let reach = 0.8 * Self::BALLOON_REACH * radius;
+                (low, high) = (low.max(aside - reach), high.min(aside + reach));
+                if low > high {
+                    continue;
+                }
+            }
+            let place = mouth.point(along, random.between(low, high));
             let fits = mouth.locate(place).is_some() && solid_clearance(world, arms, place) >= 0.0;
             if !fits {
                 continue;

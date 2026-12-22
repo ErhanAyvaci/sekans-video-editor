@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::limits::default_blade_length;
 use crate::{APP_VERSION, SCHEMA_VERSION};
 
 /// Everything needed to produce one video.
@@ -60,8 +59,10 @@ pub struct BallMultiplierConfig {
     pub initial_balls: u32,
     /// Ball count that starts the finale.
     pub goal: u32,
+    /// What it takes for the balls to burst out of the circle in the finale.
+    pub burst_condition: BurstCondition,
     /// The ball count never exceeds this. At most
-    /// [`ball_capacity`](crate::limits::ball_capacity).
+    /// [`ball_capacity`](Self::ball_capacity).
     pub max_balls: u32,
     pub spawn_rule: SpawnRule,
     /// Radius of every ball during the whole run, in pixels.
@@ -77,15 +78,17 @@ pub struct BallMultiplierConfig {
     /// Seconds until the same ball can multiply again.
     pub ball_cooldown: f32,
     pub blade_motion: BladeMotion,
+    /// Only for [`BladeMotion::Press`].
+    pub press_direction: PressDirection,
     /// Number of arms starting at the center. Only for [`BladeMotion::Spin`]; the other motions
     /// always have two.
     pub blade_count: u32,
     /// Radians per second. Only for [`BladeMotion::Spin`].
     pub blade_speed: f32,
     /// Pixels. From the center to the outermost point of the tip, or from end to end for
-    /// [`BladeMotion::Press`]. At most [`longest_blade`](crate::limits::longest_blade).
+    /// [`BladeMotion::Press`]. At most [`longest_blade`](Self::longest_blade).
     pub blade_length: f32,
-    /// Pixels.
+    /// Pixels. At most [`thickest_blade`](Self::thickest_blade).
     pub blade_thickness: f32,
     /// Seconds between two moments at which the blades meet. Not for [`BladeMotion::Spin`].
     pub squeeze_duration: f32,
@@ -100,6 +103,7 @@ impl Default for BallMultiplierConfig {
         Self {
             initial_balls: 1,
             goal: 1000,
+            burst_condition: BurstCondition::CircleFull,
             max_balls: 1000,
             spawn_rule: SpawnRule::PlusOne,
             ball_radius: 9.0,
@@ -109,15 +113,30 @@ impl Default for BallMultiplierConfig {
             min_impact_speed: 80.0,
             ball_cooldown: 0.25,
             blade_motion: BladeMotion::Spin,
+            press_direction: PressDirection::FromTop,
             blade_count: 6,
             blade_speed: 0.8,
-            blade_length: default_blade_length(BladeMotion::Spin, 9.0),
+            blade_length: 360.0,
             blade_thickness: 16.0,
             squeeze_duration: 2.0,
             squeeze_effect: SqueezeEffect::Squash,
             time_limit: 45.0,
         }
     }
+}
+
+/// When the finale ends with a burst. Without one it is calm: everything stays where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BurstCondition {
+    /// The balls fill the whole circle.
+    CircleFull,
+    /// The ball count reaches the goal.
+    GoalReached,
+}
+
+impl BurstCondition {
+    pub const ALL: [Self; 2] = [Self::CircleFull, Self::GoalReached];
 }
 
 /// What a valid hit on the outer circle adds.
@@ -152,12 +171,26 @@ pub enum BladeMotion {
     Opposed,
     /// Two blades starting at the center close and open.
     Scissors,
-    /// Two upright blades move from the left and right to the middle and back.
+    /// A hydraulic press: thick plates close, crush what is between them, and open again.
     Press,
 }
 
 impl BladeMotion {
     pub const ALL: [Self; 4] = [Self::Spin, Self::Opposed, Self::Scissors, Self::Press];
+}
+
+/// From where the plates of a press come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PressDirection {
+    /// One plate comes down on a table that never moves.
+    FromTop,
+    /// Two upright plates come from the left and right and meet in the middle.
+    FromSides,
+}
+
+impl PressDirection {
+    pub const ALL: [Self; 2] = [Self::FromTop, Self::FromSides];
 }
 
 /// What happens to a ball that is caught between two blades. The rules stay the same: it always
@@ -223,8 +256,14 @@ impl Default for TextConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct SoundConfig {
     pub timbre: Timbre,
-    /// 0 is silent, 1 is the full level of the mix.
+    /// Level of everything together: 0 is silent, 1 is the full level of the mix.
     pub volume: f32,
+    /// Share of `volume` for hits on the circle, the blades and other balls.
+    pub hit_volume: f32,
+    /// Share of `volume` for the round numbers on the way to the goal.
+    pub milestone_volume: f32,
+    /// Share of `volume` for the finale.
+    pub finale_volume: f32,
 }
 
 impl Default for SoundConfig {
@@ -232,6 +271,9 @@ impl Default for SoundConfig {
         Self {
             timbre: Timbre::NeonPluck,
             volume: 1.0,
+            hit_volume: 1.0,
+            milestone_volume: 1.0,
+            finale_volume: 1.0,
         }
     }
 }

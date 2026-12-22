@@ -4,7 +4,7 @@ mod games;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
-use sekans_config::{BladeMotion, ProjectConfig, SpawnRule, limits};
+use sekans_config::{BladeMotion, PressDirection, ProjectConfig, SpawnRule, SqueezeEffect, limits};
 
 use games::{change, play};
 use std::ops::RangeInclusive;
@@ -33,13 +33,13 @@ impl Dice {
         (low + ((high - low) as f32 * share) as u32).min(high)
     }
 
-    fn config(&mut self, motion: BladeMotion) -> ProjectConfig {
+    fn config(&mut self, motion: BladeMotion, direction: PressDirection) -> ProjectConfig {
         let seed = self.0.next_u64();
         change(seed, |game| {
-            game.blade_motion = motion;
+            (game.blade_motion, game.press_direction) = (motion, direction);
             game.spawn_rule = SpawnRule::ALL[self.0.next_u32() as usize % 4];
             game.ball_radius = self.number(limits::BALL_RADIUS);
-            let capacity = limits::ball_capacity(game.ball_radius);
+            let capacity = game.ball_capacity();
             // Larger numbers only take longer; the last test has them.
             game.max_balls = self.count(10..=capacity.min(1500));
             game.goal = self.count(10..=game.max_balls);
@@ -51,19 +51,21 @@ impl Dice {
             game.ball_cooldown = self.number(limits::BALL_COOLDOWN);
             game.blade_count = self.count(limits::BLADE_COUNT);
             game.blade_speed = self.number(limits::BLADE_SPEED);
-            let longest = limits::longest_blade(motion, game.ball_radius);
-            game.blade_length = self.number(*limits::BLADE_LENGTH.start()..=longest);
-            game.blade_thickness = self.number(limits::BLADE_THICKNESS);
+            let shortest = *limits::BLADE_LENGTH.start();
+            game.blade_length = self.number(shortest..=game.longest_blade());
+            let thinnest = *limits::BLADE_THICKNESS.start();
+            game.blade_thickness = self.number(thinnest..=game.thickest_blade());
+            game.squeeze_effect = SqueezeEffect::ALL[self.0.next_u32() as usize % 2];
             game.squeeze_duration = self.number(1.0..=4.0);
             game.time_limit = self.number(5.0..=8.0);
         })
     }
 }
 
-fn play_many(motion: BladeMotion, seed: u64) {
+fn play_many(motion: BladeMotion, direction: PressDirection, seed: u64) {
     let mut dice = Dice(ChaCha8Rng::seed_from_u64(seed));
     for number in 0..60 {
-        let config = dice.config(motion);
+        let config = dice.config(motion, direction);
         assert_eq!(config.validate(), Ok(()));
         // Shown only if the test fails.
         println!("{number}: {config:?}");
@@ -73,32 +75,52 @@ fn play_many(motion: BladeMotion, seed: u64) {
 
 #[test]
 fn spin_1() {
-    play_many(BladeMotion::Spin, 1);
+    play_many(BladeMotion::Spin, PressDirection::FromTop, 1);
 }
 
 #[test]
 fn spin_2() {
-    play_many(BladeMotion::Spin, 2);
+    play_many(BladeMotion::Spin, PressDirection::FromTop, 2);
+}
+
+#[test]
+fn opposed_1() {
+    play_many(BladeMotion::Opposed, PressDirection::FromTop, 3);
+}
+
+#[test]
+fn opposed_2() {
+    play_many(BladeMotion::Opposed, PressDirection::FromTop, 4);
 }
 
 #[test]
 fn scissors_1() {
-    play_many(BladeMotion::Scissors, 3);
+    play_many(BladeMotion::Scissors, PressDirection::FromTop, 5);
 }
 
 #[test]
 fn scissors_2() {
-    play_many(BladeMotion::Scissors, 4);
+    play_many(BladeMotion::Scissors, PressDirection::FromTop, 6);
 }
 
 #[test]
-fn press_1() {
-    play_many(BladeMotion::Press, 5);
+fn press_from_top_1() {
+    play_many(BladeMotion::Press, PressDirection::FromTop, 7);
 }
 
 #[test]
-fn press_2() {
-    play_many(BladeMotion::Press, 6);
+fn press_from_top_2() {
+    play_many(BladeMotion::Press, PressDirection::FromTop, 8);
+}
+
+#[test]
+fn press_from_sides_1() {
+    play_many(BladeMotion::Press, PressDirection::FromSides, 9);
+}
+
+#[test]
+fn press_from_sides_2() {
+    play_many(BladeMotion::Press, PressDirection::FromSides, 10);
 }
 
 #[test]
@@ -111,4 +133,19 @@ fn the_most_balls() {
         game.time_limit = 15.0;
     }));
     assert!(record.count > 2000, "{}", record.count);
+}
+
+#[test]
+fn more_than_5000_tiny_balls() {
+    let record = play(&change(1, |game| {
+        game.ball_radius = 2.0;
+        game.max_balls = 10_000;
+        game.goal = 10_000;
+        game.initial_balls = 50;
+        game.spawn_rule = SpawnRule::DoubleTotal;
+        // Slow balls need fewer steps.
+        game.max_speed = 700.0;
+        game.time_limit = 25.0;
+    }));
+    assert_eq!(record.count, 10_000);
 }

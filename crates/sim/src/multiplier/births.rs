@@ -20,9 +20,12 @@ pub(super) struct Birth {
 /// Queue of new balls, which lets them appear in quick succession instead of all at once.
 pub(super) struct Births {
     queue: VecDeque<Birth>,
-    /// Balls that may appear per step, and what is left of it.
-    per_step: usize,
+    /// Steps per second.
+    hz: u32,
+    /// Balls that may appear in this step.
     left: usize,
+    /// Part of a ball that is left over for the next step, times `hz`.
+    rest: u32,
     /// Steps that a ball waits for room.
     patience: u64,
     /// Centers of the balls around a parent. Kept only for its memory.
@@ -40,8 +43,9 @@ impl Births {
     pub fn new(rate: StepRate, max_balls: usize) -> Self {
         Self {
             queue: VecDeque::with_capacity(max_balls),
-            per_step: (Self::PER_SECOND / rate.hz()) as usize,
+            hz: rate.hz(),
             left: 0,
+            rest: 0,
             patience: (Self::PATIENCE * rate.hz() as f32) as u64,
             nearby: Vec::with_capacity(64),
         }
@@ -69,7 +73,10 @@ impl Births {
     }
 
     pub fn start_step(&mut self) {
-        self.left = self.per_step.min(self.queue.len());
+        // Less than one per step at the highest rate.
+        let due = self.rest + Self::PER_SECOND;
+        self.rest = due % self.hz;
+        self.left = ((due / self.hz) as usize).min(self.queue.len());
     }
 
     /// Next ball of this step and its center.
@@ -162,6 +169,9 @@ pub(super) fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f
     if hub_radius > 0.0 {
         clearance = clearance.min(from_center - hub_radius - radius);
     }
+    if let Some(floor) = world.settings().floor {
+        clearance = clearance.min(floor - place[1] - radius);
+    }
     for arm in arms {
         clearance = clearance.min(distance(arm, place) - arm.thickness / 2.0 - radius);
     }
@@ -183,9 +193,15 @@ pub(super) fn ball_clearance(
     closest.sqrt() - 2.0 * radius
 }
 
-/// Place for one of the first balls: in the upper middle if possible, and apart from the others.
-pub(super) fn starting_place(world: &World, arms: &[Arm], random: &mut Random) -> [f32; 2] {
-    /// Tries in the upper middle, and in total.
+/// Place for one of the first balls: in the middle between these two heights, relative to the center
+/// of the circle, if possible, and apart from the others.
+pub(super) fn starting_place(
+    world: &World,
+    arms: &[Arm],
+    heights: [f32; 2],
+    random: &mut Random,
+) -> [f32; 2] {
+    /// Tries in the middle, and in total.
     const TRIES: [u32; 2] = [100, 400];
     let radius = world.settings().ball_radius;
     let Arena {
@@ -197,7 +213,7 @@ pub(super) fn starting_place(world: &World, arms: &[Arm], random: &mut Random) -
         let place = if number < TRIES[0] {
             [
                 x + random.between(-0.35, 0.35) * limit,
-                y - random.between(0.3, 0.9) * limit,
+                y - random.between(heights[0], heights[1]) * limit,
             ]
         } else {
             let [dx, dy] = random.in_disc(limit);
@@ -233,6 +249,7 @@ mod tests {
             max_balls: 1000,
             ball_radius: RADIUS,
             hub_radius: 0.0,
+            floor: None,
         };
         World::new(settings, arms)
     }
@@ -324,5 +341,27 @@ mod tests {
             per_step.push(born.count());
         }
         assert_eq!(per_step, [4, 4, 2, 0]);
+    }
+
+    #[test]
+    fn balls_also_appear_at_the_highest_rate() {
+        // 1920 steps per second for 960 balls.
+        let settings = WorldSettings {
+            max_speed: 2500.0,
+            ball_radius: 2.0,
+            ..world(&[]).settings().clone()
+        };
+        let mut world = World::new(settings, &[]);
+        assert_eq!(world.step_rate(), StepRate::Hz1920);
+        world.add_ball([X, Y], [0.0, 0.0]);
+        let mut births = Births::new(world.step_rate(), 100);
+        let mut random = Random::new(1);
+        (0..10).for_each(|_| births.plan(birth(0)));
+        let mut born = 0;
+        for tick in 1..=10 {
+            births.start_step();
+            born += std::iter::from_fn(|| births.next(tick, &world, &[], &mut random)).count();
+        }
+        assert_eq!(born, 5);
     }
 }

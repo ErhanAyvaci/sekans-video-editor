@@ -3,7 +3,10 @@ use std::ops::RangeInclusive;
 
 use serde::Serialize;
 
-use crate::{BladeMotion, Look, SCHEMA_VERSION, SpawnRule, SqueezeEffect, Timbre, limits};
+use crate::{
+    BladeMotion, BurstCondition, Look, PressDirection, SCHEMA_VERSION, SpawnRule, SqueezeEffect,
+    Timbre, limits,
+};
 
 /// Identifies one setting, for example to highlight it in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +18,7 @@ pub enum Field {
     BallMultiplier,
     InitialBalls,
     Goal,
+    BurstCondition,
     MaxBalls,
     SpawnRule,
     BallRadius,
@@ -24,6 +28,7 @@ pub enum Field {
     MinImpactSpeed,
     BallCooldown,
     BladeMotion,
+    PressDirection,
     BladeCount,
     BladeSpeed,
     BladeLength,
@@ -41,6 +46,9 @@ pub enum Field {
     Sound,
     Timbre,
     Volume,
+    HitVolume,
+    MilestoneVolume,
+    FinaleVolume,
 }
 
 /// What a field accepts. `Display` completes the sentence "“Hedef” ...".
@@ -58,7 +66,7 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 38] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -66,6 +74,7 @@ impl Field {
         Self::BallMultiplier,
         Self::InitialBalls,
         Self::Goal,
+        Self::BurstCondition,
         Self::MaxBalls,
         Self::SpawnRule,
         Self::BallRadius,
@@ -75,6 +84,7 @@ impl Field {
         Self::MinImpactSpeed,
         Self::BallCooldown,
         Self::BladeMotion,
+        Self::PressDirection,
         Self::BladeCount,
         Self::BladeSpeed,
         Self::BladeLength,
@@ -92,6 +102,9 @@ impl Field {
         Self::Sound,
         Self::Timbre,
         Self::Volume,
+        Self::HitVolume,
+        Self::MilestoneVolume,
+        Self::FinaleVolume,
     ];
 
     /// Place in the JSON text, for example `sound.volume`.
@@ -122,6 +135,11 @@ impl Field {
                 Count(limits::INITIAL_BALLS),
             ),
             Self::Goal => ("mode.ball_multiplier.goal", "Hedef", Count(limits::GOAL)),
+            Self::BurstCondition => (
+                "mode.ball_multiplier.burst_condition",
+                "Patlama",
+                Choice(json_names(&BurstCondition::ALL)),
+            ),
             Self::MaxBalls => (
                 "mode.ball_multiplier.max_balls",
                 "En fazla top",
@@ -167,6 +185,11 @@ impl Field {
                 "Kol hareketi",
                 Choice(json_names(&BladeMotion::ALL)),
             ),
+            Self::PressDirection => (
+                "mode.ball_multiplier.press_direction",
+                "Pres yönü",
+                Choice(json_names(&PressDirection::ALL)),
+            ),
             Self::BladeCount => (
                 "mode.ball_multiplier.blade_count",
                 "Kol sayısı",
@@ -211,7 +234,26 @@ impl Field {
             Self::TimeUp => ("texts.time_up", "Süre bitti yazısı", Text),
             Self::Sound => ("sound", "Ses", Group),
             Self::Timbre => ("sound.timbre", "Tını", Choice(json_names(&Timbre::ALL))),
-            Self::Volume => ("sound.volume", "Ses düzeyi", Number(limits::VOLUME, "")),
+            Self::Volume => (
+                "sound.volume",
+                "Genel ses düzeyi",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::HitVolume => (
+                "sound.hit_volume",
+                "Çarpma sesleri",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::MilestoneVolume => (
+                "sound.milestone_volume",
+                "Hedefe yaklaşma sesleri",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::FinaleVolume => (
+                "sound.finale_volume",
+                "Final sesi",
+                Number(limits::VOLUME, ""),
+            ),
         }
     }
 }

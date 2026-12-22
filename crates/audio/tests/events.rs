@@ -220,6 +220,7 @@ fn the_preview_sounds_exactly_like_the_video() {
         let config = SoundConfig {
             timbre,
             volume: 0.7,
+            ..SoundConfig::default()
         };
         let video = mix(&config, &Score::from_events(&events, duration)).unwrap();
         let live = play_live(&config, round());

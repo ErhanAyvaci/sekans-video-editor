@@ -39,6 +39,7 @@ const THICK: Motion = Motion::Turning {
 fn without_hub(settings: WorldSettings) -> WorldSettings {
     WorldSettings {
         hub_radius: 0.0,
+        floor: None,
         ..settings
     }
 }
@@ -143,7 +144,7 @@ fn press_with_1000_balls() {
 
 #[test]
 fn smallest_and_largest_balls() {
-    for (ball_radius, balls) in [(4.0, 30), (40.0, 10)] {
+    for (ball_radius, balls) in [(2.0, 30), (4.0, 30), (40.0, 10)] {
         let settings = WorldSettings {
             ball_radius,
             ..WILD

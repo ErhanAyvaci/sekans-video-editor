@@ -34,7 +34,10 @@ pub fn slot(config: &mut ProjectConfig, field: Field) -> Option<Slot<'_>> {
         | Field::Mode
         | Field::BallMultiplier
         | Field::Texts
-        | Field::Sound => return None,
+        | Field::Sound
+        // Not on the panel yet.
+        | Field::BurstCondition
+        | Field::PressDirection => return None,
         Field::Seed => Slot::Seed(&mut config.seed),
         Field::InitialBalls => Slot::Count(&mut ball.initial_balls),
         Field::Goal => Slot::Count(&mut ball.goal),
@@ -62,6 +65,9 @@ pub fn slot(config: &mut ProjectConfig, field: Field) -> Option<Slot<'_>> {
         Field::TimeUp => Slot::Text(&mut texts.time_up),
         Field::Timbre => Slot::Timbre(&mut config.sound.timbre),
         Field::Volume => Slot::Number(&mut config.sound.volume),
+        Field::HitVolume => Slot::Number(&mut config.sound.hit_volume),
+        Field::MilestoneVolume => Slot::Number(&mut config.sound.milestone_volume),
+        Field::FinaleVolume => Slot::Number(&mut config.sound.finale_volume),
     })
 }
 

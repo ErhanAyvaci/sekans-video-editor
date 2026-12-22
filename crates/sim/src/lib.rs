@@ -19,7 +19,7 @@ pub use event::{EventKind, SimEvent, TimedEvent};
 pub use mode::{GameMode, RunStatus};
 pub use physics::Arm;
 pub use simulation::Simulation;
-pub use snapshot::{Arena, Ball, Blades, Finale, Outcome, Snapshot};
+pub use snapshot::{Arena, Ball, Blades, Finale, Outcome, Press, Snapshot};
 pub use time::{
     FINALE_BURST_AT, FINALE_DURATION, FINALE_RESULT_AT, FRAMES_PER_SECOND, Speed, StepRate,
 };

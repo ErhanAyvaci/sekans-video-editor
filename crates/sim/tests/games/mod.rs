@@ -2,7 +2,7 @@
 //! Not every test file uses all of it.
 #![allow(dead_code)]
 
-use sekans_config::{BallMultiplierConfig, BladeMotion, GameConfig, ProjectConfig};
+use sekans_config::{BallMultiplierConfig, BladeMotion, GameConfig, PressDirection, ProjectConfig};
 use sekans_sim::{Arena, EventKind, Outcome, Simulation, Snapshot, TimedEvent};
 
 /// What is left of a game.
@@ -43,6 +43,22 @@ impl Record {
 pub fn game(config: &mut ProjectConfig) -> &mut BallMultiplierConfig {
     let GameConfig::BallMultiplier(game) = &mut config.mode;
     game
+}
+
+/// Every way in which the arms can move.
+pub const MOTIONS: [(BladeMotion, PressDirection); 5] = [
+    (BladeMotion::Spin, PressDirection::FromTop),
+    (BladeMotion::Opposed, PressDirection::FromTop),
+    (BladeMotion::Scissors, PressDirection::FromTop),
+    (BladeMotion::Press, PressDirection::FromTop),
+    (BladeMotion::Press, PressDirection::FromSides),
+];
+
+/// Chooses a motion with the size that the arms usually have there.
+pub fn set_motion(game: &mut BallMultiplierConfig, motion: (BladeMotion, PressDirection)) {
+    (game.blade_motion, game.press_direction) = motion;
+    game.blade_length = game.default_blade_length();
+    game.blade_thickness = game.default_blade_thickness();
 }
 
 /// Defaults with some changes.
@@ -109,7 +125,16 @@ fn check(now: &Snapshot, before: &Snapshot, game: &BallMultiplierConfig) {
     assert!(now.count >= before.count && now.count <= game.max_balls);
 
     let is_spin = game.blade_motion == BladeMotion::Spin;
-    let arms = if is_spin { game.blade_count } else { 2 };
+    let has_table =
+        game.blade_motion == BladeMotion::Press && game.press_direction == PressDirection::FromTop;
+    let arms = match game.blade_motion {
+        BladeMotion::Spin => game.blade_count,
+        _ if has_table => 1,
+        _ => 2,
+    };
+    let table = now.press.and_then(|press| press.table);
+    assert_eq!(table.is_some(), has_table);
+    assert_eq!(now.press.is_some(), game.blade_motion == BladeMotion::Press);
     assert_eq!(now.arms.len(), arms as usize);
     assert_eq!(now.blades.count, if is_spin { arms } else { 0 });
     let mut arm_way = 0f32;
@@ -133,26 +158,53 @@ fn check(now: &Snapshot, before: &Snapshot, game: &BallMultiplierConfig) {
         if now.hub_radius > 0.0 {
             assert!(distance >= now.hub_radius + radius - 0.02);
         }
+        if let Some(table) = table {
+            assert!(
+                place[1] <= table + 0.02,
+                "ball {ball} is in the table, {tick}"
+            );
+        }
         let Some(old) = before.balls.get(ball) else {
             continue;
         };
+        let scale = now.balls[ball].scale;
+        if old.scale == 0.0 || scale == 0.0 {
+            // Nobody sees where a crushed ball is. It comes back small, wherever there is room.
+            assert!(
+                old.scale > 0.0 || scale < 0.5,
+                "ball {ball} popped up, {tick}"
+            );
+            continue;
+        }
         // Squeezed balls may be pushed, but nobody is shot away.
         let way = (place[0] - old.center[0]).hypot(place[1] - old.center[1]);
         let longest = game.max_speed / 60.0 + 2.0 * arm_way + 3.0 * radius;
         assert!(
             way <= longest,
-            "ball {ball} jumped by {way} px before step {tick}, {longest} is allowed"
+            "ball {ball} jumped by {way} px before step {tick}, {longest} is allowed\n{old:?}\n{:?}",
+            now.balls[ball]
         );
     }
 }
 
 fn fold(digest: u64, snapshot: &Snapshot) -> u64 {
-    let balls = snapshot.balls.iter();
-    let arms = snapshot.arms.iter().flat_map(|arm| arm.ends);
+    let balls = snapshot.balls.iter().flat_map(|ball| {
+        let look = [ball.scale, ball.squash, ball.squash_direction, ball.glow];
+        ball.center.into_iter().chain(look)
+    });
+    let arms = snapshot.arms.iter().flat_map(|arm| {
+        let ends = arm.ends.into_iter().flatten();
+        ends.chain([arm.thickness])
+    });
+    let press = snapshot.press.map_or([-1.0; 2], |press| {
+        [press.closed, press.table.unwrap_or(-1.0)]
+    });
     balls
-        .flat_map(|ball| ball.center)
-        .chain(arms.flatten())
+        .chain(arms)
+        .chain(press)
+        .chain([snapshot.hub_radius])
         .map(|number| u64::from(number.to_bits()))
+        .chain(snapshot.balls.iter().map(|ball| u64::from(ball.generation)))
         .chain([snapshot.tick, u64::from(snapshot.count)])
         .fold(digest, |hash, bits| {
             (hash ^ bits).wrapping_mul(0x0100_0000_01b3)

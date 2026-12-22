@@ -16,12 +16,24 @@ fn main() {
         max_balls: 1000,
         ball_radius: 9.0,
         hub_radius: 36.0,
+        floor: None,
     };
-    // 0.55 of the circle is covered in both cases.
+    // The largest sizes at which so many balls are allowed.
     let many = WorldSettings {
         max_balls: 5000,
         ball_radius: 4.19,
         ..normal
+    };
+    let most = WorldSettings {
+        max_balls: 10_000,
+        ball_radius: 2.96,
+        ..normal
+    };
+    // Needs the highest step rate.
+    let tiny = WorldSettings {
+        ball_radius: 2.0,
+        max_speed: 2500.0,
+        ..most
     };
     let extreme = WorldSettings {
         gravity: 3000.0,
@@ -32,6 +44,8 @@ fn main() {
     println!("20 simulated seconds each; ms per video frame at 60 FPS");
     measure("1000 balls, defaults", normal, 6, 0.8);
     measure("5000 balls, defaults", many, 6, 0.8);
+    measure("10000 balls, defaults", most, 6, 0.8);
+    measure("10000 balls, smallest and fastest", tiny, 6, 0.8);
     measure("5000 balls, everything at its limit", extreme, 12, 5.0);
 }
 

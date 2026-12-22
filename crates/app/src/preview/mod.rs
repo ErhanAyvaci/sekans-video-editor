@@ -56,7 +56,7 @@ fn sample() -> Snapshot {
         ball_radius: 18.0,
         balls: (0..)
             .zip(centers)
-            .map(|(generation, center)| Ball { center, generation })
+            .map(|(generation, center)| Ball::new(center, generation))
             .collect(),
         blades: Blades {
             count: 6,

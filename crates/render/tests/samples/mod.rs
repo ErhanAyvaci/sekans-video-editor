@@ -144,9 +144,9 @@ fn balls(count: usize, radius: f32, arms: &[Arm]) -> Vec<Ball> {
     centers
         .into_iter()
         .enumerate()
-        .map(|(index, center)| Ball {
-            center,
-            generation: (index as f32 + 1.0).log2() as u32 + index as u32 % 3,
+        .map(|(index, center)| {
+            let generation = (index as f32 + 1.0).log2() as u32 + index as u32 % 3;
+            Ball::new(center, generation)
         })
         .collect()
 }

@@ -73,16 +73,16 @@ impl fmt::Display for ConfigError {
             Self::NewerSchema { found } => write!(
                 f,
                 "Bu ayarlar Sekans'ın daha yeni bir sürümüyle kaydedilmiş (ayar biçimi {found}, \
-                 desteklenen {SCHEMA_VERSION}). Uygulamayı güncelleyin."
+                 desteklenen {SCHEMA_VERSION}). Uygulamayı güncelle."
             ),
             Self::UnknownField { path, .. } => write!(
                 f,
-                "“{}” adında bir ayar yok. Yazımını kontrol edin.",
+                "“{}” adında bir ayar yok. Yazımını kontrol et.",
                 shorten(path)
             ),
             Self::DuplicateField { line, column, .. } => write!(
                 f,
-                "Aynı ayar iki kez yazılmış (ikincisi satır {line}, sütun {column}). Birini silin."
+                "Aynı ayar iki kez yazılmış (ikincisi satır {line}, sütun {column}). Birini sil."
             ),
             Self::WrongType { error, .. } => error.fmt(f),
             Self::Invalid(errors) => {
@@ -216,8 +216,8 @@ fn shorten(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
-        BallMultiplierConfig, BladeMotion, GameConfig, Look, SoundConfig, SpawnRule, TextConfig,
-        Timbre, limits,
+        BallMultiplierConfig, BladeMotion, BurstCondition, GameConfig, Look, PressDirection,
+        SoundConfig, SpawnRule, SqueezeEffect, TextConfig, Timbre, limits,
     };
 
     fn error(text: &str) -> ConfigError {
@@ -256,6 +256,7 @@ mod tests {
             mode: GameConfig::BallMultiplier(BallMultiplierConfig {
                 initial_balls: 3,
                 goal: 2500,
+                burst_condition: BurstCondition::GoalReached,
                 max_balls: 4000,
                 spawn_rule: SpawnRule::DoubleTotal,
                 ball_radius: 4.3,
@@ -265,11 +266,13 @@ mod tests {
                 min_impact_speed: 0.1,
                 ball_cooldown: 0.07,
                 blade_motion: BladeMotion::Scissors,
+                press_direction: PressDirection::FromSides,
                 blade_count: 0,
                 blade_speed: -2.7,
                 blade_length: 123.4,
                 blade_thickness: 33.3,
                 squeeze_duration: 3.3,
+                squeeze_effect: SqueezeEffect::Swell,
                 time_limit: 61.7,
             }),
             look: Look::Normal,
@@ -283,6 +286,9 @@ mod tests {
             sound: SoundConfig {
                 timbre: Timbre::Kalimba,
                 volume: 0.35,
+                hit_volume: 0.25,
+                milestone_volume: 0.5,
+                finale_volume: 0.75,
             },
         };
         // Proves that no setting was left at its default.
@@ -309,23 +315,31 @@ mod tests {
                 ..Default::default()
             });
         }
-        for blade_motion in BladeMotion::ALL {
+        let round_trip_game = |change: &dyn Fn(&mut BallMultiplierConfig)| {
+            let mut game = BallMultiplierConfig {
+                blade_length: 300.0,
+                ..Default::default()
+            };
+            change(&mut game);
             round_trip(&ProjectConfig {
-                mode: GameConfig::BallMultiplier(BallMultiplierConfig {
-                    blade_motion,
-                    ..Default::default()
-                }),
+                mode: GameConfig::BallMultiplier(game),
                 ..Default::default()
             });
+        };
+        for blade_motion in BladeMotion::ALL {
+            round_trip_game(&|game| game.blade_motion = blade_motion);
+        }
+        for direction in PressDirection::ALL {
+            round_trip_game(&|game| game.press_direction = direction);
+        }
+        for effect in SqueezeEffect::ALL {
+            round_trip_game(&|game| game.squeeze_effect = effect);
+        }
+        for condition in BurstCondition::ALL {
+            round_trip_game(&|game| game.burst_condition = condition);
         }
         for spawn_rule in SpawnRule::ALL {
-            round_trip(&ProjectConfig {
-                mode: GameConfig::BallMultiplier(BallMultiplierConfig {
-                    spawn_rule,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
+            round_trip_game(&|game| game.spawn_rule = spawn_rule);
         }
     }
 
@@ -348,7 +362,10 @@ mod tests {
         assert_eq!(config.look, Look::Neon);
         let GameConfig::BallMultiplier(ball) = config.mode;
         assert_eq!(ball.blade_motion, BladeMotion::Spin);
-        assert_eq!((ball.blade_length, ball.squeeze_duration), (280.0, 2.0));
+        assert_eq!((ball.blade_length, ball.squeeze_duration), (360.0, 2.0));
+        assert_eq!(ball.squeeze_effect, SqueezeEffect::Squash);
+        assert_eq!(ball.press_direction, PressDirection::FromTop);
+        assert_eq!(ball.burst_condition, BurstCondition::CircleFull);
 
         let config = ProjectConfig::from_json(
             r#"{"schema_version": 1, "mode": {"ball_multiplier": {"goal": 500}}, "texts": {}}"#,
@@ -361,6 +378,38 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(config, Ok(expected));
+    }
+
+    #[test]
+    fn a_config_of_the_version_before_opens() {
+        // Everything that the first version wrote, with the numbers that a user chose.
+        let old = r#"{
+            "schema_version": 1, "app_version": "0.1.0", "seed": 7,
+            "mode": {"ball_multiplier": {
+                "initial_balls": 2, "goal": 900, "max_balls": 1000, "spawn_rule": "plus_two",
+                "ball_radius": 9.0, "gravity": 900.0, "bounce": 0.9, "max_speed": 1600.0,
+                "min_impact_speed": 80.0, "ball_cooldown": 0.25, "blade_motion": "scissors",
+                "blade_count": 6, "blade_speed": 0.8, "blade_length": 280.0,
+                "blade_thickness": 16.0, "squeeze_duration": 3.0, "time_limit": 45.0
+            }},
+            "look": "neon",
+            "texts": {"title": "a", "subtitle": "b", "counter_label": "c", "goal_reached": "d",
+                "time_up": "e"},
+            "sound": {"timbre": "glass", "volume": 0.4}
+        }"#;
+        let config = ProjectConfig::from_json(old).unwrap();
+        let expected = SoundConfig {
+            timbre: Timbre::Glass,
+            volume: 0.4,
+            hit_volume: 1.0,
+            milestone_volume: 1.0,
+            finale_volume: 1.0,
+        };
+        assert_eq!(config.sound, expected);
+        let GameConfig::BallMultiplier(game) = config.mode;
+        assert_eq!((game.goal, game.blade_length), (900, 280.0));
+        assert_eq!(game.burst_condition, BurstCondition::CircleFull);
+        assert_eq!(game.squeeze_effect, SqueezeEffect::Squash);
     }
 
     #[test]
@@ -428,7 +477,7 @@ mod tests {
                 &ball_error(&format!("\"goal\": {value}")),
                 Field::Goal,
                 &format!(
-                    "“Hedef” 10 ile 5000 arasında bir tam sayı olmalı; girilen değer: {value}."
+                    "“Hedef” 10 ile 22000 arasında bir tam sayı olmalı; girilen değer: {value}."
                 ),
             );
         }
@@ -481,7 +530,7 @@ mod tests {
                 &ball_error(&format!("\"blade_motion\": {value}")),
                 Field::BladeMotion,
                 &format!(
-                    "“Kol hareketi” şunlardan biri olmalı: spin, scissors, press; \
+                    "“Kol hareketi” şunlardan biri olmalı: spin, opposed, scissors, press; \
                      girilen değer: {value}."
                 ),
             );
@@ -539,7 +588,7 @@ mod tests {
             );
             assert_eq!(
                 error.to_string(),
-                format!("“{name}” adında bir ayar yok. Yazımını kontrol edin.")
+                format!("“{name}” adında bir ayar yok. Yazımını kontrol et.")
             );
             assert!(error.detail().unwrap().contains("unknown field"));
         }

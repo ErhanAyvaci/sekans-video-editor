@@ -26,6 +26,8 @@ pub(super) struct Held {
     pub center: [f32; 2],
     /// Where the arms meet on it.
     pub middle: [f32; 2],
+    /// Angle of the direction in which they press it.
+    pub pressing: f32,
     /// Meeting of the arms that caught it, and its place there.
     pub meeting: u32,
     pub along: f32,
@@ -33,6 +35,8 @@ pub(super) struct Held {
     pub is_early: bool,
     /// Shows it as a balloon instead of pressing it flat.
     pub swells: bool,
+    /// Step in which the balloon burst, if it had to do so before there was room for the balls.
+    pub burst: Option<u64>,
 }
 
 impl Effect {
@@ -40,6 +44,8 @@ impl Effect {
     pub const SWELLING: f32 = 0.35;
     /// Size of a full balloon.
     const SWOLLEN: f32 = 1.8;
+    /// Seconds until nothing is left of a balloon that bursts.
+    pub const BURSTING: f32 = 0.08;
     /// Seconds in which a ball becomes flat that has no arm next to it.
     const FLATTENING: f32 = 0.15;
 
@@ -87,13 +93,21 @@ impl Effect {
                 // Once the arms have met, the ball is gone until it comes out again.
                 let width = mouth.map_or(0.0, |mouth| mouth.width(held.along));
                 let closed = 1.0 - (width / (2.0 * radius)).clamp(0.0, 1.0);
-                ball.center = [0, 1].map(|axis| {
-                    held.center[axis] + (held.middle[axis] - held.center[axis]) * closed
+                // The arms have moved on since they caught it.
+                let center = mouth.map_or(held.middle, |mouth| {
+                    let half_width = radius.min(width.max(0.0) / 2.0);
+                    mouth.keep_between(held.center, held.along, half_width)
                 });
+                ball.center =
+                    [0, 1].map(|axis| center[axis] + (held.middle[axis] - center[axis]) * closed);
                 if held.swells {
                     let done = smooth(age / Self::SWELLING);
                     ball.scale = 1.0 + (Self::SWOLLEN - 1.0) * done;
                     ball.glow = done;
+                    if let Some(burst) = held.burst {
+                        ball.scale *=
+                            1.0 - (self::age(burst, tick, rate) / Self::BURSTING).min(1.0);
+                    }
                 } else {
                     let flat = if held.is_early {
                         closed.max((age / Self::FLATTENING).min(1.0))
@@ -102,7 +116,7 @@ impl Effect {
                     };
                     ball.scale = if flat < 1.0 { 1.0 } else { 0.0 };
                     ball.squash = flat;
-                    ball.squash_direction = Mouth::ACROSS;
+                    ball.squash_direction = held.pressing;
                     ball.glow = smooth(1.5 * flat);
                 }
             }

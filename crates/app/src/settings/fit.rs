@@ -77,7 +77,7 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
             &|ball| ball.initial_balls = initial,
         );
     }
-    let longest = limits::longest_blade(ball.blade_motion, ball.ball_radius);
+    let longest = ball.longest_blade();
     let no_blades = ball.blade_motion == BladeMotion::Spin && ball.blade_count == 0;
     if ball.blade_length > longest && !no_blades {
         let longest = longest.floor();

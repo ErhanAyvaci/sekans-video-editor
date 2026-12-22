@@ -9,6 +9,7 @@ use sekans_sim::{Arena, StepRate};
 
 const CIRCLE_ONLY: WorldSettings = WorldSettings {
     hub_radius: 0.0,
+    floor: None,
     ..NORMAL
 };
 const WEIGHTLESS: WorldSettings = WorldSettings {
@@ -85,6 +86,8 @@ fn the_step_rate_is_the_slowest_that_is_fine_enough() {
     assert_eq!(rate(1600.0, 9.0), StepRate::Hz240);
     assert_eq!(rate(2500.0, 9.0), StepRate::Hz480);
     assert_eq!(rate(2500.0, 4.0), StepRate::Hz960);
+    assert_eq!(rate(1600.0, 2.0), StepRate::Hz1920);
+    assert_eq!(rate(2500.0, 2.0), StepRate::Hz1920);
 }
 
 #[test]
@@ -374,4 +377,78 @@ fn balls_bounce_off_the_hub() {
     step_until_impact(&mut scene);
     assert_eq!(scene.world.impacts()[0].obstacle, Obstacle::Hub);
     assert!(scene.world.velocity(0)[1] < -400.0);
+}
+
+#[test]
+fn balls_lie_on_the_floor() {
+    let floor = Y + 300.0;
+    let settings = WorldSettings {
+        floor: Some(floor),
+        hub_radius: 0.0,
+        ..NORMAL
+    };
+    let mut scene = Scene::new(settings.clone(), NO_ARMS);
+    scene.world.add_ball([X, Y], [0.0, 0.0]);
+    step_until_impact(&mut scene);
+    assert_eq!(scene.world.impacts()[0].obstacle, Obstacle::Floor);
+    assert!(scene.world.velocity(0)[1] < -400.0);
+    // Below the floor there is no room, not even for a new ball.
+    scene.world.add_ball([X + 50.0, Y + 390.0], [0.0, 0.0]);
+    assert!(scene.world.center(1)[1] <= floor - settings.ball_radius);
+    // A crowd fills the corners between floor and circle.
+    for number in 0..200u8 {
+        let x = X + 2.0 * f32::from(number) - 200.0;
+        scene.world.add_ball([x, Y + 100.0], [600.0, 600.0]);
+    }
+    for _ in 0..20 * scene.world.step_rate().hz() {
+        scene.step();
+        for ball in 0..scene.world.len() {
+            let place = scene.world.center(ball);
+            assert!(place[1] <= floor - settings.ball_radius + 0.01, "{place:?}");
+            let limit = 400.0 - settings.ball_radius + 0.01;
+            assert!(distance(place, [X, Y]) <= limit, "{place:?}");
+        }
+    }
+    // Everything has come to rest.
+    let fastest = (0..scene.world.len())
+        .map(|ball| speed(&scene.world, ball))
+        .fold(0.0, f32::max);
+    assert!(fastest < 20.0, "{fastest} px/s");
+}
+
+#[test]
+fn a_plate_that_comes_down_does_not_shoot_balls_away() {
+    let settings = WorldSettings {
+        floor: Some(Y + 300.0),
+        hub_radius: 0.0,
+        ..NORMAL
+    };
+    // Down to 10 px above the floor, less than a ball needs, within half a second.
+    let plate = |time: f32| {
+        let bottom = (Y + 100.0 + 400.0 * time).min(Y + 290.0);
+        [Arm {
+            ends: [[X - 200.0, bottom - 20.0], [X + 200.0, bottom - 20.0]],
+            thickness: 40.0,
+        }]
+    };
+    let mut world = World::new(settings.clone(), &plate(0.0));
+    for number in 0..20u8 {
+        world.add_ball(
+            [X - 190.0 + 20.0 * f32::from(number), Y + 285.0],
+            [0.0, 0.0],
+        );
+    }
+    let dt = world.step_rate().dt();
+    for tick in 1..=world.step_rate().hz() {
+        let before: Vec<_> = (0..world.len()).map(|ball| world.center(ball)).collect();
+        world.step(&plate(tick as f32 * dt));
+        for (ball, &start) in before.iter().enumerate() {
+            let [_, y] = world.center(ball);
+            assert!(y > Y + 200.0 && y <= Y + 291.01, "{y}");
+            // Its own speed, the plate, and a part of its radius to come out of others.
+            let longest = (settings.max_speed + 400.0) * dt + 0.5 * settings.ball_radius;
+            let way = distance(world.center(ball), start);
+            assert!(way <= longest, "{way} px in one step");
+        }
+    }
 }

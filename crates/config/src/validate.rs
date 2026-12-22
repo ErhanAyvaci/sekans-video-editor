@@ -57,7 +57,14 @@ impl ProjectConfig {
                 errors.push(FieldError::value(field, format!("{length} karakter")));
             }
         }
-        check_number(Field::Volume, self.sound.volume, &mut errors);
+        for (field, value) in [
+            (Field::Volume, self.sound.volume),
+            (Field::HitVolume, self.sound.hit_volume),
+            (Field::MilestoneVolume, self.sound.milestone_volume),
+            (Field::FinaleVolume, self.sound.finale_volume),
+        ] {
+            check_number(field, value, &mut errors);
+        }
 
         if errors.is_empty() {
             Ok(())
@@ -134,6 +141,7 @@ impl BallMultiplierConfig {
             self.check_capacity(errors);
             self.check_blade_length(errors);
         }
+        self.check_blade_thickness(errors);
     }
 
     /// Whether the chosen blade motion reads this setting.
@@ -147,7 +155,7 @@ impl BallMultiplierConfig {
 
     /// Both counts have the same cause and cure, so they share one message.
     fn check_capacity(&self, errors: &mut Vec<FieldError>) {
-        let capacity = limits::ball_capacity(self.ball_radius);
+        let capacity = self.ball_capacity();
         let (goal, max) = (self.goal, self.max_balls);
         let (field, counts, cure) = match (max > capacity, goal > capacity) {
             (false, false) => return,
@@ -167,32 +175,66 @@ impl BallMultiplierConfig {
             field,
             message: format!(
                 "{counts} çembere sığmıyor: “Top yarıçapı” {} px iken en fazla {capacity} top \
-                 sığar. Top yarıçapını küçültün veya {cure} azaltın.",
+                 sığar. Top yarıçapını küçült veya {cure} azalt.",
                 turkish(self.ball_radius)
             ),
         });
     }
 
     fn check_blade_length(&self, errors: &mut Vec<FieldError>) {
-        let no_blades = self.blade_motion == BladeMotion::Spin && self.blade_count == 0;
-        let longest = limits::longest_blade(self.blade_motion, self.ball_radius);
+        let no_blades = self.has_no_blades();
+        let longest = self.longest_blade();
         if no_blades
             || !limits::BLADE_LENGTH.contains(&self.blade_length)
             || self.blade_length <= longest
         {
             return;
         }
-        errors.push(FieldError {
-            field: Field::BladeLength,
-            message: format!(
-                "“Kol uzunluğu” ({} px) fazla: kolun ucu ile çember arasından top geçemez, toplar \
-                 sıkışır. “Top yarıçapı” {} px iken en fazla {} px olabilir. Kolu kısaltın veya \
-                 top yarıçapını küçültün.",
-                turkish(self.blade_length),
+        let length = turkish(self.blade_length);
+        // Then smaller balls would not help.
+        let sweeps_too_much =
+            self.blade_motion == BladeMotion::Opposed && self.blade_length <= self.longest_reach();
+        let message = if sweeps_too_much {
+            format!(
+                "“Kol uzunluğu” ({length} px) fazla: karşılıklı kollar her buluşmada topların \
+                 çoğunu arada bırakır, çember boş görünür. En fazla {} px olabilir. Kolu kısalt.",
+                longest.floor()
+            )
+        } else {
+            format!(
+                "“Kol uzunluğu” ({length} px) fazla: kolun ucu ile çember arasından top geçemez, \
+                 toplar sıkışır. “Top yarıçapı” {} px iken en fazla {} px olabilir. Kolu kısalt \
+                 veya top yarıçapını küçült.",
                 turkish(self.ball_radius),
                 longest.floor()
+            )
+        };
+        errors.push(FieldError {
+            field: Field::BladeLength,
+            message,
+        });
+    }
+
+    fn check_blade_thickness(&self, errors: &mut Vec<FieldError>) {
+        let thickest = self.thickest_blade();
+        if self.has_no_blades()
+            || !limits::BLADE_THICKNESS.contains(&self.blade_thickness)
+            || self.blade_thickness <= thickest
+        {
+            return;
+        }
+        errors.push(FieldError {
+            field: Field::BladeThickness,
+            message: format!(
+                "“Kol kalınlığı” ({} px) fazla: yalnızca Pres'te {thickest} px üstüne çıkabilir. \
+                 Kolu incelt.",
+                turkish(self.blade_thickness)
             ),
         });
+    }
+
+    fn has_no_blades(&self) -> bool {
+        self.blade_motion == BladeMotion::Spin && self.blade_count == 0
     }
 }
 
@@ -208,6 +250,7 @@ fn check_number(field: Field, value: f32, errors: &mut Vec<FieldError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PressDirection;
 
     fn ball(config: &mut ProjectConfig) -> &mut BallMultiplierConfig {
         let GameConfig::BallMultiplier(ball) = &mut config.mode;
@@ -227,8 +270,8 @@ mod tests {
         // Field, access, default, smallest and largest value of PLAN.md 4.4.
         let table: [(Field, Slot, u32, u32, u32); 4] = [
             (Field::InitialBalls, |b| &mut b.initial_balls, 1, 1, 50),
-            (Field::Goal, |b| &mut b.goal, 1000, 10, 5000),
-            (Field::MaxBalls, |b| &mut b.max_balls, 1000, 10, 5000),
+            (Field::Goal, |b| &mut b.goal, 1000, 10, 22000),
+            (Field::MaxBalls, |b| &mut b.max_balls, 1000, 10, 22000),
             (Field::BladeCount, |b| &mut b.blade_count, 6, 0, 12),
         ];
         for (field, slot, default, min, max) in table {
@@ -237,7 +280,7 @@ mod tests {
                 errors(|config| {
                     let ball = ball(config);
                     // Keeps the rules between fields out of this test.
-                    ball.ball_radius = 4.0;
+                    ball.ball_radius = 2.0;
                     match field {
                         Field::Goal => ball.max_balls = value,
                         Field::MaxBalls => ball.goal = value,
@@ -268,19 +311,22 @@ mod tests {
         type Slot = fn(&mut ProjectConfig) -> &mut f32;
         // Field, access, default, smallest and largest value of PLAN.md 4.4, range in the message.
         #[rustfmt::skip]
-        let table: [(Field, Slot, f32, f32, f32, &str); 12] = [
-            (Field::BallRadius, |c| &mut ball(c).ball_radius, 9.0, 4.0, 40.0, "4 ile 40 px"),
+        let table: [(Field, Slot, f32, f32, f32, &str); 15] = [
+            (Field::BallRadius, |c| &mut ball(c).ball_radius, 9.0, 2.0, 40.0, "2 ile 40 px"),
             (Field::Gravity, |c| &mut ball(c).gravity, 900.0, 0.0, 3000.0, "0 ile 3000 px/s²"),
             (Field::Bounce, |c| &mut ball(c).bounce, 0.9, 0.0, 1.0, "0 ile 1"),
             (Field::MaxSpeed, |c| &mut ball(c).max_speed, 1600.0, 200.0, 2500.0, "200 ile 2500 px/s"),
             (Field::MinImpactSpeed, |c| &mut ball(c).min_impact_speed, 80.0, 0.0, 500.0, "0 ile 500 px/s"),
             (Field::BallCooldown, |c| &mut ball(c).ball_cooldown, 0.25, 0.05, 2.0, "0,05 ile 2 saniye"),
             (Field::BladeSpeed, |c| &mut ball(c).blade_speed, 0.8, -5.0, 5.0, "-5 ile 5 rad/s"),
-            (Field::BladeLength, |c| &mut ball(c).blade_length, 280.0, 60.0, 600.0, "60 ile 600 px"),
-            (Field::BladeThickness, |c| &mut ball(c).blade_thickness, 16.0, 6.0, 40.0, "6 ile 40 px"),
+            (Field::BladeLength, |c| &mut ball(c).blade_length, 360.0, 60.0, 742.0, "60 ile 742 px"),
+            (Field::BladeThickness, |c| &mut ball(c).blade_thickness, 16.0, 6.0, 60.0, "6 ile 60 px"),
             (Field::SqueezeDuration, |c| &mut ball(c).squeeze_duration, 2.0, 1.0, 10.0, "1 ile 10 saniye"),
             (Field::TimeLimit, |c| &mut ball(c).time_limit, 45.0, 5.0, 180.0, "5 ile 180 saniye"),
             (Field::Volume, |c| &mut c.sound.volume, 1.0, 0.0, 1.0, "0 ile 1"),
+            (Field::HitVolume, |c| &mut c.sound.hit_volume, 1.0, 0.0, 1.0, "0 ile 1"),
+            (Field::MilestoneVolume, |c| &mut c.sound.milestone_volume, 1.0, 0.0, 1.0, "0 ile 1"),
+            (Field::FinaleVolume, |c| &mut c.sound.finale_volume, 1.0, 0.0, 1.0, "0 ile 1"),
         ];
         for (field, slot, default, min, max, range) in table {
             assert_eq!(*slot(&mut ProjectConfig::default()), default);
@@ -289,8 +335,21 @@ mod tests {
                     // Keeps the rules between fields out of this test.
                     let ball = ball(config);
                     (ball.goal, ball.max_balls) = (50, 50);
-                    if matches!(field, Field::BladeLength | Field::SqueezeDuration) {
-                        ball.blade_motion = BladeMotion::Press;
+                    match field {
+                        // Only the tiniest balls pass the longest blades.
+                        Field::BladeLength => {
+                            ball.blade_motion = BladeMotion::Press;
+                            ball.press_direction = PressDirection::FromSides;
+                            ball.ball_radius = 2.0;
+                        }
+                        Field::SqueezeDuration | Field::BladeThickness => {
+                            ball.blade_motion = BladeMotion::Press;
+                        }
+                        Field::BallRadius => ball.blade_length = 300.0,
+                        _ => {}
+                    }
+                    if ball.blade_motion == BladeMotion::Press && field != Field::BladeLength {
+                        ball.blade_length = 400.0;
                     }
                     *slot(config) = value;
                 })
@@ -376,20 +435,21 @@ mod tests {
             errors(|config| {
                 let ball = ball(config);
                 (ball.ball_radius, ball.goal, ball.max_balls) = (ball_radius, goal, max);
+                ball.blade_length = 300.0;
             })
         };
         for (ball_radius, capacity) in [(9.0, 1086), (18.0, 271), (40.0, 55)] {
             assert_eq!(with(ball_radius, capacity, capacity), []);
             assert_eq!(with(ball_radius, capacity, capacity + 1).len(), 1);
         }
-        assert_eq!(with(4.0, 5000, 5000), []);
+        assert_eq!(with(2.0, 22_000, 22_000), []);
 
         assert_eq!(
             with(12.5, 500, 900),
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (900) çembere sığmıyor: “Top yarıçapı” 12,5 px iken en \
-                          fazla 563 top sığar. Top yarıçapını küçültün veya bu sayıyı azaltın."
+                          fazla 563 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
                     .to_owned(),
             }]
         );
@@ -399,8 +459,8 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (1000) ve “Hedef” (800) çembere sığmıyor: “Top yarıçapı” \
-                          18 px iken en fazla 271 top sığar. Top yarıçapını küçültün veya bu \
-                          sayıları azaltın."
+                          18 px iken en fazla 271 top sığar. Top yarıçapını küçült veya bu \
+                          sayıları azalt."
                     .to_owned(),
             }]
         );
@@ -442,13 +502,63 @@ mod tests {
             assert_eq!(
                 with(motion, 380.5, 9.0)[0].message,
                 "“Kol uzunluğu” (380,5 px) fazla: kolun ucu ile çember arasından top geçemez, \
-                 toplar sıkışır. “Top yarıçapı” 9 px iken en fazla 378 px olabilir. Kolu kısaltın \
-                 veya top yarıçapını küçültün."
+                 toplar sıkışır. “Top yarıçapı” 9 px iken en fazla 378 px olabilir. Kolu kısalt \
+                 veya top yarıçapını küçült."
             );
             // Outside the range only the range is reported.
-            assert_eq!(with(motion, 601.0, 9.0).len(), 1);
+            assert_eq!(with(motion, 743.0, 9.0).len(), 1);
         }
-        assert_eq!(with(BladeMotion::Press, 600.0, 40.0), []);
+        // The plate of a press meets the table, where the circle is narrow.
+        assert_eq!(with(BladeMotion::Press, 485.0, 9.0), []);
+        let errors = with(BladeMotion::Press, 487.0, 9.0);
+        assert!(errors[0].message.contains("en fazla 485 px"), "{errors:?}");
+    }
+
+    #[test]
+    fn long_opposed_blades_are_refused_for_their_own_reason() {
+        let with = |blade_length| {
+            errors(|config| {
+                ball(config).blade_motion = BladeMotion::Opposed;
+                ball(config).blade_length = blade_length;
+            })
+        };
+        assert_eq!(with(320.0), []);
+        assert_eq!(
+            with(340.0),
+            [FieldError {
+                field: Field::BladeLength,
+                message: "“Kol uzunluğu” (340 px) fazla: karşılıklı kollar her buluşmada topların \
+                          çoğunu arada bırakır, çember boş görünür. En fazla 320 px olabilir. \
+                          Kolu kısalt."
+                    .to_owned(),
+            }]
+        );
+        // Smaller balls matter as well where not even the tip has room.
+        assert!(with(390.0)[0].message.contains("top yarıçapını küçült"));
+    }
+
+    #[test]
+    fn only_a_press_may_have_thick_blades() {
+        let with = |motion, blade_thickness| {
+            errors(|config| {
+                let ball = ball(config);
+                (ball.blade_motion, ball.blade_thickness) = (motion, blade_thickness);
+                ball.blade_length = 300.0;
+            })
+        };
+        for motion in BladeMotion::ALL {
+            assert_eq!(with(motion, 40.0), []);
+        }
+        assert_eq!(with(BladeMotion::Press, 60.0), []);
+        assert_eq!(
+            with(BladeMotion::Spin, 44.5),
+            [FieldError {
+                field: Field::BladeThickness,
+                message: "“Kol kalınlığı” (44,5 px) fazla: yalnızca Pres'te 40 px üstüne \
+                          çıkabilir. Kolu incelt."
+                    .to_owned(),
+            }]
+        );
     }
 
     #[test]
@@ -467,6 +577,7 @@ mod tests {
                 let ball = ball(config);
                 ball.blade_motion = motion;
                 (ball.blade_count, ball.blade_speed) = (count, speed);
+                ball.blade_length = 300.0;
                 ball.squeeze_duration = duration;
             })
             .iter()
@@ -478,7 +589,11 @@ mod tests {
             all_wrong(BladeMotion::Spin),
             [Field::BladeCount, Field::BladeSpeed]
         );
-        for motion in [BladeMotion::Scissors, BladeMotion::Press] {
+        for motion in [
+            BladeMotion::Opposed,
+            BladeMotion::Scissors,
+            BladeMotion::Press,
+        ] {
             assert_eq!(all_wrong(motion), [Field::SqueezeDuration]);
             assert_eq!(with(motion, 13, 9.0, 2.0), []);
             assert_eq!(with(motion, 6, f32::NAN, 2.0), [Field::BladeSpeed]);

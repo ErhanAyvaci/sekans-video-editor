@@ -3,14 +3,20 @@
 
 use std::time::{Duration, Instant};
 
-use sekans_config::{BladeMotion, GameConfig, ProjectConfig, SpawnRule};
+use sekans_config::{BladeMotion, GameConfig, PressDirection, ProjectConfig, SpawnRule};
 use sekans_sim::{EventKind, RunStatus, Simulation};
 
 fn main() {
     println!(
-        "motion    rule         seed  balls  second  events  frame ms: mean    99%  longest  last second"
+        "motion     rule         seed  balls  second  events  frame ms: mean    99%  longest  last second"
     );
-    for motion in BladeMotion::ALL {
+    for (motion, direction, name) in [
+        (BladeMotion::Spin, PressDirection::FromTop, "Spin"),
+        (BladeMotion::Opposed, PressDirection::FromTop, "Opposed"),
+        (BladeMotion::Scissors, PressDirection::FromTop, "Scissors"),
+        (BladeMotion::Press, PressDirection::FromTop, "Top press"),
+        (BladeMotion::Press, PressDirection::FromSides, "Side press"),
+    ] {
         for rule in SpawnRule::ALL {
             for seed in 1..=5 {
                 let mut config = ProjectConfig {
@@ -18,9 +24,11 @@ fn main() {
                     ..ProjectConfig::default()
                 };
                 let GameConfig::BallMultiplier(game) = &mut config.mode;
-                game.blade_motion = motion;
+                (game.blade_motion, game.press_direction) = (motion, direction);
+                game.blade_length = game.default_blade_length();
+                game.blade_thickness = game.default_blade_thickness();
                 game.spawn_rule = rule;
-                play(&config, &format!("{motion:?}"), &format!("{rule:?}"));
+                play(&config, name, &format!("{rule:?}"));
             }
         }
     }
@@ -48,7 +56,7 @@ fn play(config: &ProjectConfig, motion: &str, rule: &str) {
     frames.sort();
     let ms = |time: Duration| time.as_secs_f64() * 1000.0;
     println!(
-        "{motion:<9} {rule:<12} {:>4} {:>6} {:>7.1} {:>7} {:>15.2} {:>6.2} {:>8.2} {:>12.2}",
+        "{motion:<10} {rule:<12} {:>4} {:>6} {:>7.1} {:>7} {:>15.2} {:>6.2} {:>8.2} {:>12.2}",
         config.seed,
         finale.event.count,
         finale.video_time,

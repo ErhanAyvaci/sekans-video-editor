@@ -21,13 +21,18 @@ pub(super) enum Shape {
         half_angle: [f32; 2],
         length: f32,
     },
-    /// Both arms are upright.
+    /// Both arms are parallel.
     Parallel {
-        /// Vertical place of their middle.
+        /// Direction from the first to the second arm, and along both.
+        across: [f32; 2],
+        lengthwise: [f32; 2],
+        /// Place of their middle, lengthwise from the center of the circle.
         middle: f32,
         half_length: f32,
-        /// Horizontal distance of each from the center of the circle.
-        offset: f32,
+        /// Place of each arm across, from the center of the circle.
+        lines: [f32; 2],
+        /// Where they press the balls, on the same scale.
+        meeting: f32,
     },
 }
 
@@ -43,8 +48,14 @@ pub(super) struct Spot {
 }
 
 impl Mouth {
-    /// Direction in which the arms press. They always meet on a vertical line.
-    pub const ACROSS: f32 = 0.0;
+    /// Angle of the direction in which the arms press.
+    pub fn pressing(&self) -> f32 {
+        match self.shape {
+            // They meet on a vertical line.
+            Shape::Hinged { .. } => 0.0,
+            Shape::Parallel { across, .. } => across[1].atan2(across[0]),
+        }
+    }
 
     /// `None` outside of the mouth. It goes on beyond the ends of the arms, up to the circle.
     pub fn locate(&self, place: [f32; 2]) -> Option<Spot> {
@@ -60,15 +71,17 @@ impl Mouth {
                 (is_inside.then_some(along)?, along > length)
             }
             Shape::Parallel {
+                across,
+                lengthwise,
                 middle,
                 half_length,
-                offset,
+                lines,
+                ..
             } => {
-                let along = place[1] - middle;
-                (
-                    (x.abs() <= offset).then_some(along)?,
-                    along.abs() > half_length,
-                )
+                let along = lengthwise[0] * x + lengthwise[1] * y - middle;
+                let line = across[0] * x + across[1] * y;
+                let is_inside = lines[0] <= line && line <= lines[1];
+                (is_inside.then_some(along)?, along.abs() > half_length)
             }
         };
         Some(Spot {
@@ -78,17 +91,23 @@ impl Mouth {
         })
     }
 
+    /// Whether the arms are still more than a right angle away from the meeting. Balls that are
+    /// caught so early would be gone for too long.
+    pub fn is_wide(&self) -> bool {
+        matches!(self.shape, Shape::Hinged { half_angle, .. } if half_angle[1] < 0.0)
+    }
+
     pub fn width(&self, along: f32) -> f32 {
         let between_lines = match self.shape {
             // Beyond a right angle the arms are no longer in the way.
             Shape::Hinged { half_angle, .. } if half_angle[1] < 0.0 => 2.0 * along,
             Shape::Hinged { half_angle, .. } => 2.0 * along * half_angle[0],
-            Shape::Parallel { offset, .. } => 2.0 * offset,
+            Shape::Parallel { lines, .. } => lines[1] - lines[0],
         };
         between_lines - self.thickness
     }
 
-    /// Place in the video, `aside` pixels beside the line on which the arms meet.
+    /// Place in the video, `aside` pixels beside the line in the middle between the arms.
     pub fn point(&self, along: f32, aside: f32) -> [f32; 2] {
         let [x, y] = Arena::STANDARD.center;
         match self.shape {
@@ -96,7 +115,90 @@ impl Mouth {
                 direction: [dx, dy],
                 ..
             } => [x + dx * along - dy * aside, y + dy * along + dx * aside],
-            Shape::Parallel { middle, .. } => [x + aside, middle + along],
+            Shape::Parallel { lines, .. } => {
+                self.parallel_point(along, (lines[0] + lines[1]) / 2.0 + aside)
+            }
         }
+    }
+
+    /// Where in the video the arms press a ball that is caught at this place. They do not reach
+    /// balls beyond their ends.
+    pub fn meeting_point(&self, place: [f32; 2], spot: Spot) -> [f32; 2] {
+        if spot.beyond {
+            return place;
+        }
+        match self.shape {
+            Shape::Hinged { .. } => self.point(spot.along, 0.0),
+            Shape::Parallel { meeting, .. } => self.parallel_point(spot.along, meeting),
+        }
+    }
+
+    /// How far the place where the arms press is from the middle between them, as for
+    /// [`point`](Self::point).
+    pub fn meeting_aside(&self) -> f32 {
+        match self.shape {
+            Shape::Hinged { .. } => 0.0,
+            Shape::Parallel { lines, meeting, .. } => meeting - (lines[0] + lines[1]) / 2.0,
+        }
+    }
+
+    /// Pushes a ball that is caught between the arms ahead of them, so that they do not run over it.
+    /// It is this wide across. In the middle if there is no room.
+    pub fn keep_between(&self, place: [f32; 2], along: f32, half_width: f32) -> [f32; 2] {
+        let margin = self.thickness / 2.0 + half_width;
+        let center = Arena::STANDARD.center;
+        let [x, y] = [0, 1].map(|axis| place[axis] - center[axis]);
+        match self.shape {
+            Shape::Hinged {
+                direction: [dx, dy],
+                half_angle: [sin, cos],
+                length,
+            } if along <= length => {
+                let widest = sin.atan2(cos) - (margin / along).min(1.0).asin();
+                let widest = widest.max(0.0);
+                let angle = (dx * y - dy * x).atan2(dx * x + dy * y);
+                if angle.abs() <= widest {
+                    return place;
+                }
+                let distance = x.hypot(y);
+                let (sin, cos) = angle.clamp(-widest, widest).sin_cos();
+                [
+                    center[0] + distance * (dx * cos - dy * sin),
+                    center[1] + distance * (dy * cos + dx * sin),
+                ]
+            }
+            Shape::Parallel {
+                across,
+                lines,
+                half_length,
+                ..
+            } if along.abs() <= half_length => {
+                let line = across[0] * x + across[1] * y;
+                let (low, high) = (lines[0] + margin, lines[1] - margin);
+                let wanted = if low < high {
+                    line.clamp(low, high)
+                } else {
+                    (low + high) / 2.0
+                };
+                [0, 1].map(|axis| place[axis] + (wanted - line) * across[axis])
+            }
+            // Beyond the ends nothing comes closer.
+            _ => place,
+        }
+    }
+
+    fn parallel_point(&self, along: f32, line: f32) -> [f32; 2] {
+        let Shape::Parallel {
+            across,
+            lengthwise,
+            middle,
+            ..
+        } = self.shape
+        else {
+            unreachable!("only for parallel arms");
+        };
+        [0, 1].map(|axis| {
+            Arena::STANDARD.center[axis] + line * across[axis] + (middle + along) * lengthwise[axis]
+        })
     }
 }

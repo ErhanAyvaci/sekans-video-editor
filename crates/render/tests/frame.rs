@@ -92,10 +92,7 @@ fn distance(x: u32, y: u32, [px, py]: [f32; 2]) -> f32 {
 }
 
 fn ball(x: f32, y: f32, generation: u32) -> Ball {
-    Ball {
-        center: [x, y],
-        generation,
-    }
+    Ball::new([x, y], generation)
 }
 
 fn balls_only(ball_radius: f32, balls: Vec<Ball>) -> Snapshot {

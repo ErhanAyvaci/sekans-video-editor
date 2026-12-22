@@ -221,7 +221,7 @@ fn number_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<f32
         Field::BallCooldown => limits::BALL_COOLDOWN,
         Field::BladeSpeed => limits::BLADE_SPEED,
         Field::BladeLength => {
-            let longest = limits::longest_blade(ball.blade_motion, ball.ball_radius);
+            let longest = ball.longest_blade();
             let (start, end) = limits::BLADE_LENGTH.into_inner();
             start..=longest.clamp(start, end)
         }

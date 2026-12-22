@@ -12,8 +12,8 @@ mod validate;
 pub use field::Field;
 pub use json::ConfigError;
 pub use model::{
-    BallMultiplierConfig, BladeMotion, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule,
-    SqueezeEffect, TextConfig, Timbre,
+    BallMultiplierConfig, BladeMotion, BurstCondition, GameConfig, Look, PressDirection,
+    ProjectConfig, SoundConfig, SpawnRule, SqueezeEffect, TextConfig, Timbre,
 };
 pub use validate::FieldError;
 

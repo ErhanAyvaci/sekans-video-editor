@@ -11,7 +11,7 @@ use sekans_sim::{
 pub fn sound(timbre: Timbre) -> SoundConfig {
     SoundConfig {
         timbre,
-        volume: 1.0,
+        ..SoundConfig::default()
     }
 }
 

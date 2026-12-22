@@ -49,6 +49,9 @@ pub struct WorldSettings {
     pub ball_radius: f32,
     /// Radius of the solid disc in the middle, 0 for none.
     pub hub_radius: f32,
+    /// Height in the video of a flat floor, below which the circle is solid. It has to be below the
+    /// center.
+    pub floor: Option<f32>,
 }
 
 impl WorldSettings {
@@ -82,6 +85,8 @@ pub enum Obstacle {
     Wall,
     /// The disc in the middle.
     Hub,
+    /// The flat floor.
+    Floor,
     /// The arm with this index.
     Arm(u32),
     /// The ball with this index. The impact is reported for one of the two only.
@@ -147,7 +152,7 @@ impl Contacts {
         let ball_limit = 8 * max_balls + 64;
         Self {
             // Every ball could touch every solid part.
-            list: Vec::with_capacity(ball_limit + (2 + arms) * max_balls),
+            list: Vec::with_capacity(ball_limit + (3 + arms) * max_balls),
             ball_limit,
             ranges: Vec::with_capacity(max_balls),
         }
@@ -188,6 +193,7 @@ impl World {
             boundary: Boundary::new(
                 radius,
                 settings.hub_radius,
+                settings.floor,
                 arms,
                 settings.ball_radius,
                 settings.max_speed,
@@ -478,7 +484,7 @@ impl World {
     fn touch_parts(&mut self, ball: u32, place: Vec2) {
         let start = self.starts[ball as usize];
         let arms = self.near_arms.of(ball as usize);
-        let parts = [Part::Wall, Part::Hub].into_iter();
+        let parts = [Part::Wall, Part::Hub, Part::Floor].into_iter();
         for part in parts.chain(arms.iter().map(|&arm| Part::Arm(arm))) {
             let Some(touch) = self.boundary.touch(part, start, place, CONTACT_MARGIN) else {
                 continue;
@@ -513,6 +519,7 @@ impl World {
                 Other::Ball(other) => (Obstacle::Ball(other), contact.depth / 2.0),
                 Other::Part(Part::Wall) => (Obstacle::Wall, contact.depth),
                 Other::Part(Part::Hub) => (Obstacle::Hub, contact.depth),
+                Other::Part(Part::Floor) => (Obstacle::Floor, contact.depth),
                 Other::Part(Part::Arm(arm)) => (Obstacle::Arm(arm), contact.depth),
             };
             let place = self.places[contact.ball as usize];
@@ -540,6 +547,7 @@ mod tests {
             max_balls: 300,
             ball_radius: 9.0,
             hub_radius: 36.0,
+            floor: None,
         };
         let arms = |time: f32| {
             [0.0, 2.0, 4.0].map(|start: f32| {

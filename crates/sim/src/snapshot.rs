@@ -23,6 +23,9 @@ pub struct Snapshot {
     pub arms: Vec<Arm>,
     /// Radius of the disc in the middle of the arena. 0 means there is none.
     pub hub_radius: f32,
+    /// Set if the arms are the moving plates of a hydraulic press. Then [`arms`](Self::arms) has one
+    /// plate with a table, and two without.
+    pub press: Option<Press>,
     /// The arms and the hub once more, for turning arms only: `count` is 0 for other motions.
     /// Will be removed once everything draws [`arms`](Self::arms).
     pub blades: Blades,
@@ -88,6 +91,17 @@ impl Ball {
             glow: 0.0,
         }
     }
+}
+
+/// State of a hydraulic press. Its plates have flat faces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Press {
+    /// How far it is closed: 0 is open, 1 means that the faces touch.
+    pub closed: f32,
+    /// Height in the video of the flat top of the table on which the plate comes down. The table
+    /// is solid from there to the bottom of the circle and as wide as the circle. `None` if two
+    /// plates move.
+    pub table: Option<f32>,
 }
 
 /// Arms turning around the center of the arena, evenly spread, with round tips.

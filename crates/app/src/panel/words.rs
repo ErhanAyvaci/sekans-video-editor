@@ -64,6 +64,11 @@ pub fn help(field: Field) -> &'static str {
         Field::TimeUp => "Süre hedefe ulaşılamadan bitince finalde çıkan yazı.",
         Field::Timbre => "Toplar çarptıkça çalan çalgının sesi.",
         Field::Volume => "Videodaki sesin yüksekliği; %0 sessizdir.",
+        Field::HitVolume => "Topların çarpma seslerinin yüksekliği.",
+        Field::MilestoneVolume => "Yuvarlak sayılara ulaşınca çalan seslerin yüksekliği.",
+        Field::FinaleVolume => "Finalde çalan seslerin yüksekliği.",
+        Field::BurstCondition => "Finalde topların ne zaman dışarı patlayacağı.",
+        Field::PressDirection => "Pres plakalarının nereden geldiği.",
     }
 }
 

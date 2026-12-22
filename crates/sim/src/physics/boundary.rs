@@ -13,6 +13,8 @@ pub(super) struct Boundary {
     ball_radius: f32,
     /// Closest place of a ball. 0 without a hub.
     hub_limit: f32,
+    /// Lowest place of a ball. Infinite without a floor.
+    floor_limit: f32,
     /// Seconds per step.
     dt: f32,
     /// Longest way of a ball by its own speed in one step.
@@ -72,6 +74,7 @@ impl Pose {
 pub(super) enum Part {
     Wall,
     Hub,
+    Floor,
     Arm(u32),
 }
 
@@ -99,6 +102,7 @@ impl Boundary {
     pub fn new(
         radius: f32,
         hub_radius: f32,
+        floor: Option<f32>,
         arms: &[Arm],
         ball_radius: f32,
         max_speed: f32,
@@ -120,6 +124,7 @@ impl Boundary {
             } else {
                 0.0
             },
+            floor_limit: floor.map_or(f32::INFINITY, |floor| floor - super::ORIGIN.y - ball_radius),
             dt,
             stride: max_speed * dt,
             arm_stride: 0.0,
@@ -173,6 +178,7 @@ impl Boundary {
         match part {
             Part::Wall => self.touch_wall(place, margin),
             Part::Hub => self.touch_hub(place, margin),
+            Part::Floor => self.touch_floor(place, margin),
             Part::Arm(arm) => self.touch_arm(arm, start, place, 1.0, margin),
         }
     }
@@ -207,6 +213,15 @@ impl Boundary {
             place: outwards * self.hub_limit,
             normal: -outwards,
             depth: self.hub_limit - distance,
+            speed: 0.0,
+        })
+    }
+
+    fn touch_floor(&self, place: Vec2, margin: f32) -> Option<Touch> {
+        (place.y > self.floor_limit - margin).then(|| Touch {
+            place: Vec2::new(place.x, self.floor_limit),
+            normal: Vec2::new(0.0, 1.0),
+            depth: place.y - self.floor_limit,
             speed: 0.0,
         })
     }
@@ -327,14 +342,16 @@ impl Boundary {
         self.solve(near, start, place, low)
     }
 
-    /// Whether a ball touches an arm and another arm or the hub.
+    /// Whether a ball touches an arm and another arm, the hub or the floor.
     fn is_squeezed(&self, near: &[u32], start: Vec2, place: Vec2) -> bool {
         const MARGIN: f32 = 0.1;
         let arms = near
             .iter()
             .filter(|&&arm| self.touch_arm(arm, start, place, 1.0, MARGIN).is_some())
             .count();
-        arms >= 2 || (arms == 1 && self.touch_hub(place, MARGIN).is_some())
+        let touches_fixed_part =
+            || self.touch_hub(place, MARGIN).is_some() || self.touch_floor(place, MARGIN).is_some();
+        arms >= 2 || (arms == 1 && touches_fixed_part())
     }
 
     fn solve(&self, near: &[u32], start: Vec2, place: Vec2, share: f32) -> Vec2 {
@@ -356,6 +373,10 @@ impl Boundary {
             if let Some(touch) = self.touch_hub(place, 0.0) {
                 place = touch.place;
             }
+            // The wall comes last: it pushes balls up from the floor, never into it.
+            if let Some(touch) = self.touch_floor(place, 0.0) {
+                place = touch.place;
+            }
             if let Some(touch) = self.touch_wall(place, 0.0) {
                 place = touch.place;
             }
@@ -368,6 +389,9 @@ impl Boundary {
             if let Some(corner) = self.corner(arm, near, start, place, share) {
                 place = corner;
             }
+        }
+        if let Some(touch) = self.touch_floor(place, 0.0) {
+            place = touch.place;
         }
         match self.touch_wall(place, 0.0) {
             Some(touch) => touch.place,
@@ -402,6 +426,13 @@ impl Boundary {
         };
         offer(self.touch_hub(place, SEARCH), circle(self.hub_limit));
         offer(self.touch_wall(place, SEARCH), circle(self.limit));
+        offer(
+            self.touch_floor(place, SEARCH),
+            Edge::Line {
+                point: Vec2::new(0.0, self.floor_limit),
+                direction: Vec2::new(1.0, 0.0),
+            },
+        );
         edge.crossing(other?, place)
     }
 
