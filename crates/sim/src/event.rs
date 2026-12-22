@@ -25,6 +25,8 @@ pub enum EventKind {
     BallHit,
     /// One ball was added.
     Spawn,
+    /// A ball was caught between two arms and is about to become three.
+    Squeeze,
     /// The counter reached this round number.
     Milestone(u32),
     /// The goal was reached. A [`Finale`](Self::Finale) follows in the same step.

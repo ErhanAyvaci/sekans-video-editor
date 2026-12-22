@@ -79,7 +79,7 @@ pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
     ball.blade_motion = rng.pick(&BladeMotion::ALL);
     ball.blade_thickness = rng.step(12, 22, 1) as f32;
     ball.blade_length = match ball.blade_motion {
-        BladeMotion::Spin | BladeMotion::Scissors => rng.step(220, 320, 10),
+        BladeMotion::Spin | BladeMotion::Opposed | BladeMotion::Scissors => rng.step(220, 320, 10),
         BladeMotion::Press => rng.step(320, 480, 10),
     } as f32;
     if ball.blade_motion == BladeMotion::Spin {
@@ -131,7 +131,7 @@ mod tests {
             goals.insert(ball(&config).goal);
             seeds.insert(config.seed);
         }
-        assert_eq!((motions.len(), rules.len(), goals.len()), (3, 4, 8));
+        assert_eq!((motions.len(), rules.len(), goals.len()), (4, 4, 8));
         assert!(seeds.len() > 19_900);
     }
 

@@ -55,6 +55,7 @@ const GROUPS: [Group; 7] = [
             Field::BladeCount,
             Field::BladeSpeed,
             Field::SqueezeDuration,
+            Field::SqueezeEffect,
             Field::BladeLength,
             Field::BladeThickness,
         ],
@@ -187,7 +188,7 @@ fn matters(field: Field, ball: &BallMultiplierConfig) -> bool {
     match field {
         Field::BladeCount => spins,
         Field::BladeSpeed => spins && ball.blade_count > 0,
-        Field::SqueezeDuration => !spins,
+        Field::SqueezeDuration | Field::SqueezeEffect => !spins,
         Field::BladeLength | Field::BladeThickness => !spins || ball.blade_count > 0,
         _ => true,
     }
@@ -312,6 +313,7 @@ impl Editor<'_> {
             Slot::Text(value) => text(ui, field, value, goal),
             Slot::SpawnRule(value) => choice(ui, field, value),
             Slot::BladeMotion(value) => choice(ui, field, value),
+            Slot::SqueezeEffect(value) => choice(ui, field, value),
             Slot::Look(value) => choice(ui, field, value),
             Slot::Timbre(value) => choice(ui, field, value),
             Slot::Seed(_) => false,

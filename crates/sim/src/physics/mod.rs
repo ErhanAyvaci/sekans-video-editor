@@ -57,7 +57,7 @@ impl WorldSettings {
         StepRate::ALL
             .into_iter()
             .find(|rate| self.max_speed * rate.dt() <= 0.8 * self.ball_radius)
-            .unwrap_or(StepRate::Hz960)
+            .unwrap_or(StepRate::Hz1920)
     }
 }
 
@@ -101,6 +101,8 @@ pub struct World {
     /// Relative to the center of the circle, like everything internal.
     places: Vec<Vec2>,
     velocities: Vec<Vec2>,
+    /// Balls that are taken out for a while.
+    held: Vec<bool>,
     impacts: Vec<Impact>,
 
     // Working memory, kept so that a step does not allocate.
@@ -132,16 +134,21 @@ impl NearArms {
 /// Contacts grouped by their first ball.
 struct Contacts {
     list: Vec<Contact>,
+    /// Contacts between balls stop here, so that the list never grows.
+    ball_limit: usize,
     /// Part of the list that belongs to each ball.
     ranges: Vec<(u32, u32)>,
 }
 
 impl Contacts {
-    fn new(max_balls: usize) -> Self {
+    fn new(max_balls: usize, arms: usize) -> Self {
+        // Discs of equal size have six neighbors, so there are three pairs per ball. The rest is
+        // for overlapping balls. When even more overlap, some pairs have to wait for a later step.
+        let ball_limit = 8 * max_balls + 64;
         Self {
-            // Discs of equal size have six neighbors, so there are three pairs per ball. The rest
-            // is for solid parts and overlapping balls.
-            list: Vec::with_capacity(8 * max_balls + 64),
+            // Every ball could touch every solid part.
+            list: Vec::with_capacity(ball_limit + (2 + arms) * max_balls),
+            ball_limit,
             ranges: Vec::with_capacity(max_balls),
         }
     }
@@ -188,6 +195,7 @@ impl World {
             ),
             places: Vec::with_capacity(max_balls),
             velocities: Vec::with_capacity(max_balls),
+            held: Vec::with_capacity(max_balls),
             impacts: Vec::with_capacity(max_balls),
             grid: Grid::new(
                 radius,
@@ -199,8 +207,8 @@ impl World {
                 list: Vec::with_capacity(max_balls * arms.len()),
                 ends: Vec::with_capacity(max_balls),
             },
-            contacts: Contacts::new(max_balls),
-            old_contacts: Contacts::new(max_balls),
+            contacts: Contacts::new(max_balls, arms.len()),
+            old_contacts: Contacts::new(max_balls, arms.len()),
             old_velocities: Vec::with_capacity(max_balls),
             settings,
         }
@@ -250,7 +258,30 @@ impl World {
         self.places.push(self.boundary.free_place(place));
         self.velocities
             .push(Vec2::from(velocity).clamp_length(self.settings.max_speed));
+        self.held.push(false);
         true
+    }
+
+    /// Takes a ball out of the physics: it stays where it is, and everything passes through it. It
+    /// still counts for [`len`](Self::len) and `max_balls`.
+    ///
+    /// Arms may only close completely when the balls between them are held.
+    pub fn hold(&mut self, ball: usize) {
+        self.held[ball] = true;
+        self.velocities[ball] = Vec2::ZERO;
+    }
+
+    /// Puts a held ball back, like a new one from [`add_ball`](Self::add_ball).
+    pub fn release(&mut self, ball: usize, center: [f32; 2], velocity: [f32; 2]) {
+        assert!(center.into_iter().all(f32::is_finite));
+        self.places[ball] = self.boundary.free_place(Vec2::from(center) - ORIGIN);
+        self.set_velocity(ball, velocity);
+        self.held[ball] = false;
+    }
+
+    /// Whether a ball is taken out of the physics.
+    pub fn is_held(&self, ball: usize) -> bool {
+        self.held[ball]
     }
 
     /// Center of a ball in video pixels.
@@ -286,6 +317,21 @@ impl World {
             })
     }
 
+    /// Pairs of balls that overlap after the last step, with the overlap as a share of their
+    /// diameter. Balls that were added since are missing.
+    pub fn overlaps(&self) -> impl Iterator<Item = (u32, u32, f32)> {
+        let diameter = 2.0 * self.settings.ball_radius;
+        self.contacts.list.iter().filter_map(move |contact| {
+            let Other::Ball(other) = contact.other else {
+                return None;
+            };
+            let offset = self.places[other as usize] - self.places[contact.ball as usize];
+            let squared = offset.length_squared();
+            (squared < diameter * diameter)
+                .then(|| (contact.ball, other, 1.0 - squared.sqrt() / diameter))
+        })
+    }
+
     /// Slower contacts do not bounce and are no impacts.
     pub fn rest_speed(&self) -> f32 {
         self.rest_speed
@@ -298,6 +344,7 @@ impl World {
         // FNV-1a, on whole numbers instead of bytes.
         numbers
             .map(|number| u64::from(number.to_bits()))
+            .chain(self.held.iter().map(|&held| u64::from(held)))
             .chain([self.tick])
             .fold(0xcbf2_9ce4_8422_2325, |hash, bits| {
                 (hash ^ bits).wrapping_mul(0x0100_0000_01b3)
@@ -328,12 +375,15 @@ impl World {
         self.starts.extend_from_slice(&self.places);
         self.near_arms.list.clear();
         self.near_arms.ends.clear();
-        for &place in &self.places {
-            self.boundary
-                .find_near_arms(place, &mut self.near_arms.list);
+        for (&place, &held) in self.places.iter().zip(&self.held) {
+            if !held {
+                self.boundary
+                    .find_near_arms(place, &mut self.near_arms.list);
+            }
             self.near_arms.ends.push(self.near_arms.list.len() as u32);
         }
-        for (place, velocity) in self.places.iter_mut().zip(&mut self.velocities) {
+        let balls = self.places.iter_mut().zip(&mut self.velocities);
+        for ((place, velocity), _) in balls.zip(&self.held).filter(|(_, held)| !**held) {
             let middle = (*velocity + half_gravity).clamp_length(self.settings.max_speed);
             *place += middle * dt;
             *velocity = middle + half_gravity;
@@ -378,6 +428,9 @@ impl World {
             );
             // Last, because circle and arms are more important than other balls.
             for (ball, (place, &start)) in self.places.iter_mut().zip(&self.starts).enumerate() {
+                if self.held[ball] {
+                    continue;
+                }
                 let near = start + (*place - start).clamp_length(reach);
                 *place = self.boundary.confine(self.near_arms.of(ball), start, near);
             }
@@ -392,7 +445,7 @@ impl World {
         self.contacts.ranges.resize(self.places.len(), (0, 0));
 
         let reach = 2.0 * self.settings.ball_radius + CONTACT_MARGIN;
-        self.grid.rebuild(&self.places, reach);
+        self.grid.rebuild(&self.places, &self.held, reach);
         for slot in 0..self.grid.members().len() {
             let member = self.grid.members()[slot];
             let (ball, place) = (member.ball, member.position);
@@ -402,7 +455,8 @@ impl World {
             for other in self.grid.neighbors(slot) {
                 let offset = other.position - place;
                 let squared = offset.length_squared();
-                if squared >= reach * reach {
+                if squared >= reach * reach || self.contacts.list.len() >= self.contacts.ball_limit
+                {
                     continue;
                 }
                 let distance = squared.sqrt();

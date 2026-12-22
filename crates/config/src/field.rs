@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use serde::Serialize;
 
-use crate::{BladeMotion, Look, SCHEMA_VERSION, SpawnRule, Timbre, limits};
+use crate::{BladeMotion, Look, SCHEMA_VERSION, SpawnRule, SqueezeEffect, Timbre, limits};
 
 /// Identifies one setting, for example to highlight it in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub enum Field {
     BladeLength,
     BladeThickness,
     SqueezeDuration,
+    SqueezeEffect,
     TimeLimit,
     Look,
     Texts,
@@ -57,7 +58,7 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -79,6 +80,7 @@ impl Field {
         Self::BladeLength,
         Self::BladeThickness,
         Self::SqueezeDuration,
+        Self::SqueezeEffect,
         Self::TimeLimit,
         Self::Look,
         Self::Texts,
@@ -189,6 +191,11 @@ impl Field {
                 "mode.ball_multiplier.squeeze_duration",
                 "Sıkıştırma süresi",
                 Number(limits::SQUEEZE_DURATION, "saniye"),
+            ),
+            Self::SqueezeEffect => (
+                "mode.ball_multiplier.squeeze_effect",
+                "Sıkışma etkisi",
+                Choice(json_names(&SqueezeEffect::ALL)),
             ),
             Self::TimeLimit => (
                 "mode.ball_multiplier.time_limit",

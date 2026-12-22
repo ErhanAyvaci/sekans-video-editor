@@ -1,6 +1,6 @@
 //! Turkish names and explanations of the settings.
 
-use sekans_config::{BladeMotion, Field, Look, SpawnRule, Timbre, limits};
+use sekans_config::{BladeMotion, Field, Look, SpawnRule, SqueezeEffect, Timbre, limits};
 
 /// Name of the setting. The same as in the messages of `validate`, except for technical words.
 pub fn label(field: Field) -> &'static str {
@@ -54,6 +54,7 @@ pub fn help(field: Field) -> &'static str {
         }
         Field::BladeThickness => "Kolların kalınlığı.",
         Field::SqueezeDuration => "Kolların bir kez kapanıp yeniden açılması için geçen süre.",
+        Field::SqueezeEffect => "Kolların arasında sıkışan topların nasıl göründüğü.",
         Field::TimeLimit => "Hedefe ulaşılamazsa oyun bu sürenin sonunda biter.",
         Field::Look => "Videonun çizim tarzı; oyunun gidişini değiştirmez.",
         Field::Title => "Videonun üstündeki büyük sarı yazı.",
@@ -105,6 +106,7 @@ impl Choice for BladeMotion {
     fn name(self) -> &'static str {
         match self {
             Self::Spin => "Döner",
+            Self::Opposed => "Karşılıklı",
             Self::Scissors => "Makas",
             Self::Press => "Pres",
         }
@@ -113,6 +115,10 @@ impl Choice for BladeMotion {
     fn describe(self) -> String {
         match self {
             Self::Spin => "Kollar ortadaki göbeğin etrafında döner ve topları savurur.",
+            Self::Opposed => {
+                "Ortadan çıkan iki kol ters yönlere döner ve her buluşmada birleşir; arada sıkışan \
+                 toptan 2 yeni top doğar."
+            }
             Self::Scissors => {
                 "Ortadan çıkan iki kol kapanıp açılır; arada sıkışan toptan 2 yeni top doğar."
             }
@@ -120,6 +126,25 @@ impl Choice for BladeMotion {
                 "Sağdan ve soldan iki düz kol ortada buluşup açılır; arada sıkışan toptan 2 yeni \
                  top doğar."
             }
+        }
+        .to_owned()
+    }
+}
+
+impl Choice for SqueezeEffect {
+    const ALL: &'static [Self] = &Self::ALL;
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Squash => "Ezilme",
+            Self::Swell => "Şişme",
+        }
+    }
+
+    fn describe(self) -> String {
+        match self {
+            Self::Squash => "Sıkışan top ezilip parlar; kollar açılınca toplar büyüyerek fışkırır.",
+            Self::Swell => "Sıkışan top balon gibi şişer, sonra patlayıp 3 topa bölünür.",
         }
         .to_owned()
     }

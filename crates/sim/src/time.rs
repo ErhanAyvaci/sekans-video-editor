@@ -31,11 +31,13 @@ pub enum StepRate {
     Hz480,
     /// 960 steps per second.
     Hz960,
+    /// 1920 steps per second.
+    Hz1920,
 }
 
 impl StepRate {
     /// All rates, slowest first.
-    pub const ALL: [Self; 3] = [Self::Hz240, Self::Hz480, Self::Hz960];
+    pub const ALL: [Self; 4] = [Self::Hz240, Self::Hz480, Self::Hz960, Self::Hz1920];
 
     /// Steps per simulated second.
     pub const fn hz(self) -> u32 {
@@ -43,6 +45,7 @@ impl StepRate {
             Self::Hz240 => 240,
             Self::Hz480 => 480,
             Self::Hz960 => 960,
+            Self::Hz1920 => 1920,
         }
     }
 

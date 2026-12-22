@@ -7,7 +7,8 @@ pub mod session;
 pub mod store;
 
 use sekans_config::{
-    BallMultiplierConfig, BladeMotion, Field, GameConfig, Look, ProjectConfig, SpawnRule, Timbre,
+    BallMultiplierConfig, BladeMotion, Field, GameConfig, Look, ProjectConfig, SpawnRule,
+    SqueezeEffect, Timbre,
 };
 
 /// The value behind one setting.
@@ -18,6 +19,7 @@ pub enum Slot<'a> {
     Text(&'a mut String),
     SpawnRule(&'a mut SpawnRule),
     BladeMotion(&'a mut BladeMotion),
+    SqueezeEffect(&'a mut SqueezeEffect),
     Look(&'a mut Look),
     Timbre(&'a mut Timbre),
 }
@@ -50,6 +52,7 @@ pub fn slot(config: &mut ProjectConfig, field: Field) -> Option<Slot<'_>> {
         Field::BladeLength => Slot::Number(&mut ball.blade_length),
         Field::BladeThickness => Slot::Number(&mut ball.blade_thickness),
         Field::SqueezeDuration => Slot::Number(&mut ball.squeeze_duration),
+        Field::SqueezeEffect => Slot::SqueezeEffect(&mut ball.squeeze_effect),
         Field::TimeLimit => Slot::Number(&mut ball.time_limit),
         Field::Look => Slot::Look(&mut config.look),
         Field::Title => Slot::Text(&mut texts.title),

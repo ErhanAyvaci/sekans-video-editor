@@ -64,6 +64,30 @@ pub struct Ball {
     pub center: [f32; 2],
     /// 0 for the first balls, otherwise one more than the ball that caused it. Selects the color.
     pub generation: u32,
+    /// Drawn size compared to `ball_radius`: 1 is normal, 0 invisible. Larger while the ball
+    /// swells, smaller while it grows out of the arms.
+    pub scale: f32,
+    /// How flat the ball is pressed, 0.0..=1.0. It is `1 - squash` times as thick as usual along
+    /// `squash_direction`, and `1 + 0.5 * squash` times as wide across it.
+    pub squash: f32,
+    /// Angle of the direction in which the ball is pressed.
+    pub squash_direction: f32,
+    /// Extra light of a ball that is being squeezed or was just born from it, 0.0..=1.0.
+    pub glow: f32,
+}
+
+impl Ball {
+    /// A ball without any effect.
+    pub fn new(center: [f32; 2], generation: u32) -> Self {
+        Self {
+            center,
+            generation,
+            scale: 1.0,
+            squash: 0.0,
+            squash_direction: 0.0,
+            glow: 0.0,
+        }
+    }
 }
 
 /// Arms turning around the center of the arena, evenly spread, with round tips.

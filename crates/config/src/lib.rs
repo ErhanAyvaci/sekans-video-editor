@@ -13,7 +13,7 @@ pub use field::Field;
 pub use json::ConfigError;
 pub use model::{
     BallMultiplierConfig, BladeMotion, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule,
-    TextConfig, Timbre,
+    SqueezeEffect, TextConfig, Timbre,
 };
 pub use validate::FieldError;
 

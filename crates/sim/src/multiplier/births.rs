@@ -13,8 +13,6 @@ pub(super) struct Birth {
     pub parent: u32,
     /// Strength of the hit that caused it.
     pub intensity: f32,
-    /// Closing of the arms that caused it, if any.
-    pub squeezed_in: Option<u32>,
     /// Set once there was no room. From this step on, the ball appears anyway.
     pub wait_until: Option<u64>,
 }
@@ -85,9 +83,12 @@ impl Births {
         while self.left > 0 {
             self.left -= 1;
             let mut birth = self.queue.pop_front()?;
-            let (place, is_free) = self.place(birth.parent, world, arms, random);
-            if is_free || birth.wait_until.is_some_and(|end| tick >= end) {
-                return Some((birth, place));
+            // A parent that is stuck between the arms comes back soon.
+            if !world.is_held(birth.parent as usize) {
+                let (place, is_free) = self.place(birth.parent, world, arms, random);
+                if is_free || birth.wait_until.is_some_and(|end| tick >= end) {
+                    return Some((birth, place));
+                }
             }
             // Others may have room now.
             birth.wait_until.get_or_insert(tick + self.patience);
@@ -114,7 +115,7 @@ impl Births {
         self.nearby.clear();
         self.nearby.extend(
             (0..world.len())
-                .filter(|&ball| ball != parent as usize)
+                .filter(|&ball| ball != parent as usize && !world.is_held(ball))
                 .map(|ball| world.center(ball))
                 .filter(|center| {
                     let (x, y) = (center[0] - start[0], center[1] - start[1]);
@@ -149,7 +150,7 @@ impl Births {
 }
 
 /// Distance to the closest solid part, negative inside of it.
-fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f32 {
+pub(super) fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f32 {
     let radius = world.settings().ball_radius;
     let hub_radius = world.settings().hub_radius;
     let Arena {
@@ -168,7 +169,11 @@ fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f32 {
 }
 
 /// Distance to the closest of the other balls, negative if they overlap.
-fn ball_clearance(others: impl Iterator<Item = [f32; 2]>, radius: f32, place: [f32; 2]) -> f32 {
+pub(super) fn ball_clearance(
+    others: impl Iterator<Item = [f32; 2]>,
+    radius: f32,
+    place: [f32; 2],
+) -> f32 {
     let closest = others
         .map(|other| {
             let (x, y) = (other[0] - place[0], other[1] - place[1]);
@@ -236,7 +241,6 @@ mod tests {
         Birth {
             parent,
             intensity: 1.0,
-            squeezed_in: None,
             wait_until: None,
         }
     }

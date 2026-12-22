@@ -5,7 +5,7 @@
 
 use std::fmt::Debug;
 
-use sekans_config::{BladeMotion, Field, Look, ProjectConfig, SpawnRule, Timbre};
+use sekans_config::{BladeMotion, Field, Look, ProjectConfig, SpawnRule, SqueezeEffect, Timbre};
 
 use super::{Slot, slot};
 
@@ -23,6 +23,7 @@ pub fn encode(config: &ProjectConfig) -> String {
             Some(Slot::Text(value)) => value.replace(['\n', '\r'], " "),
             Some(Slot::SpawnRule(value)) => format!("{value:?}"),
             Some(Slot::BladeMotion(value)) => format!("{value:?}"),
+            Some(Slot::SqueezeEffect(value)) => format!("{value:?}"),
             Some(Slot::Look(value)) => format!("{value:?}"),
             Some(Slot::Timbre(value)) => format!("{value:?}"),
         };
@@ -53,6 +54,7 @@ pub fn decode(text: &str, base: &ProjectConfig) -> Option<ProjectConfig> {
             Slot::Text(value) => text.clone_into(value),
             Slot::SpawnRule(value) => replace(value, named(&SpawnRule::ALL, text)),
             Slot::BladeMotion(value) => replace(value, named(&BladeMotion::ALL, text)),
+            Slot::SqueezeEffect(value) => replace(value, named(&SqueezeEffect::ALL, text)),
             Slot::Look(value) => replace(value, named(&Look::ALL, text)),
             Slot::Timbre(value) => replace(value, named(&Timbre::ALL, text)),
         }
@@ -89,6 +91,7 @@ mod tests {
                 Some(Slot::Text(value)) => *value = format!("ğüş = {value} İı"),
                 Some(Slot::SpawnRule(value)) => *value = SpawnRule::DoubleTotal,
                 Some(Slot::BladeMotion(value)) => *value = BladeMotion::Press,
+                Some(Slot::SqueezeEffect(value)) => *value = SqueezeEffect::Swell,
                 Some(Slot::Look(value)) => *value = Look::Normal,
                 Some(Slot::Timbre(value)) => *value = Timbre::Glass,
             }

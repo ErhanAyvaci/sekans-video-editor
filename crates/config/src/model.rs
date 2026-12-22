@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::limits::default_blade_length;
 use crate::{APP_VERSION, SCHEMA_VERSION};
 
 /// Everything needed to produce one video.
@@ -86,8 +87,10 @@ pub struct BallMultiplierConfig {
     pub blade_length: f32,
     /// Pixels.
     pub blade_thickness: f32,
-    /// Seconds in which the blades close and open again once. Not for [`BladeMotion::Spin`].
+    /// Seconds between two moments at which the blades meet. Not for [`BladeMotion::Spin`].
     pub squeeze_duration: f32,
+    /// How squeezed balls are shown. Not for [`BladeMotion::Spin`].
+    pub squeeze_effect: SqueezeEffect,
     /// Seconds until the game ends without reaching the goal.
     pub time_limit: f32,
 }
@@ -108,9 +111,10 @@ impl Default for BallMultiplierConfig {
             blade_motion: BladeMotion::Spin,
             blade_count: 6,
             blade_speed: 0.8,
-            blade_length: 280.0,
+            blade_length: default_blade_length(BladeMotion::Spin, 9.0),
             blade_thickness: 16.0,
             squeeze_duration: 2.0,
+            squeeze_effect: SqueezeEffect::Squash,
             time_limit: 45.0,
         }
     }
@@ -143,6 +147,9 @@ impl SpawnRule {
 pub enum BladeMotion {
     /// The blades turn around the center.
     Spin,
+    /// Two blades starting at the center turn in opposite directions and pass each other at the
+    /// bottom and at the top.
+    Opposed,
     /// Two blades starting at the center close and open.
     Scissors,
     /// Two upright blades move from the left and right to the middle and back.
@@ -150,7 +157,22 @@ pub enum BladeMotion {
 }
 
 impl BladeMotion {
-    pub const ALL: [Self; 3] = [Self::Spin, Self::Scissors, Self::Press];
+    pub const ALL: [Self; 4] = [Self::Spin, Self::Opposed, Self::Scissors, Self::Press];
+}
+
+/// What happens to a ball that is caught between two blades. The rules stay the same: it always
+/// turns into three balls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SqueezeEffect {
+    /// The ball is pressed flat, and grows out of the opening blades together with the new ones.
+    Squash,
+    /// The ball swells like a balloon and bursts into three.
+    Swell,
+}
+
+impl SqueezeEffect {
+    pub const ALL: [Self; 2] = [Self::Squash, Self::Swell];
 }
 
 /// Style in which every game is drawn.

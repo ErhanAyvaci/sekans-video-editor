@@ -9,10 +9,10 @@ use crate::BladeMotion;
 pub const ARENA_RADIUS: f32 = 400.0;
 
 pub const INITIAL_BALLS: RangeInclusive<u32> = 1..=50;
-pub const GOAL: RangeInclusive<u32> = 10..=5000;
-pub const MAX_BALLS: RangeInclusive<u32> = 10..=5000;
+pub const GOAL: RangeInclusive<u32> = 10..=40000;
+pub const MAX_BALLS: RangeInclusive<u32> = 10..=40000;
 /// Pixels. See [`ball_capacity`] for the number of balls that go with it.
-pub const BALL_RADIUS: RangeInclusive<f32> = 4.0..=40.0;
+pub const BALL_RADIUS: RangeInclusive<f32> = 2.0..=40.0;
 /// Pixels per second squared.
 pub const GRAVITY: RangeInclusive<f32> = 0.0..=3000.0;
 pub const BOUNCE: RangeInclusive<f32> = 0.0..=1.0;
@@ -27,7 +27,7 @@ pub const BLADE_COUNT: RangeInclusive<u32> = 0..=12;
 pub const BLADE_SPEED: RangeInclusive<f32> = -5.0..=5.0;
 /// Pixels. [`longest_blade`] gives the end for a certain motion and ball size. The shortest blade is
 /// longer than the thickest one is wide.
-pub const BLADE_LENGTH: RangeInclusive<f32> = 60.0..=600.0;
+pub const BLADE_LENGTH: RangeInclusive<f32> = 60.0..=730.0;
 /// Pixels.
 pub const BLADE_THICKNESS: RangeInclusive<f32> = 6.0..=40.0;
 /// Seconds.
@@ -50,24 +50,41 @@ const MAX_FILL: f64 = 0.55;
 /// stuck there.
 const MIN_TIP_GAP: f64 = 1.2;
 
+/// Distance of each open press blade from the center that even the longest ones reach, in pixels.
+const PRESS_OPENING: f64 = 130.0;
+
 /// Most balls of this radius, taken from [`BALL_RADIUS`], that fit into the outer circle. For tiny
 /// balls this is more than [`MAX_BALLS`] allows.
 pub fn ball_capacity(ball_radius: f32) -> u32 {
     let ratio = f64::from(ARENA_RADIUS) / f64::from(ball_radius);
-    (MAX_FILL * ratio * ratio).floor() as u32
+    (std::env::var("FILL").map_or(MAX_FILL, |v| v.parse().unwrap()) * ratio * ratio).floor() as u32
 }
 
 /// Longest blade that still lets balls of this radius pass between its tip and the outer circle, in
 /// pixels.
 pub fn longest_blade(motion: BladeMotion, ball_radius: f32) -> f32 {
+    let gap = MIN_TIP_GAP * 2.0 * f64::from(ball_radius);
     match motion {
-        BladeMotion::Spin | BladeMotion::Scissors => {
-            let gap = MIN_TIP_GAP * 2.0 * f64::from(ball_radius);
+        BladeMotion::Spin | BladeMotion::Opposed | BladeMotion::Scissors => {
             (f64::from(ARENA_RADIUS) - gap) as f32
         }
-        // Only half of the blade points to the circle, which leaves room for every ball size.
-        BladeMotion::Press => *BLADE_LENGTH.end(),
+        // Upright and beside the center, so the ends come close to the circle when it is open.
+        BladeMotion::Press => {
+            let half_thickness = f64::from(*BLADE_THICKNESS.end()) / 2.0;
+            let reach = f64::from(ARENA_RADIUS) - gap - half_thickness;
+            let half = (reach * reach - PRESS_OPENING * PRESS_OPENING).sqrt();
+            // Whole pixels, because nobody needs the rest.
+            (2.0 * (half + half_thickness)).floor() as f32
+        }
     }
+}
+
+/// Length that fills the circle well, in pixels: the start value for this motion and ball size.
+/// Never longer than [`longest_blade`].
+pub fn default_blade_length(motion: BladeMotion, ball_radius: f32) -> f32 {
+    /// Pixels that a blade ends before the longest one, so that balls flow around the tip.
+    const SHORTER: f32 = 10.0;
+    ((longest_blade(motion, ball_radius) - SHORTER) / 10.0).floor() * 10.0
 }
 
 #[cfg(test)]

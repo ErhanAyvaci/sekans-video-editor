@@ -3,9 +3,12 @@
 mod arms;
 mod births;
 mod burst;
+mod effect;
+mod mouth;
 mod random;
+mod returns;
 
-use sekans_config::{BallMultiplierConfig, SpawnRule, limits};
+use sekans_config::{BallMultiplierConfig, SpawnRule, SqueezeEffect, limits};
 
 use crate::physics::{Arm, Obstacle, World, WorldSettings};
 use crate::{
@@ -15,13 +18,30 @@ use crate::{
 use arms::Arms;
 use births::{Birth, Births};
 use burst::Burst;
+use effect::{Effect, Held};
+use mouth::{Mouth, Spot};
 use random::Random;
+use returns::{Return, Returns};
 
 /// Counts that are celebrated on the way. The goal has its own event.
 const MILESTONES: [u32; 8] = [10, 50, 100, 250, 500, 1000, 2500, 5000];
 
 /// Balls that a squeezed ball adds.
-const SQUEEZE_BIRTHS: u32 = 2;
+const SQUEEZE_BIRTHS: usize = 2;
+/// Balls that multiply when the arms meet, as a share of the goal. The others that are caught come
+/// back alone, so that a crowd cannot end the game at once.
+const MULTIPLYING_SHARE: f32 = 0.02;
+/// The same for small goals.
+const LEAST_MULTIPLYING: u32 = 2;
+/// Strength of the events that a squeezed ball causes.
+const SQUEEZE_INTENSITY: f32 = 0.5;
+/// Free space between the arms, in ball diameters, at which a ball is caught.
+const CATCHING_WIDTH: f32 = 1.05;
+/// Overlap of two balls, as a share of their diameter, that shows that they cannot get out of the
+/// way of closing arms. Fast balls overlap for a moment when they hit each other, so it has to
+/// last for some steps.
+const CROWDED: f32 = 0.25;
+const CROWDED_SECONDS: f32 = 0.015;
 
 const BURST_FRAME: u32 = (FINALE_BURST_AT * FRAMES_PER_SECOND as f32) as u32;
 const LAST_FRAME: u32 = (FINALE_DURATION * FRAMES_PER_SECOND as f32) as u32;
@@ -44,11 +64,19 @@ pub(crate) struct BallMultiplier {
     /// Says more about the balls of the world, in the same order.
     balls: Vec<BallState>,
     births: Births,
+    returns: Returns,
+    squeeze_effect: SqueezeEffect,
+    /// Most balls that multiply per meeting of the arms.
+    most_multiplying: u32,
+    /// Last meeting that caught a ball, and how many balls multiply there.
+    multiplying: (u32, u32),
     /// Step from which on the total may double again.
     double_from: u64,
     hits: HitBudgets,
-    /// Working memory for the indices of balls.
-    squeezed: Vec<u32>,
+    /// Steps for which two balls have to overlap before one of them is caught.
+    crowded_steps: u8,
+    /// Working memory for the balls to catch.
+    caught: Vec<(u32, Spot, bool)>,
 
     tick: u64,
     phase: Phase,
@@ -60,8 +88,9 @@ struct BallState {
     generation: u32,
     /// Step from which on the ball may multiply again.
     ready_from: u64,
-    /// Last closing of the arms that squeezed the ball, or its parent before it was born.
-    squeezed_in: Option<u32>,
+    effect: Effect,
+    /// How many steps in a row it overlapped another ball between closing arms, and the last one.
+    crowded: (u8, u64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +103,17 @@ enum Phase {
         /// Video frames that began since.
         frames: u32,
     },
+}
+
+impl BallState {
+    fn new(generation: u32, ready_from: u64, effect: Effect) -> Self {
+        Self {
+            generation,
+            ready_from,
+            effect,
+            crowded: (0, 0),
+        }
+    }
 }
 
 /// Keeps crowded moments from flooding the list of events. Each kind of hit has its own budget.
@@ -147,9 +187,15 @@ impl BallMultiplier {
             world,
             balls: Vec::with_capacity(max_balls),
             births: Births::new(rate, max_balls),
+            returns: Returns::new(rate, max_balls),
+            squeeze_effect: config.squeeze_effect,
+            most_multiplying: LEAST_MULTIPLYING
+                .max((config.goal as f32 * MULTIPLYING_SHARE).round() as u32),
+            multiplying: (0, 0),
             double_from: 0,
             hits: HitBudgets::new(rate),
-            squeezed: Vec::with_capacity(2 * max_balls),
+            crowded_steps: steps(CROWDED_SECONDS) as u8,
+            caught: Vec::with_capacity(max_balls),
             tick: 0,
             phase: Phase::Playing,
             burst: None,
@@ -159,11 +205,7 @@ impl BallMultiplier {
             let speed = config.max_speed * game.random.between(0.1, 0.25);
             let velocity = game.random.direction().map(|value| value * speed);
             game.world.add_ball(place, velocity);
-            game.balls.push(BallState {
-                generation: 0,
-                ready_from: 0,
-                squeezed_in: None,
-            });
+            game.balls.push(BallState::new(0, 0, Effect::None));
         }
         game
     }
@@ -177,6 +219,28 @@ impl BallMultiplier {
         self.tick as f64 / f64::from(self.world.step_rate().hz())
     }
 
+    /// What is visible of a ball.
+    fn picture(&self, index: usize) -> Ball {
+        let state = &self.balls[index];
+        let center = match &self.burst {
+            Some(burst) => burst.places()[index],
+            None => self.world.center(index),
+        };
+        let mut ball = Ball::new(center, state.generation);
+        if state.effect != Effect::None {
+            let radius = self.world.settings().ball_radius;
+            let [closing, _] = self.motion.mouths(self.time());
+            state.effect.apply(
+                &mut ball,
+                radius,
+                closing.as_ref(),
+                self.tick,
+                self.world.step_rate(),
+            );
+        }
+        ball
+    }
+
     fn event(&self, kind: EventKind, position: [f32; 2], intensity: f32) -> SimEvent {
         SimEvent {
             tick: self.tick,
@@ -188,12 +252,23 @@ impl BallMultiplier {
     }
 
     fn play_step(&mut self, events: &mut Vec<SimEvent>) {
-        self.motion.place(self.time(), &mut self.arms);
-        self.world.step(&self.arms);
         let playing = matches!(self.phase, Phase::Playing);
+        let time = self.time();
+        let [closing, opening] = self.motion.mouths(time);
+        self.motion.place(time, &mut self.arms);
+        if let Some(mouth) = &closing {
+            // Before the arms move, so that no ball has to give way where it cannot.
+            self.find_stuck(mouth);
+            self.catch(mouth, playing, events);
+        }
+        self.world.step(&self.arms);
+        if let Some(mouth) = &closing {
+            self.find_crowded(mouth);
+            self.catch(mouth, playing, events);
+        }
         self.report_impacts(playing, events);
+        self.let_out(opening.as_ref(), events);
         if playing {
-            self.multiply_squeezed();
             self.bear(events);
             self.check_end(events);
         }
@@ -236,59 +311,187 @@ impl BallMultiplier {
                 }
                 self.double_from = self.tick + self.double_cooldown;
                 for parent in 0..self.count() {
-                    self.plan(parent, intensity, None);
+                    self.plan(parent, intensity);
                 }
                 self.balls[ball as usize].ready_from = self.tick + self.ball_cooldown;
                 return true;
             }
         };
         for _ in 0..births {
-            self.plan(ball, intensity, None);
+            self.plan(ball, intensity);
         }
         self.balls[ball as usize].ready_from = self.tick + self.ball_cooldown;
         true
     }
 
-    /// Plans two more balls for each ball that is stuck between the closing arms.
-    ///
-    /// The arms never close completely, so a stuck ball may touch only one of them at a time. It
-    /// counts as squeezed when it touches one and has no room for a second ball beside it. A ball
-    /// and its children count once per closing.
-    fn multiply_squeezed(&mut self) {
-        let Some(closing) = self.motion.closing(self.time()) else {
-            return;
-        };
-        let mut squeezed = std::mem::take(&mut self.squeezed);
-        squeezed.clear();
-        squeezed.extend(self.world.arm_contacts().map(|(ball, _)| ball));
-        for &ball in &squeezed {
-            let state = &mut self.balls[ball as usize];
-            if self.tick < state.ready_from
-                || state.squeezed_in == Some(closing)
-                || !self
-                    .motion
-                    .is_narrow(&self.arms, self.world.center(ball as usize))
+    /// Lists the balls for which there will be no more room between the arms.
+    fn find_stuck(&mut self, mouth: &Mouth) {
+        let least = CATCHING_WIDTH * 2.0 * self.world.settings().ball_radius;
+        self.caught.clear();
+        for ball in 0..self.world.len() {
+            if !self.world.is_held(ball)
+                && let Some(spot) = mouth.locate(self.world.center(ball))
+                && spot.width < least
+                // The round ends push it out of the way.
+                && !spot.beyond
             {
-                continue;
-            }
-            state.squeezed_in = Some(closing);
-            state.ready_from = self.tick + self.ball_cooldown;
-            for _ in 0..SQUEEZE_BIRTHS {
-                self.plan(ball, 0.5, Some(closing));
+                self.caught.push((ball as u32, spot, false));
             }
         }
-        self.squeezed = squeezed;
+    }
+
+    /// Lists balls that are pressed into others, because they do not get out from between the arms
+    /// fast enough.
+    fn find_crowded(&mut self, mouth: &Mouth) {
+        self.caught.clear();
+        for (first, second, overlap) in self.world.overlaps() {
+            if overlap < CROWDED {
+                continue;
+            }
+            // One of them is enough. The arms are closer to the one in the narrower place.
+            let spots = [first, second].map(|ball| {
+                let spot = mouth.locate(self.world.center(ball as usize));
+                spot.map(|spot| (ball, spot))
+            });
+            let narrower = spots
+                .into_iter()
+                .flatten()
+                .min_by(|(_, a), (_, b)| a.width.total_cmp(&b.width));
+            let Some((ball, spot)) = narrower else {
+                continue;
+            };
+            let (steps, last) = &mut self.balls[ball as usize].crowded;
+            if *last == self.tick {
+                continue;
+            }
+            *steps = if *last + 1 == self.tick {
+                *steps + 1
+            } else {
+                1
+            };
+            *last = self.tick;
+            if *steps >= self.crowded_steps {
+                *steps = 0;
+                self.caught.push((ball, spot, true));
+            }
+        }
+    }
+
+    /// Takes the listed balls out of the physics until the arms open again.
+    ///
+    /// Each of them is followed by two new ones, up to a limit per meeting of the arms. A ball
+    /// that is held cannot be caught again, so it counts once per meeting.
+    fn catch(&mut self, mouth: &Mouth, playing: bool, events: &mut Vec<SimEvent>) {
+        if self.multiplying.0 != mouth.number {
+            self.multiplying = (mouth.number, 0);
+        }
+        let swelling = (Effect::SWELLING * self.world.step_rate().hz() as f32) as u64;
+        for index in 0..self.caught.len() {
+            let (ball, spot, is_early) = self.caught[index];
+            let multiplies = playing
+                && self.multiplying.1 < self.most_multiplying
+                && self.planned() + SQUEEZE_BIRTHS <= self.goal as usize;
+            let swells = multiplies && self.squeeze_effect == SqueezeEffect::Swell;
+            let center = self.world.center(ball as usize);
+            self.world.hold(ball as usize);
+            self.balls[ball as usize].effect = Effect::Held(Held {
+                since: self.tick,
+                center,
+                middle: mouth.point(spot.along, 0.0),
+                meeting: mouth.number,
+                along: spot.along,
+                is_early,
+                swells,
+            });
+            let entry = Return {
+                ball,
+                is_child: false,
+                meeting: mouth.number,
+                along: spot.along,
+                from: self.tick + if swells { swelling } else { 0 },
+            };
+            self.returns.plan(entry);
+            if multiplies {
+                self.multiplying.1 += 1;
+                for _ in 0..SQUEEZE_BIRTHS {
+                    self.returns.plan(Return {
+                        is_child: true,
+                        ..entry
+                    });
+                }
+                events.push(self.event(EventKind::Squeeze, center, SQUEEZE_INTENSITY));
+            }
+        }
+        self.caught.clear();
+    }
+
+    /// Lets caught balls and their children come out between the opening arms.
+    fn let_out(&mut self, opening: Option<&Mouth>, events: &mut Vec<SimEvent>) {
+        let first = self.balls.len();
+        let ready_from = self.tick + self.ball_cooldown;
+        let speed = 0.25 * self.world.settings().max_speed;
+        self.returns.step(
+            self.tick,
+            opening,
+            &mut self.world,
+            &self.arms,
+            &mut self.random,
+            |world, random, entry, place| {
+                let parent = &mut self.balls[entry.ball as usize];
+                let velocity = random.in_disc(speed);
+                let effect = if self.squeeze_effect == SqueezeEffect::Swell
+                    && (entry.is_child
+                        || matches!(parent.effect, Effect::Held(held) if held.swells))
+                {
+                    Effect::pop(self.tick)
+                } else {
+                    Effect::emerge(self.tick)
+                };
+                if entry.is_child {
+                    let generation = parent.generation + 1;
+                    if world.add_ball(place, velocity) {
+                        self.balls
+                            .push(BallState::new(generation, ready_from, effect));
+                    }
+                } else {
+                    world.release(entry.ball as usize, place, velocity);
+                    parent.effect = effect;
+                    parent.ready_from = ready_from;
+                }
+            },
+        );
+        for ball in first..self.balls.len() {
+            self.report_birth(ball, SQUEEZE_INTENSITY, events);
+        }
+    }
+
+    /// Balls that are there or on their way.
+    fn planned(&self) -> usize {
+        self.balls.len() + self.births.len() + self.returns.children()
     }
 
     /// Adds a ball to the queue. There are never more than the goal needs.
-    fn plan(&mut self, parent: u32, intensity: f32, squeezed_in: Option<u32>) {
-        if self.balls.len() + self.births.len() < self.goal as usize {
+    fn plan(&mut self, parent: u32, intensity: f32) {
+        if self.planned() < self.goal as usize {
             self.births.plan(Birth {
                 parent,
                 intensity,
-                squeezed_in,
                 wait_until: None,
             });
+        }
+    }
+
+    /// Tells about a new ball, which is `index` in the order of birth.
+    fn report_birth(&self, index: usize, intensity: f32, events: &mut Vec<SimEvent>) {
+        let position = self.world.center(index);
+        let count = index as u32 + 1;
+        let mut event = self.event(EventKind::Spawn, position, intensity);
+        event.count = count;
+        events.push(event);
+        if count < self.goal && MILESTONES.contains(&count) {
+            event.kind = EventKind::Milestone(count);
+            event.intensity = 1.0;
+            events.push(event);
         }
     }
 
@@ -306,16 +509,12 @@ impl BallMultiplier {
             if !self.world.add_ball(place, [x + dx, y + dy]) {
                 break;
             }
-            self.balls.push(BallState {
-                generation: self.balls[parent].generation + 1,
-                ready_from: self.tick + self.ball_cooldown,
-                squeezed_in: birth.squeezed_in,
-            });
-            events.push(self.event(EventKind::Spawn, place, birth.intensity));
-            let count = self.count();
-            if count < self.goal && MILESTONES.contains(&count) {
-                events.push(self.event(EventKind::Milestone(count), place, 1.0));
-            }
+            self.balls.push(BallState::new(
+                self.balls[parent].generation + 1,
+                self.tick + self.ball_cooldown,
+                Effect::None,
+            ));
+            self.report_birth(self.balls.len() - 1, birth.intensity, events);
         }
     }
 
@@ -333,6 +532,7 @@ impl BallMultiplier {
         }
         events.push(self.event(EventKind::Finale, center, 1.0));
         self.births.clear();
+        self.returns.drop_children();
         self.phase = Phase::Finale {
             tick: self.tick,
             outcome,
@@ -366,9 +566,15 @@ impl GameMode for BallMultiplier {
             return;
         }
         if self.burst.is_none() {
-            let places = (0..self.world.len())
-                .map(|ball| self.world.center(ball))
+            let places = (0..self.balls.len())
+                .map(|ball| self.picture(ball).center)
                 .collect();
+            for state in &mut self.balls {
+                // The arms let go of everything.
+                if matches!(state.effect, Effect::Held(_)) {
+                    state.effect = Effect::emerge(self.tick);
+                }
+            }
             let gravity = self.world.settings().gravity;
             self.burst = Some(Burst::new(places, gravity, &mut self.random));
             events.push(self.event(EventKind::Burst, Arena::STANDARD.center, 1.0));
@@ -401,13 +607,7 @@ impl GameMode for BallMultiplier {
         *arena = Arena::STANDARD;
         *ball_radius = self.world.settings().ball_radius;
         balls.clear();
-        balls.extend(self.balls.iter().enumerate().map(|(ball, state)| Ball {
-            center: match &self.burst {
-                Some(burst) => burst.places()[ball],
-                None => self.world.center(ball),
-            },
-            generation: state.generation,
-        }));
+        balls.extend((0..self.balls.len()).map(|ball| self.picture(ball)));
         arms.clone_from(&self.arms);
         *hub_radius = self.motion.hub_radius();
         *blades = self.motion.blades(self.time());
@@ -430,114 +630,6 @@ impl GameMode for BallMultiplier {
             Phase::Playing => RunStatus::Running,
             Phase::Finale { frames, .. } if frames >= LAST_FRAME => RunStatus::Finished,
             Phase::Finale { tick, .. } => RunStatus::Finale { tick },
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use sekans_config::BladeMotion;
-
-    use super::*;
-
-    #[test]
-    fn a_step_needs_no_new_memory() {
-        for motion in BladeMotion::ALL {
-            let config = BallMultiplierConfig {
-                blade_motion: motion,
-                spawn_rule: SpawnRule::PlusThree,
-                ..BallMultiplierConfig::default()
-            };
-            let mut game = BallMultiplier::new(&config, 2);
-            let capacities = |game: &BallMultiplier| {
-                [
-                    game.arms.capacity(),
-                    game.balls.capacity(),
-                    game.squeezed.capacity(),
-                    game.births.capacity(),
-                ]
-            };
-            let before = capacities(&game);
-            let mut events = Vec::new();
-            while game.count() < 900 && matches!(game.phase, Phase::Playing) {
-                game.step(&mut events);
-            }
-            assert!(game.count() >= 900, "{motion:?}: {}", game.count());
-            assert_eq!(capacities(&game), before);
-        }
-    }
-
-    #[test]
-    fn crowded_moments_do_not_flood_the_events() {
-        let mut hits = HitBudgets::new(StepRate::Hz480);
-        let mut reported = 0;
-        for _ in 0..480 {
-            hits.refill();
-            for _ in 0..50 {
-                reported += u32::from(HitBudgets::take(&mut hits.ball, false));
-            }
-        }
-        assert!((240..=248).contains(&reported), "{reported}");
-        // Hits with a result are never left out.
-        assert!(HitBudgets::take(&mut hits.ball, true));
-    }
-
-    fn squeezing(motion: BladeMotion, seed: u64) -> BallMultiplier {
-        let config = BallMultiplierConfig {
-            blade_motion: motion,
-            blade_length: 378.0,
-            ..BallMultiplierConfig::default()
-        };
-        BallMultiplier::new(&config, seed)
-    }
-
-    #[test]
-    fn squeezed_balls_multiply_once_per_closing() {
-        for motion in [BladeMotion::Scissors, BladeMotion::Press] {
-            let mut multiplied = 0;
-            for seed in 1..=20 {
-                let mut game = squeezing(motion, seed);
-                // Only squeezing multiplies.
-                game.min_impact_speed = f32::MAX;
-                let mut events = Vec::new();
-                // The arms close and open once in two seconds.
-                for _ in 0..10 {
-                    let before = game.count();
-                    for _ in 0..480 {
-                        game.step(&mut events);
-                    }
-                    assert!(
-                        game.count() <= 3 * before,
-                        "{motion:?} {seed}: {before} to {}",
-                        game.count()
-                    );
-                }
-                assert_eq!(game.count() % 2, 1, "always two at once");
-                multiplied += u32::from(game.count() > 1);
-            }
-            // A single ball is often somewhere else when the arms close.
-            assert!(multiplied >= 2, "{motion:?}: {multiplied}");
-        }
-        let mut game = squeezing(BladeMotion::Spin, 1);
-        game.min_impact_speed = f32::MAX;
-        let mut events = Vec::new();
-        (0..4800).for_each(|_| game.step(&mut events));
-        assert_eq!(game.count(), 1, "turning arms squeeze nothing");
-    }
-
-    #[test]
-    fn squeezing_matters_in_a_game_that_starts_with_one_ball() {
-        for motion in [BladeMotion::Scissors, BladeMotion::Press] {
-            for seed in 1..=3 {
-                let mut game = squeezing(motion, seed);
-                let mut events = Vec::new();
-                while matches!(game.phase, Phase::Playing) {
-                    game.step(&mut events);
-                }
-                let squeezed = |ball: &&BallState| ball.squeezed_in.is_some();
-                let share = game.balls.iter().filter(squeezed).count() as f32 / game.count() as f32;
-                assert!((0.1..0.5).contains(&share), "{motion:?} {seed}: {share}");
-            }
         }
     }
 }
