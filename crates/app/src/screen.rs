@@ -1,8 +1,8 @@
 //! A part of the interface without a window, for tests.
 
 use eframe::egui::{
-    self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Ui, Vec2, accesskit,
-    epaint::ClippedShape, pos2, vec2,
+    self, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Ui, Vec2,
+    ViewportCommand, ViewportEvent, ViewportId, accesskit, epaint::ClippedShape, pos2, vec2,
 };
 
 use crate::theme;
@@ -17,6 +17,10 @@ pub struct Screen<T> {
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
     shapes: Vec<ClippedShape>,
     time: f64,
+    /// What the window was told in the last frame.
+    pub commands: Vec<ViewportCommand>,
+    /// The last text that was copied.
+    pub copied: Option<String>,
 }
 
 impl<T> Screen<T> {
@@ -38,6 +42,8 @@ impl<T> Screen<T> {
             nodes: Vec::new(),
             shapes: Vec::new(),
             time: 0.0,
+            commands: Vec::new(),
+            copied: None,
         };
         screen.frame(vec![]);
         screen.frame(vec![]);
@@ -52,19 +58,36 @@ impl<T> Screen<T> {
     }
 
     pub fn frame(&mut self, events: Vec<Event>) {
+        self.frame_with(events, vec![]);
+    }
+
+    /// Uses the close button of the window.
+    pub fn close(&mut self) {
+        self.frame_with(vec![], vec![ViewportEvent::Close]);
+    }
+
+    fn frame_with(&mut self, events: Vec<Event>, window: Vec<ViewportEvent>) {
         // Long enough for an animation, short enough for a click.
         self.time += 0.3;
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
         };
+        input.viewports.entry(ViewportId::ROOT).or_default().events = window;
         let (state, draw) = (&mut self.state, self.draw);
         let mut output = self.ctx.run_ui(input, |ui| draw(state, ui));
         let update = output.platform_output.accesskit_update.take().unwrap();
         self.focus = Some(update.focus);
         self.nodes = update.nodes;
+        for command in &output.platform_output.commands {
+            if let OutputCommand::CopyText(text) = command {
+                self.copied = Some(text.clone());
+            }
+        }
+        let window = output.viewport_output.remove(&ViewportId::ROOT);
+        self.commands = window.map_or(Vec::new(), |window| window.commands);
         self.shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();
     }

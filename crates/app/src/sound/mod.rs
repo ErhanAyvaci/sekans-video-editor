@@ -14,6 +14,7 @@ use sekans_audio::{Cue, Player as Synth, Sound as Kind};
 use sekans_config::SoundConfig;
 use sekans_sim::TimedEvent;
 
+use crate::trial;
 use aim::Aim;
 use device::{Device, Report, SystemSpeakers};
 use engine::{Gone, Link, Order};
@@ -55,7 +56,18 @@ pub struct Sound {
 impl Sound {
     /// `wake` is called when speakers appear or disappear.
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
+        Self::start(trial::is_silent(), wake)
+    }
+
+    fn start(is_muted: bool, wake: impl Fn() + Send + 'static) -> Self {
         let epoch = Instant::now();
+        if is_muted {
+            return Self {
+                is_missing: true,
+                is_on: false,
+                ..Self::with(epoch, None)
+            };
+        }
         let device = Device::start(SystemSpeakers { epoch }, wake).ok();
         Self {
             is_missing: device.is_none(),
@@ -238,6 +250,20 @@ mod tests {
     const DELAY: f64 = 0.03;
     /// How far the events are ahead of the picture.
     const AHEAD: f64 = 0.13;
+
+    #[test]
+    fn it_can_be_muted_for_tests_and_only_on_request() {
+        let mut muted = Sound::start(true, || {});
+        assert!(!muted.is_on() && muted.device.is_none());
+        // Not even the switch opens the speakers.
+        muted.turn(true);
+        muted.update(Mode::Playing, 0.0, &SoundConfig::default());
+        assert!(muted.device.is_none() && muted.link.is_none());
+
+        // The thread alone opens nothing before something is played.
+        let usual = Sound::start(false, || {});
+        assert!(usual.is_on() && usual.device.is_some() && !usual.is_wanted);
+    }
 
     /// A sound card and a video in which a ball hits the wall twice per second.
     struct Stage {

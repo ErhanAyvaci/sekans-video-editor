@@ -5,6 +5,7 @@ use std::{error::Error, time::Duration};
 use eframe::egui::{self, Key, Modifiers, RichText};
 
 use crate::{
+    export::{self, Exports, News},
     panel::{self, Panel},
     preview::Preview,
     settings::{
@@ -13,7 +14,7 @@ use crate::{
         store::{self, SaveState, Saver},
     },
     templates::{Event, Templates},
-    theme,
+    theme, trial,
 };
 
 pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
@@ -53,6 +54,8 @@ impl StudioApp {
         let ctx = cc.egui_ctx.clone();
         let library = folder.as_ref().map(|folder| folder.join(TEMPLATES));
         let templates = Templates::new(library, move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        let exports = Exports::new(move || ctx.request_repaint());
         let (config, notice, saver) = match folder {
             Some(folder) => {
                 let loaded = store::load(&folder, fresh);
@@ -71,7 +74,7 @@ impl StudioApp {
         };
         let mut app = Self {
             preview: Preview::new(state, cc.egui_ctx.clone())?,
-            controls: Controls::new(config, rng, notice, templates),
+            controls: Controls::new(config, rng, notice, templates, exports),
             saver,
             saved_revision: 0,
             size_checked: false,
@@ -90,12 +93,23 @@ impl StudioApp {
 }
 
 impl eframe::App for StudioApp {
+    /// Also called while the window is minimized.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.controls.exports.update(ctx);
+        for news in self.controls.exports.take_news() {
+            match news {
+                News::Opened => self.preview.pause(),
+                News::Say(message) => self.controls.say(message),
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.size_checked {
             let monitor = ui.input(|input| input.viewport().monitor_size);
             if let Some(monitor) = monitor {
                 self.size_checked = true;
-                if !window_fits(monitor) {
+                if !window_fits(monitor) && !trial::is_in_background() {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(true));
                 }
@@ -124,6 +138,18 @@ impl eframe::App for StudioApp {
                     .show_separator_line(false)
                     .frame(above)
                     .show(ui, |ui| self.controls.toolbar(ui));
+
+                if self.controls.exports.has_strip() {
+                    let mut strip = card.fill(theme::GROUND);
+                    strip.inner_margin.top = gap / 2;
+                    strip.inner_margin.bottom = gap / 2;
+                    strip.outer_margin.bottom = gap * 3 / 4;
+                    egui::Panel::top("export")
+                        .resizable(false)
+                        .show_separator_line(false)
+                        .frame(strip)
+                        .show(ui, |ui| self.controls.export_strip(ui));
+                }
 
                 let mut below = egui::Frame::new();
                 below.inner_margin.top = gap / 2;
@@ -156,6 +182,7 @@ impl eframe::App for StudioApp {
             });
 
         self.controls.dialogs(ui.ctx());
+        self.controls.begin_export(ui.ctx());
 
         if self.controls.session.revision() != self.saved_revision {
             self.save();
@@ -250,6 +277,7 @@ struct Controls {
     /// Result of the last button, and the revision it belongs to.
     message: Option<(u64, String)>,
     templates: Templates,
+    exports: Exports,
 }
 
 impl Controls {
@@ -258,6 +286,7 @@ impl Controls {
         rng: Rng,
         notice: Option<String>,
         templates: Templates,
+        exports: Exports,
     ) -> Self {
         Self {
             session: Session::new(config),
@@ -266,6 +295,7 @@ impl Controls {
             notice,
             message: None,
             templates,
+            exports,
         }
     }
 
@@ -292,17 +322,16 @@ impl Controls {
     /// The main action is on the right, everything else on the left.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_top(|ui| {
-            let make = "Video üret";
             let spacing = ui.spacing().item_spacing.x;
-            let others = ui.available_width() - button_width(ui, make) - spacing;
+            let main = theme::button_width(ui, export::NAME);
+            let others = ui.available_width() - main - spacing;
             // A second row rather than running into the main button.
             ui.allocate_ui(egui::vec2(others, theme::CONTROL_HEIGHT), |ui| {
                 ui.horizontal_wrapped(|ui| self.other_actions(ui));
             });
             let right = egui::Layout::right_to_left(egui::Align::Min);
             ui.with_layout(right, |ui| {
-                theme::primary_button(ui, false, make)
-                    .on_disabled_hover_text("Henüz hazır değil: video üretimi sonraki sürümlerde.");
+                self.exports.button(ui, self.session.errors().is_empty());
             });
         });
     }
@@ -342,6 +371,15 @@ impl Controls {
         ui.label(RichText::new(text).color(color).small());
     }
 
+    fn export_strip(&mut self, ui: &mut egui::Ui) {
+        self.exports.strip(ui, &self.session);
+    }
+
+    /// Call it when everything had the chance to change the settings.
+    fn begin_export(&mut self, ctx: &egui::Context) {
+        self.exports.begin(ctx, &self.session);
+    }
+
     /// Windows on top of everything else.
     fn dialogs(&mut self, ctx: &egui::Context) {
         match self.templates.show(ctx) {
@@ -355,6 +393,7 @@ impl Controls {
             }
             None => {}
         }
+        self.exports.question(ctx);
     }
 
     /// Remembers a message until the next change.
@@ -380,8 +419,8 @@ impl Controls {
                 visuals.error_fg_color,
             ),
             (Some(_), 1..) => (
-                "Bazı ayarlar birbirine uymuyor; soldaki “düzeltilmeli” yazan bölüme bak. \
-                 Değişikliklerin saklanıyor."
+                "Bazı ayarlar birbirine uymuyor; soldaki “düzeltilmeli” yazan bölüm düzelince \
+                 video üretebilirsin. Değişikliklerin saklanıyor."
                     .to_owned(),
                 visuals.error_fg_color,
             ),
@@ -396,15 +435,6 @@ impl Controls {
     }
 }
 
-/// Width of a button with this name.
-fn button_width(ui: &egui::Ui, name: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let text = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), font, egui::Color32::WHITE);
-    text.size().x + 2.0 * ui.spacing().button_padding.x
-}
-
 #[cfg(test)]
 mod tests {
     use sekans_config::ProjectConfig;
@@ -414,6 +444,15 @@ mod tests {
         screen::Screen,
         settings::{ball_mut, store::tests::TestFolder},
     };
+
+    fn controls_with(
+        config: ProjectConfig,
+        notice: Option<String>,
+        templates: Templates,
+    ) -> Controls {
+        let exports = export::tests::scripted().0;
+        Controls::new(config, Rng::new(1), notice, templates, exports)
+    }
 
     #[test]
     fn small_screens_start_with_a_maximized_window() {
@@ -429,7 +468,7 @@ mod tests {
     fn the_status_tells_the_most_important_thing() {
         let visuals = egui::Visuals::dark();
         let mut config = ProjectConfig::default();
-        let new = |config| Controls::new(config, Rng::new(1), None, Templates::new(None, || {}));
+        let new = |config| controls_with(config, None, Templates::new(None, || {}));
         let status = |controls: &Controls, saving| controls.status(&visuals, saving).0;
 
         let mut controls = new(config.clone());
@@ -452,9 +491,8 @@ mod tests {
     fn the_buttons_change_the_settings_and_undo_brings_them_back() {
         let mut start = ProjectConfig::default();
         start.texts.title = "Benim başlığım".to_owned();
-        let controls = Controls::new(
+        let controls = controls_with(
             start.clone(),
-            Rng::new(1),
             Some("Bilgi".to_owned()),
             Templates::new(None, || {}),
         );
@@ -464,10 +502,8 @@ mod tests {
             controls.status_line(ui, Some(&SaveState::Saved));
         });
         assert!(screen.is_disabled("Geri al"));
-        for name in ["Şablon kaydet", "Video üret"] {
-            assert!(screen.is_disabled(name), "{name}");
-            screen.click(name);
-        }
+        assert!(screen.is_disabled("Şablon kaydet"));
+        screen.click("Şablon kaydet");
         assert_eq!(screen.state.session.config(), &start);
 
         screen.click("Rastgele");
@@ -497,7 +533,7 @@ mod tests {
     fn desk(templates: Templates) -> Screen<Desk> {
         let config = ProjectConfig::default();
         let desk = Desk {
-            controls: Controls::new(config, Rng::new(1), None, templates),
+            controls: controls_with(config, None, templates),
             toggles: 0,
         };
         Screen::with_width(MIN_WINDOW_SIZE.x, desk, |desk, ui| {
@@ -680,14 +716,41 @@ mod tests {
         assert_eq!(seed(&screen), second, "the settings stay");
     }
 
+    /// The toolbar is drawn before the list that still holds the number.
+    #[test]
+    fn a_number_that_is_being_typed_gets_into_the_video() {
+        let (exports, script) = export::tests::scripted();
+        let mut controls =
+            controls_with(ProjectConfig::default(), None, Templates::new(None, || {}));
+        controls.exports = exports;
+        let mut screen = Screen::with_width(MIN_WINDOW_SIZE.x, controls, |controls, ui| {
+            controls.exports.update(ui.ctx());
+            controls.toolbar(ui);
+            controls.panel(ui);
+            controls.begin_export(ui.ctx());
+        });
+        let old = screen.state.session.config().clone();
+        screen.click("900");
+        screen.frame(vec![egui::Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        screen.frame(vec![egui::Event::Text("1200".to_owned())]);
+        assert_eq!(screen.state.session.config(), &old, "not meant yet");
+        screen.click(export::NAME);
+        let started = script.started.lock().unwrap();
+        assert_eq!(started.len(), 1);
+        assert_eq!(crate::settings::ball(&started[0]).gravity, 1200.0);
+        assert_eq!(&started[0], screen.state.session.config());
+    }
+
     #[test]
     fn the_toolbar_fits_into_the_smallest_window() {
-        let controls = Controls::new(
-            ProjectConfig::default(),
-            Rng::new(1),
-            None,
-            Templates::new(None, || {}),
-        );
+        let templates = Templates::new(None, || {});
+        let controls = controls_with(ProjectConfig::default(), None, templates);
         let width = MIN_WINDOW_SIZE.x - 2.0 * f32::from(theme::GAP);
         let screen = Screen::with_width(width, controls, |controls, ui| controls.toolbar(ui));
         let names = [

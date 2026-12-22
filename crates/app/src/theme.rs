@@ -1,8 +1,9 @@
 //! Brand colors and the dark egui theme built from them.
 
 use eframe::egui::{
-    self, Button, Color32, CornerRadius, FontId, Response, RichText, Stroke, TextStyle, Ui,
-    style::ScrollFadeStyle, style::WidgetVisuals, widget_style::WidgetState,
+    self, Button, Color32, CornerRadius, FontId, Response, RichText, Role, Sense, Stroke,
+    TextStyle, Ui, WidgetInfo, style::ScrollFadeStyle, style::WidgetVisuals,
+    widget_style::WidgetState,
 };
 
 use crate::fonts;
@@ -96,6 +97,51 @@ pub fn primary_button(ui: &mut Ui, enabled: bool, name: &str) -> Response {
         ui.add(Button::new(name))
     })
     .inner
+}
+
+/// Width of a button with this name.
+pub fn button_width(ui: &Ui, name: &str) -> f32 {
+    let font = TextStyle::Button.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font, Color32::WHITE);
+    text.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
+/// Height of a progress bar, in points.
+const BAR_HEIGHT: f32 = 6.0;
+
+/// A bar as wide as the space. Without a `share` of 0 to 1 a piece of it moves along.
+pub fn progress_bar(ui: &mut Ui, share: Option<f32>, name: &str) -> Response {
+    /// Length of the moving piece, and the seconds it needs for its way.
+    const PIECE: f32 = 0.25;
+    const TIME: f64 = 1.6;
+    let size = egui::vec2(ui.available_width(), BAR_HEIGHT);
+    let (rail, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, ui.is_enabled(), name);
+        info.value = share.map(|share| f64::from((share * 100.0).floor()));
+        info
+    });
+    let (start, end) = share.map_or_else(
+        || {
+            let way = (ui.input(|input| input.time) / TIME).fract() as f32;
+            let start = way * (1.0 + PIECE) - PIECE;
+            (start.max(0.0), (start + PIECE).min(1.0))
+        },
+        |share| (0.0, share.clamp(0.0, 1.0)),
+    );
+    let round = BAR_HEIGHT / 2.0;
+    ui.painter().rect_filled(rail, round, CONTROL);
+    if end > start {
+        let x = |share: f32| rail.left() + share * rail.width();
+        // Never narrower than its round ends.
+        let right = x(end).max((x(start) + BAR_HEIGHT).min(rail.right()));
+        let left = x(start).min(right - BAR_HEIGHT);
+        let fill = egui::Rect::from_x_y_ranges(left..=right, rail.y_range());
+        ui.painter().rect_filled(fill, round, BLUE);
+    }
+    response
 }
 
 /// A button without a frame, for something that is rarely needed.

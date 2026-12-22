@@ -241,6 +241,12 @@ impl Player {
         }
     }
 
+    pub fn pause(&mut self) {
+        if self.state == State::Playing {
+            self.state = State::Paused;
+        }
+    }
+
     /// Plays or pauses. A finished video starts over.
     pub fn toggle(&mut self) {
         match self.state {
@@ -320,6 +326,20 @@ mod tests {
             thread::sleep(Duration::from_micros(300));
             player.update(session, now);
         }
+    }
+
+    #[test]
+    fn pausing_never_starts_it() {
+        let session = Session::new(short_game());
+        let mut player = Player::new(Sound::silent(), || {});
+        arrive(&mut player, &session, 0.0);
+        for _ in 0..2 {
+            player.pause();
+            assert_eq!(player.state(), State::Paused);
+        }
+        player.state = State::Finished;
+        player.pause();
+        assert_eq!(player.state(), State::Finished);
     }
 
     /// Every frame as the export draws it.

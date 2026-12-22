@@ -61,6 +61,11 @@ impl Preview {
         self.player.toggle();
     }
 
+    /// Makes room for something else that is to be watched and heard.
+    pub fn pause(&mut self) {
+        self.player.pause();
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, session: &Session) {
         let now = ui.input(|input| input.time);
         self.player.update(session, now);

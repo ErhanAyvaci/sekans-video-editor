@@ -2,25 +2,72 @@
 //! is written to a text file and opened in Notepad.
 
 use std::{
+    any::Any,
+    cell::Cell,
     env, fs,
     io::{self, Write},
-    panic,
+    panic::{self, AssertUnwindSafe, PanicHookInfo},
     path::{Path, PathBuf},
     process::Command,
-    sync::Once,
+    sync::{
+        Once,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
 };
+
+use crate::trial;
 
 const REPORT_FILE: &str = "sekans-hata.txt";
 
 static REPORTER: Reporter = Reporter::new();
 
-/// Reports panics to the user in addition to the default stderr output.
+thread_local! {
+    /// Whether this thread is inside [`catch`].
+    static IS_CAUGHT: Cell<bool> = const { Cell::new(false) };
+}
+/// Number of threads inside [`catch`].
+static CATCHING: AtomicUsize = AtomicUsize::new(0);
+
+/// Reports panics to the user in addition to the default stderr output. Those inside [`catch`]
+/// are left to its caller.
 pub fn install_panic_hook() {
+    install_hook(show);
+}
+
+fn install_hook(show: impl Fn(&str) + Send + Sync + 'static) {
     let default_hook = panic::take_hook();
-    panic::set_hook(Box::new(move |info| {
-        show(&info.to_string());
+    panic::set_hook(Box::new(move |info: &PanicHookInfo<'_>| {
+        if !is_caught() {
+            show(&info.to_string());
+        }
         default_hook(info);
     }));
+}
+
+/// Runs work whose panics the user learns about in another way than through the report. The error
+/// is the text of the panic.
+pub fn catch<T>(work: impl FnOnce() -> T) -> Result<T, String> {
+    CATCHING.fetch_add(1, Ordering::SeqCst);
+    let was_caught = IS_CAUGHT.replace(true);
+    // What the work leaves behind is dropped with it.
+    let result = panic::catch_unwind(AssertUnwindSafe(work));
+    IS_CAUGHT.set(was_caught);
+    CATCHING.fetch_sub(1, Ordering::SeqCst);
+    result.map_err(|panic| panic_text(&*panic))
+}
+
+/// The work may use helper threads, and those of the export have no name. All other threads of
+/// the application have one.
+fn is_caught() -> bool {
+    IS_CAUGHT.get() || (CATCHING.load(Ordering::SeqCst) > 0 && thread::current().name().is_none())
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> String {
+    let text = panic.downcast_ref::<String>().map(String::as_str);
+    text.or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic")
+        .to_owned()
 }
 
 /// Shows a fatal error to the user. Only the first one of the run opens Notepad:
@@ -65,6 +112,10 @@ fn report_path() -> PathBuf {
 }
 
 fn open_in_notepad(path: &Path) -> io::Result<()> {
+    if trial::is_in_background() {
+        trial::note(&format!("not opened: {}", path.display()));
+        return Ok(());
+    }
     Command::new("notepad.exe").arg(path).spawn().map(drop)
 }
 
@@ -82,7 +133,7 @@ mod tests {
     use std::{
         process,
         sync::{
-            Barrier,
+            Barrier, Mutex,
             atomic::{AtomicUsize, Ordering},
         },
         thread,
@@ -129,6 +180,40 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn panics_of_the_export_do_not_use_up_the_report() {
+        static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        // Other tests may panic at the same time.
+        install_hook(|text| {
+            if text.contains("hook test") {
+                SHOWN.lock().unwrap().push(text.to_owned());
+            }
+        });
+        let caught = catch(|| panic!("hook test: export"));
+        assert_eq!(caught, Err::<(), _>("hook test: export".to_owned()));
+        let helper = catch(|| {
+            thread::scope(|scope| {
+                let helper = scope.spawn(|| panic!("hook test: helper"));
+                helper.join().map_err(panic::resume_unwind).unwrap_or(())
+            });
+        });
+        assert_eq!(helper, Err("hook test: helper".to_owned()));
+        assert_eq!(*SHOWN.lock().unwrap(), [""; 0]);
+
+        // Everything else is still reported, also while an export runs.
+        let fail = |name: &'static str| {
+            let other = thread::Builder::new().name(name.to_owned());
+            let other = other.spawn(move || panic!("hook test: {name}")).unwrap();
+            assert!(other.join().is_err());
+        };
+        catch(|| fail("preview")).unwrap();
+        fail("after");
+        // Not locked any more when an assertion fails, which calls the hook.
+        let shown = SHOWN.lock().unwrap().clone();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains("preview") && shown[1].contains("after"));
     }
 
     #[test]

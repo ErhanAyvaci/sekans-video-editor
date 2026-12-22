@@ -37,6 +37,14 @@ all = { level = "warn", priority = -1 }
 # Remove this once Phase 1 code is in place.
 unused_dependencies = "allow"
 
+# Full debug information made the build folder grow past 20 GB. File names and line numbers in
+# error messages stay.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Physics is slow without optimization. Debug assertions and overflow checks stay on.
 [profile.dev.package.sekans-sim]
 opt-level = 2
