@@ -1,6 +1,6 @@
 //! Turkish names and explanations of the settings.
 
-use sekans_config::{BladeMotion, Field, Look, SpawnRule, SqueezeEffect, Timbre, limits};
+use sekans_config::{Field, Look, SpawnRule, SqueezeEffect, Timbre, limits};
 
 /// Name of the setting. The same as in the messages of `validate`, except for technical words.
 pub fn label(field: Field) -> &'static str {
@@ -17,6 +17,7 @@ pub fn help(field: Field) -> &'static str {
         Field::SchemaVersion
         | Field::AppVersion
         | Field::BallMultiplier
+        | Field::Arms
         | Field::Texts
         | Field::Sound => "",
         Field::Mode => "Videoda oynanan oyun; şimdilik yalnızca Top Katlama var.",
@@ -44,16 +45,8 @@ pub fn help(field: Field) -> &'static str {
              çoğalmaz."
         }
         Field::BallCooldown => "Yeni top doğuran bir topun yeniden doğurabilmesi için geçen süre.",
-        Field::BladeMotion => "Çemberin içindeki kolların nasıl hareket ettiği.",
-        Field::BladeCount => "Ortadan çıkan kolların sayısı; 0 seçilirse kol olmaz.",
-        Field::BladeSpeed => {
-            "Kolların bir dakikada attığı tur; eksi değerler ters yöne döndürür, 0 durdurur."
-        }
-        Field::BladeLength => {
-            "Kolların boyu; toplar ucundan geçebilsin diye en uzun hâli top boyutuna bağlıdır."
-        }
-        Field::BladeThickness => "Kolların kalınlığı.",
-        Field::SqueezeDuration => "Kolların bir kez kapanıp yeniden açılması için geçen süre.",
+        Field::ArmStyle => "Çemberin içindeki kolların nasıl hareket ettiği.",
+        Field::ArmSetting(setting) => setting.description,
         Field::SqueezeEffect => "Kolların arasında sıkışan topların nasıl göründüğü.",
         Field::TimeLimit => "Hedefe ulaşılamazsa oyun bu sürenin sonunda biter.",
         Field::Look => "Videonun çizim tarzı; oyunun gidişini değiştirmez.",
@@ -68,7 +61,6 @@ pub fn help(field: Field) -> &'static str {
         Field::MilestoneVolume => "Yuvarlak sayılara ulaşınca çalan seslerin yüksekliği.",
         Field::FinaleVolume => "Finalde çalan seslerin yüksekliği.",
         Field::BurstCondition => "Finalde topların ne zaman dışarı patlayacağı.",
-        Field::PressDirection => "Pres plakalarının nereden geldiği.",
     }
 }
 
@@ -102,37 +94,6 @@ impl Choice for SpawnRule {
                 limits::MIN_DOUBLE_COOLDOWN
             ),
         }
-    }
-}
-
-impl Choice for BladeMotion {
-    const ALL: &'static [Self] = &Self::ALL;
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Spin => "Döner",
-            Self::Opposed => "Karşılıklı",
-            Self::Scissors => "Makas",
-            Self::Press => "Pres",
-        }
-    }
-
-    fn describe(self) -> String {
-        match self {
-            Self::Spin => "Kollar ortadaki göbeğin etrafında döner ve topları savurur.",
-            Self::Opposed => {
-                "Ortadan çıkan iki kol ters yönlere döner ve her buluşmada birleşir; arada sıkışan \
-                 toptan 2 yeni top doğar."
-            }
-            Self::Scissors => {
-                "Ortadan çıkan iki kol kapanıp açılır; arada sıkışan toptan 2 yeni top doğar."
-            }
-            Self::Press => {
-                "Sağdan ve soldan iki düz kol ortada buluşup açılır; arada sıkışan toptan 2 yeni \
-                 top doğar."
-            }
-        }
-        .to_owned()
     }
 }
 

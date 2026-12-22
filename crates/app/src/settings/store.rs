@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn unusable_files_are_put_aside_and_explained() {
-        let newer = r#"{"schema_version": 2, "yeni": true}"#.as_bytes();
+        let newer = r#"{"schema_version": 3, "yeni": true}"#.as_bytes();
         let cases: [(&[u8], &str); 6] = [
             (b"{\"schema_version\": 1, \"se", "bozulmuş"),
             (b"", "bozulmuş"),

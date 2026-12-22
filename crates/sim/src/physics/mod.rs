@@ -12,6 +12,8 @@ mod contacts;
 mod grid;
 mod vec2;
 
+pub use sekans_styles::Arm;
+
 use crate::{Arena, StepRate};
 use boundary::{Boundary, Part};
 use contacts::{Contact, Other};
@@ -23,16 +25,6 @@ const CONTACT_MARGIN: f32 = 0.3;
 
 /// Center of the circle in the video.
 const ORIGIN: Vec2 = Vec2::new(Arena::STANDARD.center[0], Arena::STANDARD.center[1]);
-
-/// Straight solid bar with round ends that moves on a given path.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Arm {
-    /// Centers of the two round ends in video pixels. The arm reaches half of its thickness
-    /// further.
-    pub ends: [[f32; 2]; 2],
-    /// Full width.
-    pub thickness: f32,
-}
 
 /// Everything that is fixed during a run.
 #[derive(Debug, Clone, PartialEq)]

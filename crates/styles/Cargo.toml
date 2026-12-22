@@ -1,0 +1,10 @@
+[package]
+name = "sekans-styles"
+description = "Arm styles: their settings, motion and looks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

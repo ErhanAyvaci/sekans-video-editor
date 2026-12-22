@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
-use crate::physics::{Arm, World};
+use crate::physics::World;
 use crate::{Arena, StepRate};
 
-use super::arms::{distance, separates};
 use super::random::Random;
+use super::solids::{Solids, separates};
 
 /// A ball that is about to appear.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +84,7 @@ impl Births {
         &mut self,
         tick: u64,
         world: &World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
     ) -> Option<(Birth, [f32; 2])> {
         while self.left > 0 {
@@ -92,7 +92,7 @@ impl Births {
             let mut birth = self.queue.pop_front()?;
             // A parent that is stuck between the arms comes back soon.
             if !world.is_held(birth.parent as usize) {
-                let (place, is_free) = self.place(birth.parent, world, arms, random);
+                let (place, is_free) = self.place(birth.parent, world, solids, random);
                 if is_free || birth.wait_until.is_some_and(|end| tick >= end) {
                     return Some((birth, place));
                 }
@@ -112,7 +112,7 @@ impl Births {
         &mut self,
         parent: u32,
         world: &World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
     ) -> ([f32; 2], bool) {
         let radius = world.settings().ball_radius;
@@ -139,8 +139,8 @@ impl Births {
                 start[0] + dx * cos - dy * sin,
                 start[1] + dx * sin + dy * cos,
             ];
-            if solid_clearance(world, arms, place) < 0.0
-                || arms.iter().any(|arm| separates(arm, start, place))
+            if solids.clearance(world, place) < 0.0
+                || solids.arms.iter().any(|arm| separates(arm, start, place))
             {
                 continue;
             }
@@ -154,28 +154,6 @@ impl Births {
         }
         (best.0, false)
     }
-}
-
-/// Distance to the closest solid part, negative inside of it.
-pub(super) fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f32 {
-    let radius = world.settings().ball_radius;
-    let hub_radius = world.settings().hub_radius;
-    let Arena {
-        center,
-        radius: limit,
-    } = Arena::STANDARD;
-    let from_center = (place[0] - center[0]).hypot(place[1] - center[1]);
-    let mut clearance = limit - from_center - radius;
-    if hub_radius > 0.0 {
-        clearance = clearance.min(from_center - hub_radius - radius);
-    }
-    if let Some(floor) = world.settings().floor {
-        clearance = clearance.min(floor - place[1] - radius);
-    }
-    for arm in arms {
-        clearance = clearance.min(distance(arm, place) - arm.thickness / 2.0 - radius);
-    }
-    clearance
 }
 
 /// Distance to the closest of the other balls, negative if they overlap.
@@ -197,7 +175,7 @@ pub(super) fn ball_clearance(
 /// of the circle, if possible, and apart from the others.
 pub(super) fn starting_place(
     world: &World,
-    arms: &[Arm],
+    solids: &Solids,
     heights: [f32; 2],
     random: &mut Random,
 ) -> [f32; 2] {
@@ -220,8 +198,9 @@ pub(super) fn starting_place(
             [x + dx, y + dy]
         };
         let others = (0..world.len()).map(|ball| world.center(ball));
-        let clearance =
-            solid_clearance(world, arms, place).min(ball_clearance(others, radius, place));
+        let clearance = solids
+            .clearance(world, place)
+            .min(ball_clearance(others, radius, place));
         if clearance >= 0.0 {
             return place;
         }
@@ -235,7 +214,7 @@ pub(super) fn starting_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::WorldSettings;
+    use crate::physics::{Arm, WorldSettings};
 
     const RADIUS: f32 = 9.0;
     const X: f32 = Arena::STANDARD.center[0];
@@ -273,6 +252,10 @@ mod tests {
             ends: [[X, Y - 100.0], [X, Y + 100.0]],
             thickness: 6.0,
         };
+        let solids = Solids {
+            arms: vec![arm],
+            filling: None,
+        };
         for start in [[X + 12.0, Y], [X, Y + 391.0], [X + 200.0, Y]] {
             for seed in 0..50 {
                 let mut world = world(&[arm]);
@@ -281,7 +264,7 @@ mod tests {
                 births.plan(birth(0));
                 births.start_step();
                 let (_, place) = births
-                    .next(1, &world, &[arm], &mut Random::new(seed))
+                    .next(1, &world, &solids, &mut Random::new(seed))
                     .expect("there is room");
                 let from_parent = distance(place, start);
                 assert!((18.0..19.0).contains(&from_parent), "{from_parent}");
@@ -316,11 +299,16 @@ mod tests {
         births.plan(birth(parent as u32));
         for tick in 1..=60 {
             births.start_step();
-            assert_eq!(births.next(tick, &world, &[], &mut random), None);
+            assert_eq!(
+                births.next(tick, &world, &Solids::default(), &mut random),
+                None
+            );
         }
         assert_eq!(births.len(), 1);
         births.start_step();
-        let (_, place) = births.next(61, &world, &[], &mut random).unwrap();
+        let (_, place) = births
+            .next(61, &world, &Solids::default(), &mut random)
+            .unwrap();
         assert!(distance(place, [X, Y]) < 19.0);
         assert!(births.is_empty());
     }
@@ -337,7 +325,8 @@ mod tests {
         let mut per_step = Vec::new();
         for tick in 1..=4 {
             births.start_step();
-            let born = std::iter::from_fn(|| births.next(tick, &world, &[], &mut random));
+            let born =
+                std::iter::from_fn(|| births.next(tick, &world, &Solids::default(), &mut random));
             per_step.push(born.count());
         }
         assert_eq!(per_step, [4, 4, 2, 0]);
@@ -360,7 +349,9 @@ mod tests {
         let mut born = 0;
         for tick in 1..=10 {
             births.start_step();
-            born += std::iter::from_fn(|| births.next(tick, &world, &[], &mut random)).count();
+            born +=
+                std::iter::from_fn(|| births.next(tick, &world, &Solids::default(), &mut random))
+                    .count();
         }
         assert_eq!(born, 5);
     }

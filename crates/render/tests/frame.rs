@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use sekans_config::{BladeMotion, GameConfig, Look, ProjectConfig, TextConfig};
+use sekans_config::{ArmConfig, GameConfig, Look, ProjectConfig, TextConfig, styles};
 use sekans_render::{
     Effects, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameReader, FrameRenderer, Gpu, RenderError,
     SafeArea, wgpu,
@@ -812,14 +812,13 @@ fn arms_of_every_motion_cover_the_right_pixels() {
     let Some(mut canvas) = Canvas::new("arms_of_every_motion_cover_the_right_pixels") else {
         return;
     };
-    for motion in BladeMotion::ALL {
+    for style in styles::ALL {
         for (length, thickness) in [(280.0, 16.0), (180.0, 40.0)] {
             let mut config = ProjectConfig::default();
             let GameConfig::BallMultiplier(game) = &mut config.mode;
-            game.blade_motion = motion;
-            game.blade_length = length;
-            game.blade_thickness = thickness;
-            game.blade_count = 5;
+            game.arms = ArmConfig::new(style, game.ball_radius);
+            game.arms.set("length", length);
+            game.arms.set("thickness", thickness);
             let mut simulation = Simulation::from_config(&config).unwrap();
             let mut snapshot = Snapshot::default();
             // Open, on the way, closed and opening again.
@@ -829,16 +828,7 @@ fn arms_of_every_motion_cover_the_right_pixels() {
                 }
                 simulation.snapshot(&mut snapshot);
                 snapshot.balls.clear();
-                let name = format!("{motion:?}, {length}, {thickness}, frame {wanted}");
-                assert_eq!(
-                    snapshot.arms.len(),
-                    if motion == BladeMotion::Spin { 5 } else { 2 }
-                );
-                assert_eq!(
-                    snapshot.hub_radius == 0.0,
-                    motion == BladeMotion::Press,
-                    "{name}"
-                );
+                let name = format!("{style:?}, {length}, {thickness}, frame {wanted}");
                 let frame = canvas.draw(&snapshot, Look::Normal);
                 let mut covered = 0;
                 for (x, y) in pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 390.0) {

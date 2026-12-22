@@ -3,20 +3,22 @@
 
 use std::time::{Duration, Instant};
 
-use sekans_config::{BladeMotion, GameConfig, PressDirection, ProjectConfig, SpawnRule};
+use sekans_config::styles::{self, Kind, Value};
+use sekans_config::{ArmConfig, GameConfig, ProjectConfig, SpawnRule};
 use sekans_sim::{EventKind, RunStatus, Simulation};
 
 fn main() {
     println!(
-        "motion     rule         seed  balls  second  events  frame ms: mean    99%  longest  last second"
+        "motion           rule         seed  balls  second  events  frame ms: mean    99%  longest  last second"
     );
-    for (motion, direction, name) in [
-        (BladeMotion::Spin, PressDirection::FromTop, "Spin"),
-        (BladeMotion::Opposed, PressDirection::FromTop, "Opposed"),
-        (BladeMotion::Scissors, PressDirection::FromTop, "Scissors"),
-        (BladeMotion::Press, PressDirection::FromTop, "Top press"),
-        (BladeMotion::Press, PressDirection::FromSides, "Side press"),
-    ] {
+    let styles = styles::ALL.iter();
+    for arms in styles.flat_map(|style| ArmConfig::variants(style, 9.0)) {
+        let mut name = arms.style().id.to_owned();
+        for (setting, value) in arms.iter() {
+            if let (Kind::Choice(_), Value::Choice(id)) = (&setting.kind, value) {
+                name += &format!(" {id}");
+            }
+        }
         for rule in SpawnRule::ALL {
             for seed in 1..=5 {
                 let mut config = ProjectConfig {
@@ -24,11 +26,9 @@ fn main() {
                     ..ProjectConfig::default()
                 };
                 let GameConfig::BallMultiplier(game) = &mut config.mode;
-                (game.blade_motion, game.press_direction) = (motion, direction);
-                game.blade_length = game.default_blade_length();
-                game.blade_thickness = game.default_blade_thickness();
+                game.arms = arms.clone();
                 game.spawn_rule = rule;
-                play(&config, name, &format!("{rule:?}"));
+                play(&config, &name, &format!("{rule:?}"));
             }
         }
     }
@@ -56,7 +56,7 @@ fn play(config: &ProjectConfig, motion: &str, rule: &str) {
     frames.sort();
     let ms = |time: Duration| time.as_secs_f64() * 1000.0;
     println!(
-        "{motion:<10} {rule:<12} {:>4} {:>6} {:>7.1} {:>7} {:>15.2} {:>6.2} {:>8.2} {:>12.2}",
+        "{motion:<16} {rule:<12} {:>4} {:>6} {:>7.1} {:>7} {:>15.2} {:>6.2} {:>8.2} {:>12.2}",
         config.seed,
         finale.event.count,
         finale.video_time,

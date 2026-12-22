@@ -1,12 +1,14 @@
 use std::collections::VecDeque;
 
-use crate::physics::{Arm, World};
+use sekans_styles::Mouth;
+
+use crate::physics::World;
 use crate::{Arena, Speed, StepRate};
 
-use super::births::{ball_clearance, solid_clearance};
+use super::births::ball_clearance;
 use super::effect::Effect;
-use super::mouth::Mouth;
 use super::random::Random;
+use super::solids::Solids;
 
 /// A ball that comes out from between the arms once there is room.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,7 +104,7 @@ impl Returns {
         tick: u64,
         opening: Option<&Mouth>,
         world: &mut World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
         mut change: impl FnMut(&mut World, &mut Random, Return, Change),
     ) {
@@ -122,7 +124,7 @@ impl Returns {
             let mut place = None;
             if is_ready {
                 let mouth = opening.filter(|mouth| mouth.number == entry.meeting);
-                place = mouth.and_then(|mouth| self.place(entry, mouth, world, arms, random));
+                place = mouth.and_then(|mouth| self.place(entry, mouth, world, solids, random));
                 let since = self.met.1.max(entry.from);
                 let mut is_late = entry.meeting < self.met.0 || tick >= since + self.patience;
                 if let Some([x, y]) = entry.balloon {
@@ -137,7 +139,7 @@ impl Returns {
                 }
                 if place.is_none() && is_late && searches > 0 {
                     searches -= 1;
-                    place = search(world, arms, world.center(entry.ball as usize), random);
+                    place = search(world, solids, world.center(entry.ball as usize), random);
                 }
             }
             match place {
@@ -156,7 +158,7 @@ impl Returns {
         entry: Return,
         mouth: &Mouth,
         world: &World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
     ) -> Option<[f32; 2]> {
         let radius = world.settings().ball_radius;
@@ -182,7 +184,7 @@ impl Returns {
                 }
             }
             let place = mouth.point(along, random.between(low, high));
-            let fits = mouth.locate(place).is_some() && solid_clearance(world, arms, place) >= 0.0;
+            let fits = mouth.locate(place).is_some() && solids.clearance(world, place) >= 0.0;
             if !fits {
                 continue;
             }
@@ -203,14 +205,14 @@ impl Returns {
 }
 
 /// Free place anywhere, rather close than far.
-fn search(world: &World, arms: &[Arm], home: [f32; 2], random: &mut Random) -> Option<[f32; 2]> {
+fn search(world: &World, solids: &Solids, home: [f32; 2], random: &mut Random) -> Option<[f32; 2]> {
     const TRIES: u16 = 30;
     let radius = world.settings().ball_radius;
     (1..=TRIES).find_map(|number| {
         let distance = 2.0 * Arena::STANDARD.radius * f32::from(number) / f32::from(TRIES);
         let [dx, dy] = random.in_disc(distance);
         let place = [home[0] + dx, home[1] + dy];
-        let is_free = solid_clearance(world, arms, place) >= 0.0
+        let is_free = solids.clearance(world, place) >= 0.0
             && ball_clearance(active_balls(world), radius, place) >= 0.0;
         is_free.then_some(place)
     })

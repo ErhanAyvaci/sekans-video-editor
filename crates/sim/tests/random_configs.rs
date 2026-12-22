@@ -4,9 +4,10 @@ mod games;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
-use sekans_config::{BladeMotion, PressDirection, ProjectConfig, SpawnRule, SqueezeEffect, limits};
+use sekans_config::styles::{Kind, Value};
+use sekans_config::{ArmConfig, ProjectConfig, SpawnRule, SqueezeEffect, limits};
 
-use games::{change, play};
+use games::{change, motions, play};
 use std::ops::RangeInclusive;
 
 struct Dice(ChaCha8Rng);
@@ -33,12 +34,12 @@ impl Dice {
         (low + ((high - low) as f32 * share) as u32).min(high)
     }
 
-    fn config(&mut self, motion: BladeMotion, direction: PressDirection) -> ProjectConfig {
+    fn config(&mut self, arms: &ArmConfig) -> ProjectConfig {
         let seed = self.0.next_u64();
         change(seed, |game| {
-            (game.blade_motion, game.press_direction) = (motion, direction);
             game.spawn_rule = SpawnRule::ALL[self.0.next_u32() as usize % 4];
             game.ball_radius = self.number(limits::BALL_RADIUS);
+            game.arms = arms.clone();
             let capacity = game.ball_capacity();
             // Larger numbers only take longer; the last test has them.
             game.max_balls = self.count(10..=capacity.min(1500));
@@ -49,23 +50,30 @@ impl Dice {
             game.max_speed = self.number(limits::MAX_SPEED);
             game.min_impact_speed = self.number(limits::MIN_IMPACT_SPEED);
             game.ball_cooldown = self.number(limits::BALL_COOLDOWN);
-            game.blade_count = self.count(limits::BLADE_COUNT);
-            game.blade_speed = self.number(limits::BLADE_SPEED);
-            let shortest = *limits::BLADE_LENGTH.start();
-            game.blade_length = self.number(shortest..=game.longest_blade());
-            let thinnest = *limits::BLADE_THICKNESS.start();
-            game.blade_thickness = self.number(thinnest..=game.thickest_blade());
+            for (setting, _) in arms.iter() {
+                let value = match &setting.kind {
+                    Kind::Count(range) => Value::Count(self.count(range.clone())),
+                    Kind::Number(..) => {
+                        let range = game.arms.number_range(setting, game.ball_radius).unwrap();
+                        // Long rounds would only make the short games boring.
+                        let is_time = setting.id == "duration";
+                        Value::Number(self.number(if is_time { 1.0..=4.0 } else { range }))
+                    }
+                    // Each choice has games of its own.
+                    Kind::Choice(_) => continue,
+                };
+                game.arms.set(setting.id, value);
+            }
             game.squeeze_effect = SqueezeEffect::ALL[self.0.next_u32() as usize % 2];
-            game.squeeze_duration = self.number(1.0..=4.0);
             game.time_limit = self.number(5.0..=8.0);
         })
     }
 }
 
-fn play_many(motion: BladeMotion, direction: PressDirection, seed: u64) {
+fn play_many(arms: &ArmConfig, seed: u64) {
     let mut dice = Dice(ChaCha8Rng::seed_from_u64(seed));
     for number in 0..60 {
-        let config = dice.config(motion, direction);
+        let config = dice.config(arms);
         assert_eq!(config.validate(), Ok(()));
         // Shown only if the test fails.
         println!("{number}: {config:?}");
@@ -74,53 +82,15 @@ fn play_many(motion: BladeMotion, direction: PressDirection, seed: u64) {
 }
 
 #[test]
-fn spin_1() {
-    play_many(BladeMotion::Spin, PressDirection::FromTop, 1);
-}
-
-#[test]
-fn spin_2() {
-    play_many(BladeMotion::Spin, PressDirection::FromTop, 2);
-}
-
-#[test]
-fn opposed_1() {
-    play_many(BladeMotion::Opposed, PressDirection::FromTop, 3);
-}
-
-#[test]
-fn opposed_2() {
-    play_many(BladeMotion::Opposed, PressDirection::FromTop, 4);
-}
-
-#[test]
-fn scissors_1() {
-    play_many(BladeMotion::Scissors, PressDirection::FromTop, 5);
-}
-
-#[test]
-fn scissors_2() {
-    play_many(BladeMotion::Scissors, PressDirection::FromTop, 6);
-}
-
-#[test]
-fn press_from_top_1() {
-    play_many(BladeMotion::Press, PressDirection::FromTop, 7);
-}
-
-#[test]
-fn press_from_top_2() {
-    play_many(BladeMotion::Press, PressDirection::FromTop, 8);
-}
-
-#[test]
-fn press_from_sides_1() {
-    play_many(BladeMotion::Press, PressDirection::FromSides, 9);
-}
-
-#[test]
-fn press_from_sides_2() {
-    play_many(BladeMotion::Press, PressDirection::FromSides, 10);
+fn random_games_with_every_motion() {
+    std::thread::scope(|scope| {
+        for (number, arms) in motions().enumerate() {
+            for part in 1..=2 {
+                let arms = arms.clone();
+                scope.spawn(move || play_many(&arms, 2 * number as u64 + part));
+            }
+        }
+    });
 }
 
 #[test]

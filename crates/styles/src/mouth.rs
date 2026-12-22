@@ -1,18 +1,18 @@
-use crate::Arena;
+use crate::CENTER;
 
 /// Space between two arms that meet.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Mouth {
+pub struct Mouth {
     /// Counts the meetings, starting at 1.
     pub number: u32,
-    pub shape: Shape,
+    pub shape: MouthShape,
     /// Of each arm.
     pub thickness: f32,
 }
 
 /// Lengths and angles go to the middle lines of the arms.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Shape {
+pub enum MouthShape {
     /// Both arms start at the center of the circle.
     Hinged {
         /// Where they meet, as a vector of length 1.
@@ -38,7 +38,7 @@ pub(super) enum Shape {
 
 /// Where a ball is in a mouth.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Spot {
+pub struct Spot {
     /// Distance from the hinge, or from the middle of the arms.
     pub along: f32,
     /// Free space across the mouth at this place. Negative if the arms overlap.
@@ -52,16 +52,16 @@ impl Mouth {
     pub fn pressing(&self) -> f32 {
         match self.shape {
             // They meet on a vertical line.
-            Shape::Hinged { .. } => 0.0,
-            Shape::Parallel { across, .. } => across[1].atan2(across[0]),
+            MouthShape::Hinged { .. } => 0.0,
+            MouthShape::Parallel { across, .. } => across[1].atan2(across[0]),
         }
     }
 
     /// `None` outside of the mouth. It goes on beyond the ends of the arms, up to the circle.
     pub fn locate(&self, place: [f32; 2]) -> Option<Spot> {
-        let [x, y] = [0, 1].map(|axis| place[axis] - Arena::STANDARD.center[axis]);
+        let [x, y] = [0, 1].map(|axis| place[axis] - CENTER[axis]);
         let (along, beyond) = match self.shape {
-            Shape::Hinged {
+            MouthShape::Hinged {
                 direction: [dx, dy],
                 half_angle,
                 length,
@@ -70,7 +70,7 @@ impl Mouth {
                 let is_inside = dx * x + dy * y >= along * half_angle[1];
                 (is_inside.then_some(along)?, along > length)
             }
-            Shape::Parallel {
+            MouthShape::Parallel {
                 across,
                 lengthwise,
                 middle,
@@ -94,28 +94,29 @@ impl Mouth {
     /// Whether the arms are still more than a right angle away from the meeting. Balls that are
     /// caught so early would be gone for too long.
     pub fn is_wide(&self) -> bool {
-        matches!(self.shape, Shape::Hinged { half_angle, .. } if half_angle[1] < 0.0)
+        matches!(self.shape, MouthShape::Hinged { half_angle, .. } if half_angle[1] < 0.0)
     }
 
+    /// Free space across the mouth at this place. Negative if the arms overlap.
     pub fn width(&self, along: f32) -> f32 {
         let between_lines = match self.shape {
             // Beyond a right angle the arms are no longer in the way.
-            Shape::Hinged { half_angle, .. } if half_angle[1] < 0.0 => 2.0 * along,
-            Shape::Hinged { half_angle, .. } => 2.0 * along * half_angle[0],
-            Shape::Parallel { lines, .. } => lines[1] - lines[0],
+            MouthShape::Hinged { half_angle, .. } if half_angle[1] < 0.0 => 2.0 * along,
+            MouthShape::Hinged { half_angle, .. } => 2.0 * along * half_angle[0],
+            MouthShape::Parallel { lines, .. } => lines[1] - lines[0],
         };
         between_lines - self.thickness
     }
 
     /// Place in the video, `aside` pixels beside the line in the middle between the arms.
     pub fn point(&self, along: f32, aside: f32) -> [f32; 2] {
-        let [x, y] = Arena::STANDARD.center;
+        let [x, y] = CENTER;
         match self.shape {
-            Shape::Hinged {
+            MouthShape::Hinged {
                 direction: [dx, dy],
                 ..
             } => [x + dx * along - dy * aside, y + dy * along + dx * aside],
-            Shape::Parallel { lines, .. } => {
+            MouthShape::Parallel { lines, .. } => {
                 self.parallel_point(along, (lines[0] + lines[1]) / 2.0 + aside)
             }
         }
@@ -128,8 +129,8 @@ impl Mouth {
             return place;
         }
         match self.shape {
-            Shape::Hinged { .. } => self.point(spot.along, 0.0),
-            Shape::Parallel { meeting, .. } => self.parallel_point(spot.along, meeting),
+            MouthShape::Hinged { .. } => self.point(spot.along, 0.0),
+            MouthShape::Parallel { meeting, .. } => self.parallel_point(spot.along, meeting),
         }
     }
 
@@ -137,8 +138,8 @@ impl Mouth {
     /// [`point`](Self::point).
     pub fn meeting_aside(&self) -> f32 {
         match self.shape {
-            Shape::Hinged { .. } => 0.0,
-            Shape::Parallel { lines, meeting, .. } => meeting - (lines[0] + lines[1]) / 2.0,
+            MouthShape::Hinged { .. } => 0.0,
+            MouthShape::Parallel { lines, meeting, .. } => meeting - (lines[0] + lines[1]) / 2.0,
         }
     }
 
@@ -146,10 +147,10 @@ impl Mouth {
     /// It is this wide across. In the middle if there is no room.
     pub fn keep_between(&self, place: [f32; 2], along: f32, half_width: f32) -> [f32; 2] {
         let margin = self.thickness / 2.0 + half_width;
-        let center = Arena::STANDARD.center;
+        let center = CENTER;
         let [x, y] = [0, 1].map(|axis| place[axis] - center[axis]);
         match self.shape {
-            Shape::Hinged {
+            MouthShape::Hinged {
                 direction: [dx, dy],
                 half_angle: [sin, cos],
                 length,
@@ -167,7 +168,7 @@ impl Mouth {
                     center[1] + distance * (dy * cos + dx * sin),
                 ]
             }
-            Shape::Parallel {
+            MouthShape::Parallel {
                 across,
                 lines,
                 half_length,
@@ -188,7 +189,7 @@ impl Mouth {
     }
 
     fn parallel_point(&self, along: f32, line: f32) -> [f32; 2] {
-        let Shape::Parallel {
+        let MouthShape::Parallel {
             across,
             lengthwise,
             middle,
@@ -197,8 +198,6 @@ impl Mouth {
         else {
             unreachable!("only for parallel arms");
         };
-        [0, 1].map(|axis| {
-            Arena::STANDARD.center[axis] + line * across[axis] + (middle + along) * lengthwise[axis]
-        })
+        [0, 1].map(|axis| CENTER[axis] + line * across[axis] + (middle + along) * lengthwise[axis])
     }
 }

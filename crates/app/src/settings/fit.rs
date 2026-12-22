@@ -1,7 +1,7 @@
 //! Slider ends that depend on other settings, and one-click repairs for settings that do not fit
 //! together.
 
-use sekans_config::{BallMultiplierConfig, BladeMotion, Field, limits};
+use sekans_config::{BallMultiplierConfig, Field, limits, styles::Value};
 
 /// Most balls the user can ask for at this ball size.
 pub fn most_balls(ball_radius: f32) -> u32 {
@@ -77,15 +77,19 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
             &|ball| ball.initial_balls = initial,
         );
     }
-    let longest = ball.longest_blade();
-    let no_blades = ball.blade_motion == BladeMotion::Spin && ball.blade_count == 0;
-    if ball.blade_length > longest && !no_blades {
-        let longest = longest.floor();
-        offer(
-            Field::BladeLength,
-            format!("Kolu {longest} px yap"),
-            &|ball| ball.blade_length = longest,
-        );
+    for (setting, value) in ball.arms.iter() {
+        if let Value::Number(value) = value
+            && ball.arms.uses(setting, ball.ball_radius)
+            && let Some(most) = ball.arms.most(setting, ball.ball_radius)
+            && value > most.value
+        {
+            let most = most.value.floor();
+            offer(
+                Field::ArmSetting(setting),
+                format!("Kolu {most} px yap"),
+                &|ball| ball.arms.set(setting.id, most),
+            );
+        }
     }
     fixes
 }
@@ -101,7 +105,7 @@ fn largest_radius(balls: u32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use sekans_config::ProjectConfig;
+    use sekans_config::{ArmConfig, ProjectConfig, styles};
 
     use super::*;
     use crate::settings::{ball_mut, random::Rng};
@@ -159,11 +163,10 @@ mod tests {
                 goal: rng.step(10, 5000, 1),
                 max_balls: rng.step(10, 5000, 1),
                 ball_radius: rng.step(40, 400, 1) as f32 / 10.0,
-                blade_motion: rng.pick(&BladeMotion::ALL),
-                blade_length: rng.step(60, 600, 1) as f32,
-                blade_count: rng.step(0, 12, 1),
+                arms: ArmConfig::new(rng.pick(styles::ALL), 9.0),
                 ..Default::default()
             };
+            ball.arms.set("length", rng.step(60, 400, 1) as f32);
             // Small counts are where the starting balls get in the way.
             if rng.step(0, 1, 1) == 0 {
                 ball.goal = rng.step(10, 60, 1);

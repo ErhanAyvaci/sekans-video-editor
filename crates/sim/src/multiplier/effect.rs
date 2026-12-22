@@ -1,6 +1,6 @@
-use crate::{Ball, StepRate};
+use sekans_styles::Mouth;
 
-use super::mouth::Mouth;
+use crate::{Ball, StepRate};
 
 /// What is visible of a ball besides its place. It never changes the size in the physics.
 #[derive(Debug, Clone, Copy, PartialEq)]

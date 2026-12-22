@@ -1,27 +1,26 @@
 //! "Top Katlama": balls multiply when they hit the outer circle or get squeezed by the arms.
 
-mod arms;
 mod births;
 mod burst;
 mod effect;
-mod mouth;
 mod random;
 mod returns;
+mod solids;
 
 use sekans_config::{BallMultiplierConfig, SpawnRule, SqueezeEffect, limits};
+use sekans_styles::{Motion, Mouth, Spot};
 
-use crate::physics::{Arm, Obstacle, World, WorldSettings};
+use crate::physics::{Obstacle, World, WorldSettings};
 use crate::{
     Arena, Ball, EventKind, FINALE_BURST_AT, FINALE_DURATION, FRAMES_PER_SECOND, Finale, GameMode,
-    Outcome, Press, RunStatus, SimEvent, Snapshot, Speed, StepRate,
+    Outcome, RunStatus, SimEvent, Snapshot, Speed, StepRate,
 };
-use arms::Arms;
 use births::{Birth, Births};
 use burst::Burst;
 use effect::{Effect, Held};
-use mouth::{Mouth, Spot};
 use random::Random;
 use returns::{Change, Return, Returns};
+use solids::Solids;
 
 /// Counts that are celebrated on the way. The goal has its own event.
 const MILESTONES: [u32; 9] = [10, 50, 100, 250, 500, 1000, 2500, 5000, 10_000];
@@ -57,9 +56,9 @@ pub(crate) struct BallMultiplier {
     time_limit: u64,
 
     random: Random,
-    motion: Arms,
+    motion: Box<dyn Motion>,
     /// Where the arms are now.
-    arms: Vec<Arm>,
+    solids: Solids,
     world: World,
     /// Says more about the balls of the world, in the same order.
     balls: Vec<BallState>,
@@ -157,9 +156,8 @@ impl HitBudgets {
 impl BallMultiplier {
     /// Needs a valid config.
     pub fn new(config: &BallMultiplierConfig, seed: u64) -> Self {
-        let motion = Arms::new(config);
-        let mut arms = Vec::new();
-        motion.place(0.0, &mut arms);
+        let motion = config.arms.motion(config.ball_radius);
+        let solids = Solids::new(&*motion, 0.0);
         let settings = WorldSettings {
             gravity: config.gravity,
             bounce: config.bounce,
@@ -167,9 +165,9 @@ impl BallMultiplier {
             max_balls: config.max_balls,
             ball_radius: config.ball_radius,
             hub_radius: motion.hub_radius(),
-            floor: motion.table(),
+            floor: motion.floor(),
         };
-        let world = World::new(settings, &arms);
+        let world = World::new(settings, &solids.arms);
         let rate = world.step_rate();
         let steps = |seconds: f32| (f64::from(seconds) * f64::from(rate.hz())).ceil() as u64;
         // The video consists of whole frames.
@@ -184,7 +182,7 @@ impl BallMultiplier {
             time_limit: frames * u64::from(rate.steps_per_frame(Speed::Normal)),
             random: Random::new(seed),
             motion,
-            arms,
+            solids,
             world,
             balls: Vec::with_capacity(max_balls),
             births: Births::new(rate, max_balls),
@@ -204,7 +202,7 @@ impl BallMultiplier {
         for _ in 0..config.initial_balls {
             let place = births::starting_place(
                 &game.world,
-                &game.arms,
+                &game.solids,
                 game.motion.start_heights(),
                 &mut game.random,
             );
@@ -261,13 +259,13 @@ impl BallMultiplier {
         let playing = matches!(self.phase, Phase::Playing);
         let time = self.time();
         let [closing, opening] = self.motion.mouths(time);
-        self.motion.place(time, &mut self.arms);
+        self.solids.place(&*self.motion, time);
         if let Some(mouth) = &closing {
             // Before the arms move, so that no ball has to give way where it cannot.
             self.find_stuck(mouth);
             self.catch(mouth, playing, events);
         }
-        self.world.step(&self.arms);
+        self.world.step(&self.solids.arms);
         if let Some(mouth) = &closing {
             self.find_crowded(mouth);
             self.catch(mouth, playing, events);
@@ -450,7 +448,7 @@ impl BallMultiplier {
             self.tick,
             opening,
             &mut self.world,
-            &self.arms,
+            &self.solids,
             &mut self.random,
             |world, random, entry, change| {
                 let parent = &mut self.balls[entry.ball as usize];
@@ -527,7 +525,7 @@ impl BallMultiplier {
         self.births.start_step();
         while let Some((birth, place)) =
             self.births
-                .next(self.tick, &self.world, &self.arms, &mut self.random)
+                .next(self.tick, &self.world, &self.solids, &mut self.random)
         {
             let parent = birth.parent as usize;
             // Different enough to go separate ways soon.
@@ -611,7 +609,8 @@ impl GameMode for BallMultiplier {
             burst.step(dt);
         }
         // The arms fade out while they go on moving.
-        self.motion.place(self.time(), &mut self.arms);
+        let time = self.time();
+        self.solids.place(&*self.motion, time);
     }
 
     fn snapshot(&self, out: &mut Snapshot) {
@@ -624,8 +623,7 @@ impl GameMode for BallMultiplier {
             balls,
             arms,
             hub_radius,
-            press,
-            blades,
+            parts,
             count,
             goal,
             finale,
@@ -636,13 +634,10 @@ impl GameMode for BallMultiplier {
         *ball_radius = self.world.settings().ball_radius;
         balls.clear();
         balls.extend((0..self.balls.len()).map(|ball| self.picture(ball)));
-        *press = self.motion.press(self.time()).map(|closed| Press {
-            closed,
-            table: self.motion.table(),
-        });
-        arms.clone_from(&self.arms);
+        arms.clone_from(&self.solids.arms);
+        parts.clear();
+        self.motion.parts(self.time(), arms, parts);
         *hub_radius = self.motion.hub_radius();
-        *blades = self.motion.blades(self.time());
         *count = self.count();
         *goal = self.goal;
         *finale = match self.phase {
@@ -668,45 +663,44 @@ impl GameMode for BallMultiplier {
 
 #[cfg(test)]
 mod tests {
-    use sekans_config::{BladeMotion, PressDirection};
+    use sekans_styles::ArmConfig;
 
     use super::*;
 
-    /// The motions that squeeze.
-    const SQUEEZING: [(BladeMotion, PressDirection); 4] = [
-        (BladeMotion::Opposed, PressDirection::FromTop),
-        (BladeMotion::Scissors, PressDirection::FromTop),
-        (BladeMotion::Press, PressDirection::FromTop),
-        (BladeMotion::Press, PressDirection::FromSides),
-    ];
+    /// All arms, with their usual sizes.
+    fn motions() -> impl Iterator<Item = ArmConfig> {
+        let styles = sekans_styles::ALL.iter();
+        styles.flat_map(|style| ArmConfig::variants(style, 9.0))
+    }
+
+    /// Those that squeeze.
+    fn squeezing() -> impl Iterator<Item = ArmConfig> {
+        motions().filter(|arms| arms.style().squeezes)
+    }
 
     /// With the usual sizes and some changes.
     fn game(
-        motion: (BladeMotion, PressDirection),
+        arms: &ArmConfig,
         seed: u64,
         change: impl FnOnce(&mut BallMultiplierConfig),
     ) -> BallMultiplier {
         let mut config = BallMultiplierConfig {
-            blade_motion: motion.0,
-            press_direction: motion.1,
+            arms: arms.clone(),
             ..BallMultiplierConfig::default()
         };
-        config.blade_length = config.default_blade_length();
-        config.blade_thickness = config.default_blade_thickness();
         change(&mut config);
         BallMultiplier::new(&config, seed)
     }
 
     #[test]
     fn a_step_needs_no_new_memory() {
-        let spin = (BladeMotion::Spin, PressDirection::FromTop);
-        for motion in [spin].into_iter().chain(SQUEEZING) {
-            let mut game = game(motion, 2, |config| {
+        for motion in motions() {
+            let mut game = game(&motion, 2, |config| {
                 config.spawn_rule = SpawnRule::PlusThree;
             });
             let capacities = |game: &BallMultiplier| {
                 [
-                    game.arms.capacity(),
+                    game.solids.arms.capacity(),
                     game.balls.capacity(),
                     game.births.capacity(),
                     game.returns.capacity(),
@@ -740,11 +734,11 @@ mod tests {
 
     #[test]
     fn a_ball_multiplies_at_most_once_per_meeting() {
-        for motion in SQUEEZING {
+        for motion in squeezing() {
             for squeeze_effect in SqueezeEffect::ALL {
                 let mut squeezes = 0;
                 for seed in 1..=5 {
-                    let mut game = game(motion, seed, |config| {
+                    let mut game = game(&motion, seed, |config| {
                         config.initial_balls = 20;
                         config.squeeze_effect = squeeze_effect;
                     });
@@ -783,9 +777,9 @@ mod tests {
 
     #[test]
     fn every_squeeze_adds_exactly_two_balls() {
-        for motion in SQUEEZING {
+        for motion in squeezing() {
             for squeeze_effect in SqueezeEffect::ALL {
-                let mut game = game(motion, 3, |config| {
+                let mut game = game(&motion, 3, |config| {
                     config.initial_balls = 50;
                     config.squeeze_effect = squeeze_effect;
                 });
@@ -806,21 +800,21 @@ mod tests {
     }
 
     #[test]
-    fn turning_arms_squeeze_nothing() {
-        let mut game = game((BladeMotion::Spin, PressDirection::FromTop), 1, |config| {
-            config.initial_balls = 50;
-        });
-        game.min_impact_speed = f32::MAX;
-        let mut events = Vec::new();
-        (0..4800).for_each(|_| game.step(&mut events));
-        assert_eq!(game.count(), 50);
-        assert!(events.iter().all(|event| event.kind != EventKind::Squeeze));
+    fn other_arms_squeeze_nothing() {
+        for motion in motions().filter(|arms| !arms.style().squeezes) {
+            let mut game = game(&motion, 1, |config| config.initial_balls = 50);
+            game.min_impact_speed = f32::MAX;
+            let mut events = Vec::new();
+            (0..4800).for_each(|_| game.step(&mut events));
+            assert_eq!(game.count(), 50);
+            assert!(events.iter().all(|event| event.kind != EventKind::Squeeze));
+        }
     }
 
     #[test]
     fn a_crowd_between_the_arms_does_not_multiply_all_at_once() {
-        for motion in SQUEEZING {
-            let mut game = game(motion, 1, |_| {});
+        for motion in squeezing() {
+            let mut game = game(&motion, 1, |_| {});
             let mut events = Vec::new();
             let mut per_meeting = std::collections::BTreeMap::new();
             while matches!(game.phase, Phase::Playing) {
@@ -838,10 +832,10 @@ mod tests {
 
     #[test]
     fn balls_come_out_without_touching_anything() {
-        for motion in SQUEEZING {
+        for motion in squeezing() {
             let mut came_out = 0;
             for seed in 1..=3 {
-                let mut game = game(motion, seed, |config| config.initial_balls = 50);
+                let mut game = game(&motion, seed, |config| config.initial_balls = 50);
                 let mut events = Vec::new();
                 while game.count() < 500 && matches!(game.phase, Phase::Playing) {
                     let held: Vec<usize> = (0..game.balls.len())
@@ -862,7 +856,7 @@ mod tests {
                             .map(|other| game.world.center(other));
                         let clearance = births::ball_clearance(others, 9.0, place);
                         assert!(clearance > -0.01, "{motion:?}: {clearance}");
-                        let solid = births::solid_clearance(&game.world, &game.arms, place);
+                        let solid = game.solids.clearance(&game.world, place);
                         assert!(solid > -0.01, "{motion:?}: {solid}");
                     }
                 }
@@ -873,9 +867,9 @@ mod tests {
 
     #[test]
     fn a_waiting_ball_is_not_lost_when_the_game_ends() {
-        for motion in SQUEEZING {
+        for motion in squeezing() {
             // Ends while the arms are closed.
-            let mut game = game(motion, 1, |config| {
+            let mut game = game(&motion, 1, |config| {
                 config.initial_balls = 50;
                 config.time_limit = 5.05;
             });

@@ -3,7 +3,7 @@
 use eframe::{egui, wgpu};
 use sekans_config::Look;
 use sekans_render::{Effects, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError};
-use sekans_sim::{Ball, Blades, Snapshot};
+use sekans_sim::{Ball, Snapshot};
 
 const FRAME_SIZE: egui::Vec2 = egui::vec2(FRAME_WIDTH as f32, FRAME_HEIGHT as f32);
 
@@ -58,13 +58,6 @@ fn sample() -> Snapshot {
             .zip(centers)
             .map(|(generation, center)| Ball::new(center, generation))
             .collect(),
-        blades: Blades {
-            count: 6,
-            angle: 0.26,
-            length: 290.0,
-            thickness: 16.0,
-            hub_radius: 28.0,
-        },
         ..Snapshot::default()
     }
 }

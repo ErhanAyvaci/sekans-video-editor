@@ -7,8 +7,9 @@ pub mod session;
 pub mod store;
 
 use sekans_config::{
-    BallMultiplierConfig, BladeMotion, Field, GameConfig, Look, ProjectConfig, SpawnRule,
+    ArmConfig, BallMultiplierConfig, Field, GameConfig, Look, ProjectConfig, SpawnRule,
     SqueezeEffect, Timbre,
+    styles::{Choice, Kind, Value},
 };
 
 /// The value behind one setting.
@@ -18,7 +19,9 @@ pub enum Slot<'a> {
     Number(&'a mut f32),
     Text(&'a mut String),
     SpawnRule(&'a mut SpawnRule),
-    BladeMotion(&'a mut BladeMotion),
+    ArmStyle(&'a mut ArmConfig),
+    /// An option of a style.
+    Option(&'a mut &'static str, &'static [Choice]),
     SqueezeEffect(&'a mut SqueezeEffect),
     Look(&'a mut Look),
     Timbre(&'a mut Timbre),
@@ -37,7 +40,7 @@ pub fn slot(config: &mut ProjectConfig, field: Field) -> Option<Slot<'_>> {
         | Field::Sound
         // Not on the panel yet.
         | Field::BurstCondition
-        | Field::PressDirection => return None,
+        | Field::Arms => return None,
         Field::Seed => Slot::Seed(&mut config.seed),
         Field::InitialBalls => Slot::Count(&mut ball.initial_balls),
         Field::Goal => Slot::Count(&mut ball.goal),
@@ -49,12 +52,13 @@ pub fn slot(config: &mut ProjectConfig, field: Field) -> Option<Slot<'_>> {
         Field::MaxSpeed => Slot::Number(&mut ball.max_speed),
         Field::MinImpactSpeed => Slot::Number(&mut ball.min_impact_speed),
         Field::BallCooldown => Slot::Number(&mut ball.ball_cooldown),
-        Field::BladeMotion => Slot::BladeMotion(&mut ball.blade_motion),
-        Field::BladeCount => Slot::Count(&mut ball.blade_count),
-        Field::BladeSpeed => Slot::Number(&mut ball.blade_speed),
-        Field::BladeLength => Slot::Number(&mut ball.blade_length),
-        Field::BladeThickness => Slot::Number(&mut ball.blade_thickness),
-        Field::SqueezeDuration => Slot::Number(&mut ball.squeeze_duration),
+        Field::ArmStyle => Slot::ArmStyle(&mut ball.arms),
+        Field::ArmSetting(setting) => match (ball.arms.value_mut(setting.id)?, &setting.kind) {
+            (Value::Count(value), _) => Slot::Count(value),
+            (Value::Number(value), _) => Slot::Number(value),
+            (Value::Choice(value), Kind::Choice(choices)) => Slot::Option(value, choices),
+            _ => return None,
+        },
         Field::SqueezeEffect => Slot::SqueezeEffect(&mut ball.squeeze_effect),
         Field::TimeLimit => Slot::Number(&mut ball.time_limit),
         Field::Look => Slot::Look(&mut config.look),

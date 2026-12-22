@@ -1,3 +1,4 @@
+use sekans_styles::ArmConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::{APP_VERSION, SCHEMA_VERSION};
@@ -5,6 +6,7 @@ use crate::{APP_VERSION, SCHEMA_VERSION};
 /// Everything needed to produce one video.
 ///
 /// The fields can be set freely; [`validate`](Self::validate) tells whether the result is usable.
+/// Read it with [`from_json`](Self::from_json) only: Serde alone does not know the arms.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
@@ -52,7 +54,7 @@ impl Default for GameConfig {
 
 /// Settings of "Top Katlama". The allowed ranges are in [`limits`](crate::limits).
 ///
-/// Settings that the chosen [`BladeMotion`] does not use are ignored: any finite value is valid.
+/// Settings of the arms that change nothing at the moment are ignored: any finite value is valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BallMultiplierConfig {
@@ -77,22 +79,10 @@ pub struct BallMultiplierConfig {
     pub min_impact_speed: f32,
     /// Seconds until the same ball can multiply again.
     pub ball_cooldown: f32,
-    pub blade_motion: BladeMotion,
-    /// Only for [`BladeMotion::Press`].
-    pub press_direction: PressDirection,
-    /// Number of arms starting at the center. Only for [`BladeMotion::Spin`]; the other motions
-    /// always have two.
-    pub blade_count: u32,
-    /// Radians per second. Only for [`BladeMotion::Spin`].
-    pub blade_speed: f32,
-    /// Pixels. From the center to the outermost point of the tip, or from end to end for
-    /// [`BladeMotion::Press`]. At most [`longest_blade`](Self::longest_blade).
-    pub blade_length: f32,
-    /// Pixels. At most [`thickest_blade`](Self::thickest_blade).
-    pub blade_thickness: f32,
-    /// Seconds between two moments at which the blades meet. Not for [`BladeMotion::Spin`].
-    pub squeeze_duration: f32,
-    /// How squeezed balls are shown. Not for [`BladeMotion::Spin`].
+    /// Style of the arms and its own settings.
+    #[serde(skip_deserializing, serialize_with = "crate::json::write_arms")]
+    pub arms: ArmConfig,
+    /// How squeezed balls are shown. Only for styles that [squeeze](sekans_styles::Style::squeezes).
     pub squeeze_effect: SqueezeEffect,
     /// Seconds until the game ends without reaching the goal.
     pub time_limit: f32,
@@ -112,13 +102,7 @@ impl Default for BallMultiplierConfig {
             max_speed: 1600.0,
             min_impact_speed: 80.0,
             ball_cooldown: 0.25,
-            blade_motion: BladeMotion::Spin,
-            press_direction: PressDirection::FromTop,
-            blade_count: 6,
-            blade_speed: 0.8,
-            blade_length: 360.0,
-            blade_thickness: 16.0,
-            squeeze_duration: 2.0,
+            arms: ArmConfig::new(sekans_styles::ALL[0], 9.0),
             squeeze_effect: SqueezeEffect::Squash,
             time_limit: 45.0,
         }
@@ -160,45 +144,12 @@ impl SpawnRule {
     ];
 }
 
-/// How the blades move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BladeMotion {
-    /// The blades turn around the center.
-    Spin,
-    /// Two blades starting at the center turn in opposite directions and pass each other at the
-    /// bottom and at the top.
-    Opposed,
-    /// Two blades starting at the center close and open.
-    Scissors,
-    /// A hydraulic press: thick plates close, crush what is between them, and open again.
-    Press,
-}
-
-impl BladeMotion {
-    pub const ALL: [Self; 4] = [Self::Spin, Self::Opposed, Self::Scissors, Self::Press];
-}
-
-/// From where the plates of a press come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PressDirection {
-    /// One plate comes down on a table that never moves.
-    FromTop,
-    /// Two upright plates come from the left and right and meet in the middle.
-    FromSides,
-}
-
-impl PressDirection {
-    pub const ALL: [Self; 2] = [Self::FromTop, Self::FromSides];
-}
-
-/// What happens to a ball that is caught between two blades. The rules stay the same: it always
+/// What happens to a ball that is caught between two arms. The rules stay the same: it always
 /// turns into three balls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SqueezeEffect {
-    /// The ball is pressed flat, and grows out of the opening blades together with the new ones.
+    /// The ball is pressed flat, and grows out of the opening arms together with the new ones.
     Squash,
     /// The ball swells like a balloon and bursts into three.
     Swell,
@@ -258,7 +209,7 @@ pub struct SoundConfig {
     pub timbre: Timbre,
     /// Level of everything together: 0 is silent, 1 is the full level of the mix.
     pub volume: f32,
-    /// Share of `volume` for hits on the circle, the blades and other balls.
+    /// Share of `volume` for hits on the circle, the arms and other balls.
     pub hit_volume: f32,
     /// Share of `volume` for the round numbers on the way to the goal.
     pub milestone_volume: f32,

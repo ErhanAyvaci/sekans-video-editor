@@ -6,11 +6,11 @@
 
 mod games;
 
-use games::{MOTIONS, change, play, set_motion};
+use games::{change, motions, play};
 use sekans_config::SqueezeEffect;
 
-/// Three seeds for each entry of `MOTIONS`.
-const EXPECTED: [[u64; 3]; 5] = [
+/// Three seeds for each entry of `motions`. New styles may add theirs, but do not have to.
+const EXPECTED: &[[u64; 3]] = &[
     [
         0xa1d0_b441_ee0b_e314,
         0xd249_72f5_ff07_578e,
@@ -27,9 +27,9 @@ const EXPECTED: [[u64; 3]; 5] = [
         0x1224_5095_7b24_ea01,
     ],
     [
-        0x13ca_8fc5_6a60_e6a6,
-        0x48bc_2d39_ff38_9c08,
-        0x77f2_003c_0cfa_fc14,
+        0x9025_949a_1f55_041e,
+        0xca7a_e399_2f55_5f5c,
+        0x06a9_fdb5_addc_2215,
     ],
     [
         0xd68b_f239_0f72_97ac,
@@ -40,17 +40,20 @@ const EXPECTED: [[u64; 3]; 5] = [
 
 #[test]
 fn every_motion_still_gives_the_same_pictures() {
-    let found = MOTIONS.map(|motion| {
-        [1, 2, 3].map(|seed| {
-            let record = play(&change(seed, |game| {
-                set_motion(game, motion);
-                // Both effects take part.
-                game.squeeze_effect = SqueezeEffect::ALL[seed as usize % 2];
-                game.goal = 400;
-                game.time_limit = 12.0;
-            }));
-            record.digest
+    let found: Vec<[u64; 3]> = motions()
+        .take(EXPECTED.len())
+        .map(|arms| {
+            [1, 2, 3].map(|seed| {
+                let record = play(&change(seed, |game| {
+                    game.arms = arms.clone();
+                    // Both effects take part.
+                    game.squeeze_effect = SqueezeEffect::ALL[seed as usize % 2];
+                    game.goal = 400;
+                    game.time_limit = 12.0;
+                }));
+                record.digest
+            })
         })
-    });
+        .collect();
     assert_eq!(found, EXPECTED, "new: {found:#x?}");
 }

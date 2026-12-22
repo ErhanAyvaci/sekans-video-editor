@@ -12,13 +12,17 @@ mod validate;
 pub use field::Field;
 pub use json::ConfigError;
 pub use model::{
-    BallMultiplierConfig, BladeMotion, BurstCondition, GameConfig, Look, PressDirection,
-    ProjectConfig, SoundConfig, SpawnRule, SqueezeEffect, TextConfig, Timbre,
+    BallMultiplierConfig, BurstCondition, GameConfig, Look, ProjectConfig, SoundConfig, SpawnRule,
+    SqueezeEffect, TextConfig, Timbre,
 };
+pub use sekans_styles::{self as styles, ArmConfig};
 pub use validate::FieldError;
 
-/// Version of the JSON layout written by this build.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Version of the JSON layout written by this build. Older ones are read as well:
+///
+/// - 1: the arms were described by `blade_*`, `squeeze_duration` and `press_direction`.
+/// - 2: they have their own object `arms`.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Version of the application. All crates of the workspace share it.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

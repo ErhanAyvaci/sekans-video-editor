@@ -5,16 +5,16 @@
 
 use std::fmt::Debug;
 
-use sekans_config::{BladeMotion, Field, Look, ProjectConfig, SpawnRule, SqueezeEffect, Timbre};
+use sekans_config::{Look, ProjectConfig, SpawnRule, SqueezeEffect, Timbre, styles};
 
-use super::{Slot, slot};
+use super::{Slot, ball, slot};
 
 const HEADER: &str = "sekans-taslak 1";
 
 pub fn encode(config: &ProjectConfig) -> String {
     let mut config = config.clone();
     let mut text = format!("{HEADER}\n");
-    for field in Field::ALL {
+    for field in config.fields() {
         let value = match slot(&mut config, field) {
             None => continue,
             Some(Slot::Seed(value)) => value.to_string(),
@@ -22,7 +22,8 @@ pub fn encode(config: &ProjectConfig) -> String {
             Some(Slot::Number(value)) => value.to_string(),
             Some(Slot::Text(value)) => value.replace(['\n', '\r'], " "),
             Some(Slot::SpawnRule(value)) => format!("{value:?}"),
-            Some(Slot::BladeMotion(value)) => format!("{value:?}"),
+            Some(Slot::ArmStyle(arms)) => arms.style().id.to_owned(),
+            Some(Slot::Option(value, _)) => (*value).to_owned(),
             Some(Slot::SqueezeEffect(value)) => format!("{value:?}"),
             Some(Slot::Look(value)) => format!("{value:?}"),
             Some(Slot::Timbre(value)) => format!("{value:?}"),
@@ -41,7 +42,9 @@ pub fn decode(text: &str, base: &ProjectConfig) -> Option<ProjectConfig> {
     }
     let mut config = base.clone();
     for (path, text) in lines.filter_map(|line| line.split_once('=')) {
-        let field = Field::ALL.into_iter().find(|field| field.path() == path);
+        // The style comes before its settings.
+        let field = config.fields().into_iter().find(|f| f.path() == path);
+        let radius = ball(&config).ball_radius;
         let Some(slot) = field.and_then(|field| slot(&mut config, field)) else {
             continue;
         };
@@ -53,7 +56,15 @@ pub fn decode(text: &str, base: &ProjectConfig) -> Option<ProjectConfig> {
             }
             Slot::Text(value) => text.clone_into(value),
             Slot::SpawnRule(value) => replace(value, named(&SpawnRule::ALL, text)),
-            Slot::BladeMotion(value) => replace(value, named(&BladeMotion::ALL, text)),
+            Slot::ArmStyle(arms) => {
+                if let Some(style) = styles::find(text) {
+                    arms.change_style(style, radius);
+                }
+            }
+            Slot::Option(value, choices) => {
+                let mut ids = choices.iter().map(|choice| choice.id);
+                replace(value, ids.find(|id| *id == text));
+            }
             Slot::SqueezeEffect(value) => replace(value, named(&SqueezeEffect::ALL, text)),
             Slot::Look(value) => replace(value, named(&Look::ALL, text)),
             Slot::Timbre(value) => replace(value, named(&Timbre::ALL, text)),
@@ -82,7 +93,10 @@ mod tests {
     #[test]
     fn every_setting_survives_the_round_trip() {
         let mut config = ProjectConfig::default();
-        for field in Field::ALL {
+        ball_mut(&mut config)
+            .arms
+            .change_style(styles::find("press").unwrap(), 9.0);
+        for field in config.fields() {
             match slot(&mut config, field) {
                 None => {}
                 Some(Slot::Seed(value)) => *value = u64::MAX,
@@ -90,7 +104,8 @@ mod tests {
                 Some(Slot::Number(value)) => *value = (*value * 1.7).next_up(),
                 Some(Slot::Text(value)) => *value = format!("ğüş = {value} İı"),
                 Some(Slot::SpawnRule(value)) => *value = SpawnRule::DoubleTotal,
-                Some(Slot::BladeMotion(value)) => *value = BladeMotion::Press,
+                Some(Slot::ArmStyle(_)) => {}
+                Some(Slot::Option(value, choices)) => *value = choices[1].id,
                 Some(Slot::SqueezeEffect(value)) => *value = SqueezeEffect::Swell,
                 Some(Slot::Look(value)) => *value = Look::Normal,
                 Some(Slot::Timbre(value)) => *value = Timbre::Glass,

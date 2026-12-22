@@ -7,7 +7,8 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, RichText, Slider, SliderClamping, TextEdit};
 use sekans_config::{
-    BallMultiplierConfig, BladeMotion, COUNT_PLACEHOLDER, Field, ProjectConfig, fill_count, limits,
+    BallMultiplierConfig, COUNT_PLACEHOLDER, Field, ProjectConfig, fill_count, limits,
+    styles::{self, Kind},
 };
 
 use crate::{
@@ -51,13 +52,9 @@ const GROUPS: [Group; 7] = [
         name: "Kollar",
         intro: None,
         fields: &[
-            Field::BladeMotion,
-            Field::BladeCount,
-            Field::BladeSpeed,
-            Field::SqueezeDuration,
+            // Followed by the settings of the chosen style.
+            Field::ArmStyle,
             Field::SqueezeEffect,
-            Field::BladeLength,
-            Field::BladeThickness,
         ],
     },
     Group {
@@ -81,6 +78,17 @@ const GROUPS: [Group; 7] = [
         fields: &[Field::TimeLimit, Field::GoalReached, Field::TimeUp],
     },
 ];
+
+impl Group {
+    fn fields(&self, ball: &BallMultiplierConfig) -> Vec<Field> {
+        let mut fields = self.fields.to_vec();
+        if let Some(place) = fields.iter().position(|f| *f == Field::ArmStyle) {
+            let settings = ball.arms.style().settings.iter().map(Field::ArmSetting);
+            fields.splice(place + 1..place + 1, settings);
+        }
+        fields
+    }
+}
 
 /// What the panel has to remember between frames.
 pub struct Panel {
@@ -184,12 +192,9 @@ fn name(ui: &mut egui::Ui, field: Field) -> egui::Response {
 
 /// Whether the current choices make use of the setting.
 fn matters(field: Field, ball: &BallMultiplierConfig) -> bool {
-    let spins = ball.blade_motion == BladeMotion::Spin;
     match field {
-        Field::BladeCount => spins,
-        Field::BladeSpeed => spins && ball.blade_count > 0,
-        Field::SqueezeDuration | Field::SqueezeEffect => !spins,
-        Field::BladeLength | Field::BladeThickness => !spins || ball.blade_count > 0,
+        Field::SqueezeEffect => ball.arms.style().squeezes,
+        Field::ArmSetting(setting) => ball.arms.uses(setting, ball.ball_radius),
         _ => true,
     }
 }
@@ -206,7 +211,10 @@ fn count_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<u32>
         Field::InitialBalls => limits::INITIAL_BALLS,
         Field::Goal => *limits::GOAL.start()..=most.min(*limits::GOAL.end()),
         Field::MaxBalls => *limits::MAX_BALLS.start()..=most,
-        Field::BladeCount => limits::BLADE_COUNT,
+        Field::ArmSetting(setting) => match &setting.kind {
+            Kind::Count(range) => range.clone(),
+            _ => unreachable!("{field:?} is not a count"),
+        },
         _ => unreachable!("{field:?} is not a count"),
     }
 }
@@ -219,14 +227,10 @@ fn number_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<f32
         Field::MaxSpeed => limits::MAX_SPEED,
         Field::MinImpactSpeed => limits::MIN_IMPACT_SPEED,
         Field::BallCooldown => limits::BALL_COOLDOWN,
-        Field::BladeSpeed => limits::BLADE_SPEED,
-        Field::BladeLength => {
-            let longest = ball.longest_blade();
-            let (start, end) = limits::BLADE_LENGTH.into_inner();
-            start..=longest.clamp(start, end)
-        }
-        Field::BladeThickness => limits::BLADE_THICKNESS,
-        Field::SqueezeDuration => limits::SQUEEZE_DURATION,
+        Field::ArmSetting(setting) => ball
+            .arms
+            .number_range(setting, ball.ball_radius)
+            .expect("only for numbers"),
         Field::TimeLimit => limits::TIME_LIMIT,
         Field::Volume => limits::VOLUME,
         _ => unreachable!("{field:?} is not a number"),
@@ -252,8 +256,8 @@ impl Editor<'_> {
     }
 
     fn group(&mut self, ui: &mut egui::Ui, group: &Group, open: bool) {
-        let problems = group
-            .fields
+        let fields = group.fields(ball(self.session.config()));
+        let problems = fields
             .iter()
             .filter(|field| self.has_error(**field))
             .count();
@@ -275,7 +279,7 @@ impl Editor<'_> {
                     if let Some(intro) = group.intro {
                         ui.label(RichText::new(intro).weak().small());
                     }
-                    for &field in group.fields {
+                    for field in fields {
                         // A problem is never hidden.
                         if matters(field, ball(self.session.config())) || self.has_error(field) {
                             self.row(ui, field);
@@ -312,7 +316,19 @@ impl Editor<'_> {
             }
             Slot::Text(value) => text(ui, field, value, goal),
             Slot::SpawnRule(value) => choice(ui, field, value),
-            Slot::BladeMotion(value) => choice(ui, field, value),
+            Slot::ArmStyle(arms) => {
+                let mut style = arms.style();
+                let options = styles::ALL.iter().map(|s| (*s, s.name, s.description));
+                let changed = options_of(ui, field, &mut style, options);
+                if changed {
+                    arms.change_style(style, limits.ball_radius);
+                }
+                changed
+            }
+            Slot::Option(value, choices) => {
+                let options = choices.iter().map(|c| (c.id, c.name, c.description));
+                options_of(ui, field, value, options)
+            }
             Slot::SqueezeEffect(value) => choice(ui, field, value),
             Slot::Look(value) => choice(ui, field, value),
             Slot::Timbre(value) => choice(ui, field, value),
@@ -320,6 +336,12 @@ impl Editor<'_> {
         };
         if changed {
             self.edited = Some(field);
+            let ball = ball_mut(&mut self.config);
+            match field {
+                Field::BallRadius => ball.arms.renew(styles::BALL_RADIUS, ball.ball_radius),
+                Field::ArmSetting(setting) => ball.arms.renew(setting.id, ball.ball_radius),
+                _ => {}
+            }
         }
 
         if field == Field::BallRadius {
@@ -417,14 +439,25 @@ fn number(ui: &mut egui::Ui, field: Field, stored: f64, range: RangeInclusive<f6
 }
 
 fn choice<T: Choice>(ui: &mut egui::Ui, field: Field, value: &mut T) -> bool {
+    let options = T::ALL.iter().map(|o| (*o, o.name(), o.describe()));
+    options_of(ui, field, value, options)
+}
+
+/// Options with their names and descriptions.
+fn options_of<T: PartialEq>(
+    ui: &mut egui::Ui,
+    field: Field,
+    value: &mut T,
+    options: impl Iterator<Item = (T, &'static str, impl Into<String>)>,
+) -> bool {
     name(ui, field);
     let mut changed = false;
-    for &option in T::ALL {
-        changed |= ui.radio_value(value, option, option.name()).changed();
+    for (option, option_name, description) in options {
+        changed |= ui.radio_value(value, option, option_name).changed();
         let mut below_name = egui::Margin::ZERO;
         below_name.left = (ui.spacing().icon_width + ui.spacing().icon_spacing) as i8;
         egui::Frame::new().inner_margin(below_name).show(ui, |ui| {
-            ui.label(RichText::new(option.describe()).weak().small());
+            ui.label(RichText::new(description).weak().small());
         });
     }
     changed
@@ -450,7 +483,7 @@ fn text(ui: &mut egui::Ui, field: Field, value: &mut String, goal: u32) -> bool 
     let response = ui
         .add(
             TextEdit::singleline(value)
-                .id_salt(field.path())
+                .id_salt(&*field.path())
                 .char_limit(most)
                 .desired_width(f32::INFINITY),
         )
@@ -530,6 +563,7 @@ mod tests {
             Field::SchemaVersion,
             Field::AppVersion,
             Field::BallMultiplier,
+            Field::Arms,
             Field::Texts,
             Field::Sound,
         ];
@@ -551,18 +585,15 @@ mod tests {
 
     #[test]
     fn all_settings_of_the_chosen_motion_are_on_the_screen() {
-        for motion in BladeMotion::ALL {
-            let mut screen = screen(|config| ball_mut(config).blade_motion = motion);
+        for style in styles::ALL {
+            let mut screen = screen(|config| ball_mut(config).arms.change_style(style, 9.0));
             open_all(&mut screen);
             assert!(screen.shows("Mod: Top Katlama"));
             assert!(screen.shows("Şans numarası"));
-            for field in GROUPS.iter().flat_map(|group| group.fields) {
-                let expected = match field {
-                    Field::BladeCount | Field::BladeSpeed => motion == BladeMotion::Spin,
-                    Field::SqueezeDuration => motion != BladeMotion::Spin,
-                    _ => true,
-                };
-                assert_eq!(screen.shows(words::label(*field)), expected, "{field:?}");
+            let ball = ball(screen.state.session.config()).clone();
+            for field in GROUPS.iter().flat_map(|group| group.fields(&ball)) {
+                let expected = field != Field::SqueezeEffect || style.squeezes;
+                assert_eq!(screen.shows(words::label(field)), expected, "{field:?}");
             }
             for option in ["Toplam x2", "Makas", "Normal", "Cam/Çan"] {
                 assert!(screen.shows(option), "{option}");
@@ -577,8 +608,8 @@ mod tests {
         assert!(screen.shows("Kol sayısı") && !screen.shows("Sıkıştırma süresi"));
         screen.click("Makas");
         assert_eq!(
-            ball(screen.state.session.config()).blade_motion,
-            BladeMotion::Scissors
+            ball(screen.state.session.config()).arms.style().id,
+            "scissors"
         );
         screen.frame(vec![]);
         assert!(!screen.shows("Kol sayısı") && screen.shows("Sıkıştırma süresi"));
@@ -621,7 +652,7 @@ mod tests {
     fn walking_through_with_the_keyboard_changes_nothing() {
         let mut screen = screen(|config| {
             // Values that the boxes show rounded, and one that is too large.
-            ball_mut(config).blade_speed = 0.8;
+            ball_mut(config).arms.set("speed", 0.8);
             ball_mut(config).ball_radius = 18.03;
         });
         open_all(&mut screen);
@@ -658,12 +689,14 @@ mod tests {
         ball.ball_radius = 4.0;
         assert_eq!(count_range(Field::MaxBalls, &ball), limits::MAX_BALLS);
         ball.ball_radius = 40.0;
-        assert_eq!(number_range(Field::BladeLength, &ball), 60.0..=304.0);
-        ball.blade_motion = BladeMotion::Press;
-        assert_eq!(
-            number_range(Field::BladeLength, &ball),
-            limits::BLADE_LENGTH
-        );
+        let length = |ball: &BallMultiplierConfig| {
+            let mut settings = ball.arms.style().settings.iter();
+            let length = settings.find(|setting| setting.id == "length").unwrap();
+            number_range(Field::ArmSetting(length), ball)
+        };
+        assert_eq!(length(&ball), 60.0..=304.0);
+        ball.arms.change_style(styles::find("press").unwrap(), 40.0);
+        assert_eq!(length(&ball), 60.0..=337.0);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::hash::{BuildHasher as _, RandomState};
 
-use sekans_config::{BladeMotion, ProjectConfig, SpawnRule};
+use sekans_config::{ArmConfig, ProjectConfig, SpawnRule, styles};
 
 use super::{ball_mut, fit};
 
@@ -76,17 +76,12 @@ pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
     ball.min_impact_speed = rng.step(60, 120, 10) as f32;
     ball.ball_cooldown = rng.step(15, 40, 5) as f32 / 100.0;
 
-    ball.blade_motion = rng.pick(&BladeMotion::ALL);
-    ball.blade_thickness = rng.step(12, 22, 1) as f32;
-    ball.blade_length = match ball.blade_motion {
-        BladeMotion::Spin | BladeMotion::Opposed | BladeMotion::Scissors => rng.step(220, 320, 10),
-        BladeMotion::Press => rng.step(320, 480, 10),
-    } as f32;
-    if ball.blade_motion == BladeMotion::Spin {
-        ball.blade_count = rng.step(3, 8, 1);
-        ball.blade_speed = rng.step(5, 16, 1) as f32 / 10.0 * rng.pick(&[1.0, -1.0]);
-    } else {
-        ball.squeeze_duration = rng.step(15, 35, 5) as f32 / 10.0;
+    ball.arms = ArmConfig::new(rng.pick(styles::ALL), ball.ball_radius);
+    for setting in ball.arms.style().settings {
+        if !setting.lively.is_empty() {
+            let value = rng.pick(setting.lively);
+            ball.arms.change(setting.id, value, ball.ball_radius);
+        }
     }
     ball.time_limit = rng.step(30, 60, 5) as f32;
     config
@@ -113,7 +108,7 @@ mod tests {
         start.texts.title = "Benim başlığım".to_owned();
         // Game settings that do not fit together must not leak into the result.
         ball_mut(&mut start).ball_radius = 40.0;
-        ball_mut(&mut start).blade_length = 600.0;
+        ball_mut(&mut start).arms.set("length", 400.0);
         assert!(start.validate().is_err());
 
         let mut motions = HashSet::new();
@@ -126,12 +121,13 @@ mod tests {
             assert_eq!(config.look, start.look);
             assert_eq!(config.texts, start.texts);
             assert_eq!(config.sound, start.sound);
-            motions.insert(format!("{:?}", ball(&config).blade_motion));
+            motions.insert(ball(&config).arms.style().id);
             rules.insert(format!("{:?}", ball(&config).spawn_rule));
             goals.insert(ball(&config).goal);
             seeds.insert(config.seed);
         }
-        assert_eq!((motions.len(), rules.len(), goals.len()), (4, 4, 8));
+        assert_eq!(motions.len(), styles::ALL.len());
+        assert_eq!((rules.len(), goals.len()), (4, 8));
         assert!(seeds.len() > 19_900);
     }
 

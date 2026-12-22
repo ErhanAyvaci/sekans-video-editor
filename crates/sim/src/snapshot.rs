@@ -1,6 +1,4 @@
-use std::f32::consts::TAU;
-
-use crate::Arm;
+use sekans_styles::{Arm, CENTER, Part, RADIUS};
 
 /// The moving part of one frame. Texts and the look come from the config, and the renderer makes
 /// particles from the events.
@@ -23,12 +21,9 @@ pub struct Snapshot {
     pub arms: Vec<Arm>,
     /// Radius of the disc in the middle of the arena. 0 means there is none.
     pub hub_radius: f32,
-    /// Set if the arms are the moving plates of a hydraulic press. Then [`arms`](Self::arms) has one
-    /// plate with a table, and two without.
-    pub press: Option<Press>,
-    /// The arms and the hub once more, for turning arms only: `count` is 0 for other motions.
-    /// Will be removed once everything draws [`arms`](Self::arms).
-    pub blades: Blades,
+    /// The arms, the hub and everything else that belongs to them once more, but as what they are
+    /// drawn as, from back to front. Balls are in front of a piston and its cylinder.
+    pub parts: Vec<Part>,
     /// Number the counter shows. Keeps the result during the finale.
     pub count: u32,
     /// Count that ends the game, for the progress bar.
@@ -49,8 +44,8 @@ pub struct Arena {
 impl Arena {
     /// Place of the circle in the video.
     pub const STANDARD: Self = Self {
-        center: [540.0, 800.0],
-        radius: 400.0,
+        center: CENTER,
+        radius: RADIUS,
     };
 }
 
@@ -93,39 +88,6 @@ impl Ball {
     }
 }
 
-/// State of a hydraulic press. Its plates have flat faces.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Press {
-    /// How far it is closed: 0 is open, 1 means that the faces touch.
-    pub closed: f32,
-    /// Height in the video of the flat top of the table on which the plate comes down. The table
-    /// is solid from there to the bottom of the circle and as wide as the circle. `None` if two
-    /// plates move.
-    pub table: Option<f32>,
-}
-
-/// Arms turning around the center of the arena, evenly spread, with round tips.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Blades {
-    /// Number of arms, may be 0.
-    pub count: u32,
-    /// Direction of the first arm.
-    pub angle: f32,
-    /// From the center of the arena to the outermost point of the round tip.
-    pub length: f32,
-    /// Full width of an arm.
-    pub thickness: f32,
-    /// Radius of the disc in the middle. 0 means there is none.
-    pub hub_radius: f32,
-}
-
-impl Blades {
-    /// Direction of each arm.
-    pub fn angles(self) -> impl Iterator<Item = f32> {
-        (0..self.count).map(move |arm| self.angle + TAU * arm as f32 / self.count as f32)
-    }
-}
-
 /// State of the finale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Finale {
@@ -145,24 +107,4 @@ pub enum Outcome {
     GoalReached,
     /// The time limit passed first.
     TimeUp,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arms_are_spread_evenly() {
-        let blades = Blades {
-            count: 4,
-            angle: 0.5,
-            ..Blades::default()
-        };
-        let angles: Vec<f32> = blades.angles().collect();
-        assert_eq!(angles.len(), 4);
-        for (arm, angle) in angles.iter().enumerate() {
-            assert!((angle - (0.5 + arm as f32 * TAU / 4.0)).abs() < 1e-6);
-        }
-        assert_eq!(Blades::default().angles().count(), 0);
-    }
 }

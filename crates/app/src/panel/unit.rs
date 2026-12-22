@@ -1,6 +1,6 @@
 //! How numbers are written for the user: decimal comma, familiar units.
 
-use sekans_config::Field;
+use sekans_config::{Field, styles::Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -17,11 +17,16 @@ pub enum Unit {
 impl Unit {
     pub fn of(field: Field) -> Self {
         match field {
-            Field::BallRadius | Field::BladeLength | Field::BladeThickness => Self::Pixels,
+            Field::BallRadius => Self::Pixels,
             Field::MaxSpeed | Field::MinImpactSpeed => Self::PixelsPerSecond,
-            Field::BallCooldown | Field::SqueezeDuration | Field::TimeLimit => Self::Seconds,
+            Field::BallCooldown | Field::TimeLimit => Self::Seconds,
             Field::Bounce | Field::Volume => Self::Percent,
-            Field::BladeSpeed => Self::TurnsPerMinute,
+            Field::ArmSetting(setting) => match setting.kind {
+                Kind::Number(_, "px") => Self::Pixels,
+                Kind::Number(_, "saniye") => Self::Seconds,
+                Kind::Number(_, "rad/s") => Self::TurnsPerMinute,
+                _ => Self::None,
+            },
             _ => Self::None,
         }
     }

@@ -1,11 +1,12 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use sekans_styles::{Kind, Setting, turkish};
 use serde::Serialize;
 
 use crate::{
-    BladeMotion, BurstCondition, Look, PressDirection, SCHEMA_VERSION, SpawnRule, SqueezeEffect,
-    Timbre, limits,
+    BurstCondition, Look, ProjectConfig, SCHEMA_VERSION, SpawnRule, SqueezeEffect, Timbre, limits,
 };
 
 /// Identifies one setting, for example to highlight it in the interface.
@@ -27,13 +28,10 @@ pub enum Field {
     MaxSpeed,
     MinImpactSpeed,
     BallCooldown,
-    BladeMotion,
-    PressDirection,
-    BladeCount,
-    BladeSpeed,
-    BladeLength,
-    BladeThickness,
-    SqueezeDuration,
+    Arms,
+    ArmStyle,
+    /// A setting of the chosen style.
+    ArmSetting(&'static Setting),
     SqueezeEffect,
     TimeLimit,
     Look,
@@ -66,7 +64,9 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 38] = [
+    /// Every field but the settings of the arms, which depend on their style. See
+    /// [`ProjectConfig::fields`].
+    pub const ALL: [Self; 33] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -83,13 +83,8 @@ impl Field {
         Self::MaxSpeed,
         Self::MinImpactSpeed,
         Self::BallCooldown,
-        Self::BladeMotion,
-        Self::PressDirection,
-        Self::BladeCount,
-        Self::BladeSpeed,
-        Self::BladeLength,
-        Self::BladeThickness,
-        Self::SqueezeDuration,
+        Self::Arms,
+        Self::ArmStyle,
         Self::SqueezeEffect,
         Self::TimeLimit,
         Self::Look,
@@ -108,8 +103,11 @@ impl Field {
     ];
 
     /// Place in the JSON text, for example `sound.volume`.
-    pub fn path(self) -> &'static str {
-        self.info().0
+    pub fn path(self) -> Cow<'static, str> {
+        match self {
+            Self::ArmSetting(setting) => format!("{}.{}", Self::Arms.path(), setting.id).into(),
+            _ => self.info().0.into(),
+        }
     }
 
     /// Turkish name shown to the user.
@@ -180,40 +178,20 @@ impl Field {
                 "Top bekleme süresi",
                 Number(limits::BALL_COOLDOWN, "saniye"),
             ),
-            Self::BladeMotion => (
-                "mode.ball_multiplier.blade_motion",
+            Self::Arms => ("mode.ball_multiplier.arms", "Kollar", Group),
+            Self::ArmStyle => (
+                "mode.ball_multiplier.arms.style",
                 "Kol hareketi",
-                Choice(json_names(&BladeMotion::ALL)),
+                Choice(names(sekans_styles::ALL.iter().map(|style| style.id))),
             ),
-            Self::PressDirection => (
-                "mode.ball_multiplier.press_direction",
-                "Pres yönü",
-                Choice(json_names(&PressDirection::ALL)),
-            ),
-            Self::BladeCount => (
-                "mode.ball_multiplier.blade_count",
-                "Kol sayısı",
-                Count(limits::BLADE_COUNT),
-            ),
-            Self::BladeSpeed => (
-                "mode.ball_multiplier.blade_speed",
-                "Kol dönüşü",
-                Number(limits::BLADE_SPEED, "rad/s"),
-            ),
-            Self::BladeLength => (
-                "mode.ball_multiplier.blade_length",
-                "Kol uzunluğu",
-                Number(limits::BLADE_LENGTH, "px"),
-            ),
-            Self::BladeThickness => (
-                "mode.ball_multiplier.blade_thickness",
-                "Kol kalınlığı",
-                Number(limits::BLADE_THICKNESS, "px"),
-            ),
-            Self::SqueezeDuration => (
-                "mode.ball_multiplier.squeeze_duration",
-                "Sıkıştırma süresi",
-                Number(limits::SQUEEZE_DURATION, "saniye"),
+            Self::ArmSetting(setting) => (
+                setting.id,
+                setting.name,
+                match &setting.kind {
+                    Kind::Count(range) => Count(range.clone()),
+                    Kind::Number(range, unit) => Number(range.clone(), unit),
+                    Kind::Choice(choices) => Choice(names(choices.iter().map(|choice| choice.id))),
+                },
             ),
             Self::SqueezeEffect => (
                 "mode.ball_multiplier.squeeze_effect",
@@ -258,6 +236,25 @@ impl Field {
     }
 }
 
+impl ProjectConfig {
+    /// Every field of these settings, with those of the chosen style of the arms.
+    pub fn fields(&self) -> Vec<Field> {
+        let crate::GameConfig::BallMultiplier(game) = &self.mode;
+        let mut fields = Vec::new();
+        for field in Field::ALL {
+            fields.push(field);
+            if field == Field::ArmStyle {
+                fields.extend(game.arms.style().settings.iter().map(Field::ArmSetting));
+            }
+        }
+        fields
+    }
+}
+
+fn names<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    ids.map(str::to_owned).collect()
+}
+
 /// Names of the variants as they appear in the JSON text.
 fn json_names(variants: &[impl Serialize]) -> Vec<String> {
     variants
@@ -297,23 +294,11 @@ impl fmt::Display for Rule {
     }
 }
 
-/// Number with a decimal comma.
-pub(crate) fn turkish(value: f32) -> String {
-    if value.is_nan() {
-        "sayı değil".to_owned()
-    } else if value.is_infinite() {
-        "sonsuz".to_owned()
-    } else {
-        value.to_string().replace('.', ",")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::ProjectConfig;
 
     fn collect_paths(prefix: &str, value: &Value, paths: &mut Vec<String>) {
         for (key, value) in value.as_object().into_iter().flatten() {
@@ -324,22 +309,21 @@ mod tests {
     }
 
     #[test]
-    fn all_blade_settings_use_the_same_turkish_word() {
-        for field in Field::ALL {
-            if field.path().contains(".blade_") {
-                assert!(field.label().starts_with("Kol "), "{}", field.label());
-            }
-        }
-    }
-
-    #[test]
     fn every_json_key_has_exactly_one_field() {
-        let mut keys = Vec::new();
-        let json = serde_json::to_value(ProjectConfig::default()).unwrap();
-        collect_paths("", &json, &mut keys);
-        let mut fields = Field::ALL.map(|field| field.path().to_owned()).to_vec();
-        keys.sort();
-        fields.sort();
-        assert_eq!(keys, fields);
+        for style in sekans_styles::ALL {
+            let mut config = ProjectConfig::default();
+            let crate::GameConfig::BallMultiplier(game) = &mut config.mode;
+            game.arms.change_style(style, 9.0);
+            let mut keys = Vec::new();
+            collect_paths("", &serde_json::to_value(&config).unwrap(), &mut keys);
+            let mut fields: Vec<String> = config
+                .fields()
+                .into_iter()
+                .map(|field| field.path().into_owned())
+                .collect();
+            keys.sort();
+            fields.sort();
+            assert_eq!(keys, fields);
+        }
     }
 }
