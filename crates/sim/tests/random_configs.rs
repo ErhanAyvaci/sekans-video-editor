@@ -5,7 +5,7 @@ mod games;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 use sekans_config::styles::{Kind, Value};
-use sekans_config::{ArmConfig, ProjectConfig, SpawnRule, SqueezeEffect, limits};
+use sekans_config::{ArmConfig, BurstCondition, ProjectConfig, SpawnRule, SqueezeEffect, limits};
 
 use games::{change, motions, play};
 use std::ops::RangeInclusive;
@@ -64,7 +64,11 @@ impl Dice {
                 };
                 game.arms.set(setting.id, value);
             }
+            // Large arms leave less room.
+            game.max_balls = game.max_balls.min(game.ball_capacity());
+            game.goal = game.goal.min(game.max_balls);
             game.squeeze_effect = SqueezeEffect::ALL[self.0.next_u32() as usize % 2];
+            game.burst_condition = BurstCondition::ALL[seed as usize % 2];
             game.time_limit = self.number(5.0..=8.0);
         })
     }

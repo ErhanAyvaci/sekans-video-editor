@@ -2,14 +2,14 @@
 
 use std::ops::RangeInclusive;
 
-use crate::BallMultiplierConfig;
+use crate::{BallMultiplierConfig, BurstCondition};
 
 /// Inner radius of the outer circle, in pixels.
 pub const ARENA_RADIUS: f32 = sekans_styles::RADIUS;
 
 pub const INITIAL_BALLS: RangeInclusive<u32> = 1..=50;
 /// Ends where the smallest balls fill the circle. [`ball_capacity`] gives the end for other sizes.
-pub const GOAL: RangeInclusive<u32> = 10..=22_000;
+pub const GOAL: RangeInclusive<u32> = 10..=33_200;
 /// The same as for [`GOAL`].
 pub const MAX_BALLS: RangeInclusive<u32> = GOAL;
 /// Pixels. See [`ball_capacity`] for the number of balls that go with it.
@@ -34,22 +34,48 @@ pub const TEXT_MAX_CHARS: usize = 60;
 /// seconds. It applies to all balls together, on top of the cooldown of each ball.
 pub const MIN_DOUBLE_COOLDOWN: f32 = 1.0;
 
-/// Share of the outer circle that the balls may cover.
-const MAX_FILL: f64 = 0.55;
+/// Share of the free part of the outer circle that the balls may cover. Measured with 1000 and 4000
+/// balls: up to here every style reaches its goal without waiting. With 0.88, turning arms no longer
+/// find room for the last balls, and between the plates of a press from the sides it takes long.
+const MAX_FILL: f64 = 0.83;
+/// The balls may always cover this share of the whole circle, however large the arms are. It was the
+/// limit of older versions, so their files stay valid.
+const LEAST_FILL: f64 = 0.55;
+/// From this share of the [`ball_capacity`](BallMultiplierConfig::ball_capacity) on, the circle
+/// counts as full.
+const FULL: f64 = 0.82;
 
 /// Most balls of this radius, taken from [`BALL_RADIUS`], that fit into the empty outer circle. See
 /// also [`BallMultiplierConfig::ball_capacity`].
 pub fn ball_capacity(ball_radius: f32) -> u32 {
+    capacity(MAX_FILL, ball_radius)
+}
+
+fn capacity(fill: f64, ball_radius: f32) -> u32 {
     let ratio = f64::from(ARENA_RADIUS) / f64::from(ball_radius);
-    (MAX_FILL * ratio * ratio).floor() as u32
+    // Whole results must not lose a ball to rounding.
+    (fill * ratio * ratio + 1e-6).floor() as u32
 }
 
 impl BallMultiplierConfig {
     /// Most balls of the chosen size that fit into the circle beside its solid parts.
     pub fn ball_capacity(&self) -> u32 {
-        let ratio = f64::from(ARENA_RADIUS) / f64::from(self.ball_radius);
-        let covered = self.arms.covered(self.ball_radius);
-        (MAX_FILL * ratio * ratio * (1.0 - covered)).floor() as u32
+        let free = 1.0 - self.arms.covered(self.ball_radius);
+        capacity((MAX_FILL * free).max(LEAST_FILL), self.ball_radius)
+    }
+
+    /// Fewest balls that fill the circle to the brim, for [`BurstCondition::CircleFull`].
+    pub fn full_from(&self) -> u32 {
+        (FULL * f64::from(self.ball_capacity())).ceil() as u32
+    }
+
+    /// Whether the balls burst out of the circle when they reach the goal. If not, or if the time
+    /// is up first, the finale is calm.
+    pub fn bursts_at_goal(&self) -> bool {
+        match self.burst_condition {
+            BurstCondition::CircleFull => self.goal >= self.full_from(),
+            BurstCondition::GoalReached => true,
+        }
     }
 }
 
@@ -61,17 +87,16 @@ mod tests {
 
     #[test]
     fn bigger_balls_leave_room_for_fewer() {
-        // Whole results must not lose a ball to rounding.
         for (ball_radius, balls) in [
-            (2.0, 22_000),
-            (4.0, 5500),
-            (5.0, 3520),
-            (8.0, 1375),
-            (9.0, 1086),
-            (10.0, 880),
-            (18.0, 271),
-            (20.0, 220),
-            (40.0, 55),
+            (2.0, 33_200),
+            (4.0, 8300),
+            (5.0, 5312),
+            (8.0, 2075),
+            (9.0, 1639),
+            (10.0, 1328),
+            (18.0, 409),
+            (20.0, 332),
+            (40.0, 83),
         ] {
             assert_eq!(ball_capacity(ball_radius), balls, "{ball_radius} px");
         }
@@ -84,12 +109,75 @@ mod tests {
     fn solid_parts_take_room_from_the_balls() {
         let capacity = |id| {
             BallMultiplierConfig {
-                arms: ArmConfig::new(sekans_styles::find(id).unwrap(), 9.0),
+                arms: ArmConfig::new(sekans_styles::find(id).unwrap(), 10.5),
                 ..BallMultiplierConfig::default()
             }
             .ball_capacity()
         };
-        assert_eq!(["spin", "press"].map(capacity), [1086, 1008]);
+        let capacities = ["spin", "opposed", "scissors", "press"].map(capacity);
+        assert_eq!(capacities, [1120, 1178, 1175, 1117]);
+    }
+
+    /// The usual sizes of every style next to balls of this size.
+    fn games(ball_radius: f32) -> impl Iterator<Item = BallMultiplierConfig> {
+        let styles = ALL.iter();
+        let variants = styles.flat_map(move |style| ArmConfig::variants(style, ball_radius));
+        variants.map(move |arms| BallMultiplierConfig {
+            ball_radius,
+            arms,
+            ..BallMultiplierConfig::default()
+        })
+    }
+
+    #[test]
+    fn the_default_goal_fills_the_circle_with_every_style() {
+        let radius = BallMultiplierConfig::default().ball_radius;
+        for game in games(radius) {
+            let fits = game.full_from()..=game.ball_capacity();
+            assert!(fits.contains(&game.goal), "{fits:?}, {:?}", game.arms);
+            assert!(game.bursts_at_goal());
+        }
+    }
+
+    #[test]
+    fn a_full_circle_is_needed_only_if_the_user_wants_it() {
+        let mut game = BallMultiplierConfig::default();
+        let full = game.full_from();
+        assert!(full < game.ball_capacity());
+        for (goal, condition, bursts) in [
+            (full, BurstCondition::CircleFull, true),
+            (full - 1, BurstCondition::CircleFull, false),
+            (full - 1, BurstCondition::GoalReached, true),
+            (10, BurstCondition::GoalReached, true),
+        ] {
+            (game.goal, game.burst_condition) = (goal, condition);
+            assert_eq!(game.bursts_at_goal(), bursts, "{goal}, {condition:?}");
+        }
+    }
+
+    #[test]
+    fn what_fitted_in_older_versions_still_fits() {
+        for radius in [2.0, 4.3, 9.0, 10.5, 18.0, 40.0] {
+            for mut game in games(radius) {
+                for (setting, _) in game.arms.clone().iter() {
+                    // As large as they get.
+                    if let Some(range) = game.arms.number_range(setting, radius) {
+                        game.arms.set(setting.id, *range.end());
+                    } else if setting.id == "count" {
+                        game.arms.set("count", 12u32);
+                    }
+                }
+                let ratio = 400.0 / f64::from(radius);
+                let old = (0.55 * ratio * ratio).floor() as u32;
+                assert!(game.ball_capacity() >= old, "{game:?}");
+            }
+        }
+        // Broken arms are reported on their own.
+        let mut game = BallMultiplierConfig::default();
+        for length in [f32::NAN, f32::INFINITY, 1e30, -1e30] {
+            game.arms.set("length", length);
+            assert!((798..=1204).contains(&game.ball_capacity()), "{length}");
+        }
     }
 
     #[test]

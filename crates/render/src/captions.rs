@@ -53,6 +53,7 @@ mod tests {
             count,
             finale: Some(Finale {
                 outcome,
+                bursts: false,
                 count,
                 elapsed,
             }),

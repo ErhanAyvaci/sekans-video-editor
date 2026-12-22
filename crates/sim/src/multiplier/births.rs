@@ -277,6 +277,32 @@ mod tests {
     }
 
     #[test]
+    fn a_child_stays_on_the_side_of_a_parent_that_is_pressed_into_an_arm() {
+        // Then there would also be room behind the arm.
+        let arm = Arm {
+            ends: [[X, Y - 100.0], [X, Y + 100.0]],
+            thickness: 6.0,
+        };
+        let solids = Solids {
+            arms: vec![arm],
+            filling: None,
+        };
+        let start = [X + 3.0, Y];
+        for seed in 0..50 {
+            // Without the arm, or it would push the parent away at once.
+            let mut world = world(&[]);
+            world.add_ball(start, [0.0, 0.0]);
+            let mut births = Births::new(world.step_rate(), 10);
+            births.plan(birth(0));
+            births.start_step();
+            let (_, place) = births
+                .next(1, &world, &solids, &mut Random::new(seed))
+                .expect("there is room");
+            assert!(place[0] > X, "seed {seed}: {place:?}");
+        }
+    }
+
+    #[test]
     fn a_child_waits_for_room_but_not_forever() {
         // Densely packed around the parent.
         let mut world = world(&[]);

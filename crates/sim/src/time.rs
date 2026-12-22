@@ -2,7 +2,8 @@
 pub const FRAMES_PER_SECOND: u32 = 60;
 
 /// Second of the finale at which slow motion ends and the balls burst outwards, in video time like
-/// [`Finale::elapsed`](crate::Finale::elapsed).
+/// [`Finale::elapsed`](crate::Finale::elapsed). Only if the finale
+/// [bursts](crate::Finale::bursts).
 pub const FINALE_BURST_AT: f32 = 1.0;
 
 /// Second of the finale from which the result text is shown, in video time.

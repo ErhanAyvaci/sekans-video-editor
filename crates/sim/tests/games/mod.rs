@@ -11,9 +11,12 @@ pub struct Record {
     pub events: Vec<TimedEvent>,
     /// Depends on every number of every snapshot.
     pub digest: u64,
+    /// The same without what follows on the first second of the finale.
+    pub digest_before_burst: u64,
     pub frames: u64,
     pub finale_frame: u64,
     pub outcome: Outcome,
+    pub bursts: bool,
     pub count: u32,
     pub most_balls: usize,
 }
@@ -47,8 +50,13 @@ pub fn game(config: &mut ProjectConfig) -> &mut BallMultiplierConfig {
 
 /// Every way in which the arms can move, with their usual sizes. A new style is part of all tests.
 pub fn motions() -> impl Iterator<Item = ArmConfig> {
+    motions_for(BallMultiplierConfig::default().ball_radius)
+}
+
+/// The same for balls of another size.
+pub fn motions_for(ball_radius: f32) -> impl Iterator<Item = ArmConfig> {
     let styles = styles::ALL.iter();
-    styles.flat_map(|style| ArmConfig::variants(style, 9.0))
+    styles.flat_map(move |style| ArmConfig::variants(style, ball_radius))
 }
 
 /// Defaults with some changes.
@@ -68,12 +76,16 @@ pub fn play(config: &ProjectConfig) -> Record {
     let mut snapshot = Snapshot::default();
     let mut before = Snapshot::default();
     let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    let mut digest_before_burst = digest;
     let mut finale_frame = None;
     let mut most_balls = 0;
     loop {
         simulation.snapshot(&mut snapshot);
         check(&snapshot, &before, game);
         digest = fold(digest, &snapshot);
+        if snapshot.finale.is_none_or(|finale| finale.elapsed <= 1.0) {
+            digest_before_burst = digest;
+        }
         most_balls = most_balls.max(snapshot.balls.len());
         if snapshot.finale.is_some() {
             finale_frame.get_or_insert(simulation.frame());
@@ -95,9 +107,11 @@ pub fn play(config: &ProjectConfig) -> Record {
     Record {
         events,
         digest,
+        digest_before_burst,
         frames: simulation.frame(),
         finale_frame: finale_frame.unwrap(),
         outcome: finale.outcome,
+        bursts: finale.bursts,
         count: finale.count,
         most_balls,
     }
@@ -128,7 +142,9 @@ fn check(now: &Snapshot, before: &Snapshot, game: &BallMultiplierConfig) {
         }
     }
 
-    let burst = now.finale.is_some_and(|finale| finale.elapsed > 1.0);
+    let burst = now
+        .finale
+        .is_some_and(|finale| finale.bursts && finale.elapsed > 1.0);
     for (ball, place) in now.balls.iter().map(|ball| ball.center).enumerate() {
         assert!(place.into_iter().all(f32::is_finite), "step {tick}");
         if burst {

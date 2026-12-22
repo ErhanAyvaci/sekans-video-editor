@@ -3,7 +3,7 @@
 mod games;
 
 use games::{Record, change, motions, play};
-use sekans_config::{Field, ProjectConfig, SpawnRule, SqueezeEffect, styles};
+use sekans_config::{BurstCondition, Field, ProjectConfig, SpawnRule, SqueezeEffect, styles};
 use sekans_sim::{EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
 
 const FINALE_FRAMES: u64 = (FINALE_DURATION * 60.0) as u64;
@@ -115,7 +115,10 @@ fn few_balls_stay_on_top_of_the_plate_of_a_press() {
     let mut worst = 0.0f32;
     for seed in 1..=3 {
         // Starts with a press from the top.
-        let config = change(seed, |game| game.arms.change_style(press, 9.0));
+        let config = change(seed, |game| {
+            game.ball_radius = 9.0;
+            game.arms.change_style(press, 9.0);
+        });
         let mut simulation = Simulation::from_config(&config).unwrap();
         let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
         let mut round = 0;
@@ -179,7 +182,10 @@ fn the_end_of_the_time_ends_the_game() {
 
 #[test]
 fn nothing_multiplies_during_the_finale() {
-    let record = play(&change(2, |game| game.goal = 300));
+    let record = play(&change(2, |game| {
+        game.goal = 300;
+        game.burst_condition = BurstCondition::GoalReached;
+    }));
     let finale = record.only(EventKind::Finale);
     let after: Vec<_> = record
         .events
@@ -205,15 +211,119 @@ fn nothing_multiplies_during_the_finale() {
 }
 
 #[test]
+fn the_balls_burst_only_if_the_condition_is_met() {
+    use BurstCondition::{CircleFull, GoalReached};
+    // 1120 balls of the usual size fit beside the arms.
+    for (goal, time_limit, condition, outcome, bursts) in [
+        (1000, 60.0, CircleFull, Outcome::GoalReached, true),
+        (300, 60.0, CircleFull, Outcome::GoalReached, false),
+        (300, 60.0, GoalReached, Outcome::GoalReached, true),
+        // Not even the easier condition counts when the time is up.
+        (1000, 5.0, CircleFull, Outcome::TimeUp, false),
+        (1000, 5.0, GoalReached, Outcome::TimeUp, false),
+    ] {
+        let record = play(&change(2, |game| {
+            game.goal = goal;
+            game.time_limit = time_limit;
+            game.burst_condition = condition;
+        }));
+        let name = format!("{goal}, {time_limit}, {condition:?}");
+        assert_eq!((record.outcome, record.bursts), (outcome, bursts), "{name}");
+        let events = record.times(EventKind::Burst);
+        assert_eq!(events.len(), usize::from(bursts), "{name}");
+        // Both take equally long.
+        assert_eq!(record.frames, record.finale_frame + FINALE_FRAMES);
+    }
+}
+
+#[test]
+fn a_calm_finale_leaves_everything_in_its_place() {
+    for motion in motions() {
+        let config = change(2, |game| {
+            game.arms = motion.clone();
+            game.goal = 200;
+        });
+        let mut simulation = Simulation::from_config(&config).unwrap();
+        let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+        let mut start = None;
+        while !simulation.is_finished() {
+            simulation.advance_frame(&mut events);
+            simulation.snapshot(&mut snapshot);
+            let Some(finale) = snapshot.finale else {
+                continue;
+            };
+            assert!(!finale.bursts, "from the first frame on");
+            assert_eq!(snapshot.count, 200);
+            let start = *start.get_or_insert(snapshot.sim_time);
+            // Slow motion until the end, without a jump in speed.
+            let passed = snapshot.sim_time - start;
+            assert!((passed - f64::from(finale.elapsed) / 4.0).abs() < 1e-4);
+            for ball in &snapshot.balls {
+                let [x, y] = ball.center;
+                assert!((x - 540.0).hypot(y - 800.0) <= 400.0, "{motion:?}");
+            }
+        }
+        assert!(start.is_some());
+        let kinds = events.iter().map(|timed| timed.event.kind);
+        assert!(!kinds.clone().any(|kind| kind == EventKind::Burst));
+        assert_eq!(kinds.filter(|kind| *kind == EventKind::Finale).count(), 1);
+    }
+}
+
+#[test]
+fn nothing_rains_back_into_the_picture() {
+    for gravity in [0.0, 900.0, 3000.0] {
+        for seed in 1..=3 {
+            let config = change(seed, |game| {
+                game.gravity = gravity;
+                game.spawn_rule = SpawnRule::PlusThree;
+                game.initial_balls = 50;
+                game.min_impact_speed = 20.0;
+                game.goal = 600;
+                game.burst_condition = BurstCondition::GoalReached;
+                game.time_limit = 60.0;
+            });
+            let mut simulation = Simulation::from_config(&config).unwrap();
+            let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+            let mut before: Vec<[f32; 2]> = Vec::new();
+            let mut fallen = 0;
+            while !simulation.is_finished() {
+                simulation.advance_frame(&mut events);
+                simulation.snapshot(&mut snapshot);
+                if snapshot.finale.is_none_or(|finale| finale.elapsed <= 1.0) {
+                    continue;
+                }
+                let is_seen = |[x, y]: [f32; 2]| (0.0..1080.0).contains(&x) && y >= 0.0;
+                let now: Vec<_> = snapshot.balls.iter().map(|ball| ball.center).collect();
+                for (old, new) in before.iter().zip(&now) {
+                    fallen += usize::from(!is_seen(*old) && is_seen(*new));
+                }
+                before = now;
+            }
+            assert!(snapshot.finale.unwrap().bursts, "{gravity}, {seed}");
+            assert_eq!(fallen, 0, "{gravity}, {seed}");
+            let seen = before
+                .iter()
+                .filter(|[x, y]| (0.0..1080.0).contains(x) && (0.0..1920.0).contains(y));
+            let seen = seen.count();
+            assert!(seen <= 6, "{gravity}, {seed}: {seen} of 600 are left");
+        }
+    }
+}
+
+#[test]
 fn the_balls_burst_out_of_the_picture() {
     // A slow limit for the game must not hold them back.
     for (max_speed, gravity) in [(1600.0, 900.0), (200.0, 900.0), (2500.0, 0.0)] {
         let config = change(2, |game| {
             game.max_speed = max_speed;
             game.gravity = gravity;
-            game.spawn_rule = SpawnRule::DoubleTotal;
+            // Slow balls have to multiply as well.
+            game.min_impact_speed = 20.0;
+            game.initial_balls = 50;
             game.goal = 300;
-            game.time_limit = 20.0;
+            game.time_limit = 60.0;
+            game.burst_condition = BurstCondition::GoalReached;
         });
         let mut simulation = Simulation::from_config(&config).unwrap();
         let mut snapshot = Snapshot::default();
@@ -227,6 +337,7 @@ fn the_balls_burst_out_of_the_picture() {
             }
         }
         let balls = snapshot.balls.len();
+        assert_eq!(balls, 300);
         let seen = snapshot
             .balls
             .iter()

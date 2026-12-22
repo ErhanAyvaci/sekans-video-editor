@@ -514,6 +514,7 @@ mod tests {
             goal: 1000,
             finale: elapsed.map(|elapsed| Finale {
                 outcome: Outcome::GoalReached,
+                bursts: true,
                 count,
                 elapsed,
             }),
@@ -582,6 +583,7 @@ mod tests {
         let at = |elapsed| {
             entry(Finale {
                 outcome: Outcome::TimeUp,
+                bursts: false,
                 count: 1,
                 elapsed,
             })
