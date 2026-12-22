@@ -60,24 +60,15 @@ pub(crate) const fn thickness() -> Setting {
     }
 }
 
-/// Seconds between two moments at which the arms meet.
-pub(crate) const fn duration() -> Setting {
-    Setting {
-        lively: &[
-            Value::Number(1.5),
-            Value::Number(2.0),
-            Value::Number(2.5),
-            Value::Number(3.0),
-            Value::Number(3.5),
-        ],
-        ..Setting::new(
-            "duration",
-            "Sıkıştırma süresi",
-            "Kolların bir kez kapanıp yeniden açılması için geçen süre.",
-            Kind::Number(1.0..=10.0, "saniye"),
-            |_| Value::Number(2.0),
-        )
-    }
+/// Seconds between two moments at which the arms meet. See also [`Style::ball_cooldown`].
+pub(crate) const fn duration(default: fn(&Situation) -> Value) -> Setting {
+    Setting::new(
+        "duration",
+        "Sıkıştırma süresi",
+        "İki sıkıştırma arasındaki süre. 2,5 saniyeden uzunsa kollar açık bekler.",
+        Kind::Number(1.0..=10.0, "saniye"),
+        default,
+    )
 }
 
 /// Space that has to stay free between the tip of an arm and the circle.
@@ -153,9 +144,17 @@ pub(crate) fn small_hub(length: f32, thickness: f32) -> f32 {
     (10.0 + thickness / 2.0).min(0.6 * length)
 }
 
-/// Where a motion is in its round, 0.0..1.0.
+/// Seconds that arms take at most to close and open again. In a longer period they stay open for the
+/// rest of it: slow arms would carry the balls around and hide them for long.
+pub(crate) const LONGEST_STROKE: f64 = 2.5;
+
+/// Where a motion is in its round, 0.0..=1.0.
 pub(crate) fn phase(time: f64, period: f64) -> f64 {
-    (time / period).fract()
+    let passed = (time / period).fract();
+    if period <= LONGEST_STROKE {
+        return passed;
+    }
+    (passed * period / LONGEST_STROKE).min(1.0)
 }
 
 /// One meeting per period. `opens` is the share of the period from which on the arms open.
@@ -181,11 +180,11 @@ pub(crate) struct Swing {
 }
 
 impl Swing {
-    /// Open at time 0, closed after half of the period.
+    /// Open at time 0, closed after half of the stroke.
     pub fn at(self, time: f64, period: f64) -> f32 {
         /// Seconds that closed arms rest.
         const REST: f64 = 0.1;
-        let rest = REST / period;
+        let rest = REST / period.min(LONGEST_STROKE);
         let from_closed = (2.0 * phase(time, period) - 1.0).abs();
         let way = ((from_closed - rest) / (1.0 - rest)).max(0.0);
         let opening = 0.5 - 0.5 * (way * PI).cos();

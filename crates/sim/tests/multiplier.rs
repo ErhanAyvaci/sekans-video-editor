@@ -3,7 +3,9 @@
 mod games;
 
 use games::{Record, change, motions, motions_for, play};
-use sekans_config::{BurstCondition, Field, ProjectConfig, SpawnRule, SqueezeEffect, styles};
+use sekans_config::{
+    BurstCondition, Field, GameConfig, ProjectConfig, SpawnRule, SqueezeEffect, styles,
+};
 use sekans_sim::{EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
 
 const FINALE_FRAMES: u64 = (FINALE_DURATION * 60.0) as u64;
@@ -98,7 +100,14 @@ fn every_motion_reaches_the_default_goal() {
 
 #[test]
 fn squeezed_balls_leave_the_picture_only_for_a_moment() {
-    for motion in motions().filter(|arms| arms.style().squeezes) {
+    let squeezing = motions().filter(|arms| arms.style().squeezes);
+    // With the long time the arms wait open, and nothing may be caught meanwhile.
+    let motions = squeezing.flat_map(|arms| {
+        let mut slow = arms.clone();
+        slow.set("duration", 7.0);
+        [arms, slow]
+    });
+    for motion in motions {
         for effect in SqueezeEffect::ALL {
             let config = change(2, |game| {
                 game.arms = motion.clone();
@@ -150,12 +159,14 @@ fn few_balls_stay_on_top_of_the_plate_of_a_press() {
         });
         let mut simulation = Simulation::from_config(&config).unwrap();
         let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+        let GameConfig::BallMultiplier(game) = &config.mode;
+        let period = f64::from(game.arms.number("duration"));
         let mut round = 0;
         while !simulation.is_finished() {
             simulation.advance_frame(&mut events);
             simulation.snapshot(&mut snapshot);
-            // The plate starts to come down 0.24 s after the beginning of each round of 2 s.
-            let now = ((snapshot.sim_time - 0.24) / 2.0).floor() as i32;
+            // The plate starts to come down 0.3 s after the beginning of each round.
+            let now = ((snapshot.sim_time - 0.3) / period).floor() as i32;
             if snapshot.finale.is_some() || now == round {
                 continue;
             }

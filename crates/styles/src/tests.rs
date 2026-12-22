@@ -227,7 +227,7 @@ fn meetings_are_counted() {
         let motion = config.motion(9.0);
         // The numbers rise by one, and every meeting opens after it has closed.
         let (mut closing, mut opening) = (1, 0);
-        for tick in 0..2000 {
+        for tick in 0..4000 {
             let mouths = motion.mouths(f64::from(tick) * 0.005);
             let [now_closing, now_opening] = mouths.map(|mouth| mouth.map(|m| m.number));
             if let Some(number) = now_closing {
@@ -289,15 +289,15 @@ fn changing_a_value_renews_those_that_follow_it() {
 #[test]
 fn another_style_keeps_only_what_means_the_same() {
     let mut arms = ArmConfig::new(style("scissors"), 9.0);
-    arms.set("duration", 3.0);
+    arms.set("duration", 4.0);
     arms.set("thickness", 20.0);
     arms.set("length", 200.0);
     arms.change_style(style("opposed"), 9.0);
     let values = |arms: &ArmConfig| ["duration", "thickness", "length"].map(|id| arms.number(id));
-    assert_eq!(values(&arms), [3.0, 20.0, 320.0]);
-    // The plates of a press are much thicker.
+    assert_eq!(values(&arms), [4.0, 20.0, 320.0]);
+    // The plates of a press are much thicker, and its duration follows the direction.
     arms.change_style(style("press"), 9.0);
-    assert_eq!(values(&arms), [3.0, 44.0, 400.0]);
+    assert_eq!(values(&arms), [3.5, 44.0, 400.0]);
     arms.change_style(style("spin"), 9.0);
     assert_eq!(arms, ArmConfig::new(style("spin"), 9.0));
 }

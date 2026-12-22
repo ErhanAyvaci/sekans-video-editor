@@ -519,6 +519,7 @@ impl Editor<'_> {
             match field {
                 Field::BallRadius => fit::resize(ball, ball.ball_radius),
                 Field::ArmSetting(setting) => ball.arms.renew(setting.id, ball.ball_radius),
+                Field::ArmStyle => ball.follow_style(limits.arms.style()),
                 _ => {}
             }
             if is_choice {
@@ -924,7 +925,9 @@ mod tests {
     /// Turns to another style as the user does it.
     fn set_style(config: &mut ProjectConfig, style: &'static Style) {
         let ball = ball_mut(config);
+        let old = ball.arms.style();
         ball.arms.change_style(style, ball.ball_radius);
+        ball.follow_style(old);
     }
 
     fn setting(style: &'static Style, id: &str) -> Field {
@@ -1288,6 +1291,8 @@ mod tests {
             let radius = ball(screen.state.session.config()).ball_radius;
             let now = arms(&screen);
             assert_eq!(now.style(), pair[1]);
+            let cooldown = ball(screen.state.session.config()).ball_cooldown;
+            assert_eq!(cooldown, pair[1].ball_cooldown);
             // As long and thick as is good for this style.
             for id in ["length", "thickness"] {
                 let start = sekans_config::ArmConfig::new(pair[1], radius);

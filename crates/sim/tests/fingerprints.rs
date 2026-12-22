@@ -18,7 +18,7 @@ const GAMES: &[[u64; 3]] = &[
         0x767b_bff1_5a38_ca64,
     ],
     [
-        0x25ec_dc11_09a8_0b84,
+        0x57f9_7b39_aac9_3711,
         0x14be_2555_618f_23e0,
         0xca79_302e_e42a_cdb3,
     ],
@@ -47,7 +47,7 @@ const VIDEOS: &[[u64; 3]] = &[
         0xc99f_4c67_ceab_6504,
     ],
     [
-        0x6ad0_23a2_e173_e718,
+        0x6a4d_de25_9164_3012,
         0xb002_6c51_5cbd_2558,
         0x89f8_67f5_4bbd_dca6,
     ],
@@ -78,6 +78,10 @@ fn every_motion_still_gives_the_same_pictures() {
                     game.arms = arms.clone();
                     // Everything that matters here is fixed, so that new defaults change nothing.
                     game.ball_radius = 9.0;
+                    game.ball_cooldown = 0.25;
+                    if game.arms.style().squeezes {
+                        game.arms.set("duration", 2.0);
+                    }
                     // Both effects take part.
                     game.squeeze_effect = SqueezeEffect::ALL[seed as usize % 2];
                     game.burst_condition = if seed == 3 {

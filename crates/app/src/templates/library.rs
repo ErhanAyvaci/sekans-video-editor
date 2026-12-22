@@ -17,9 +17,26 @@ use crate::settings::{
     store::{explain, write_whole},
 };
 
-/// Templates that come with the application: name and JSON. T1.10 fills this from `presets/`:
-/// `("Klasik 6 Kol", include_str!("../../../../presets/klasik-6-kol.json"))`.
-const BUILT_IN: &[(&str, &str)] = &[];
+/// Templates that come with the application: name and JSON.
+const BUILT_IN: &[(&str, &str)] = &[
+    (
+        "Klasik 6 Kol",
+        include_str!("../../../../presets/klasik-6-kol.json"),
+    ),
+    (
+        "Hızlı Kaos",
+        include_str!("../../../../presets/hizli-kaos.json"),
+    ),
+    (
+        "Sakin Neon",
+        include_str!("../../../../presets/sakin-neon.json"),
+    ),
+    ("Kolsuz", include_str!("../../../../presets/kolsuz.json")),
+    (
+        "1000 Top",
+        include_str!("../../../../presets/1000-top.json"),
+    ),
+];
 
 /// Settings need about one kilobyte.
 const MAX_BYTES: u64 = 100_000;
@@ -137,21 +154,19 @@ fn is_blocked(folder: &Path) -> bool {
 fn answer(folder: &Path, request: Request) -> Answer {
     match request {
         Request::List => {
-            let mut all: Vec<_> = BUILT_IN
-                .iter()
-                .map(|(name, json)| built_in(name, json))
-                .collect();
+            let coming = BUILT_IN.iter().map(|(name, json)| built_in(name, json));
             match list(folder) {
-                Ok(own) => {
-                    all.extend(own);
-                    Answer::Listed(all, None)
+                // The user's own ones are what the list is opened for most often.
+                Ok(mut own) => {
+                    own.extend(coming);
+                    Answer::Listed(own, None)
                 }
                 Err(error) => {
                     let problem = format!(
                         "Şablon klasörü okunamadı: {}.",
                         explain_folder(folder, &error)
                     );
-                    Answer::Listed(all, Some(problem))
+                    Answer::Listed(coming.collect(), Some(problem))
                 }
             }
         }
@@ -274,6 +289,7 @@ fn save(folder: &Path, name: &str, config: &ProjectConfig, overwrite: bool) -> i
 #[cfg(test)]
 mod tests {
     use sekans_config::{BurstCondition, SqueezeEffect, styles};
+    use sekans_sim::{FINALE_DURATION, Simulation, Snapshot};
 
     use super::*;
     use crate::settings::{ball_mut, old::tests::old_press, store::tests::TestFolder};
@@ -303,9 +319,15 @@ mod tests {
         }
     }
 
+    /// Without those that come with the application.
     fn listed(folder: &Path) -> Vec<Template> {
         match answer(folder, Request::List) {
-            Answer::Listed(templates, None) => templates,
+            Answer::Listed(templates, None) => {
+                let (own, others): (Vec<_>, Vec<_>) =
+                    templates.into_iter().partition(|t| t.file.is_some());
+                assert_eq!(others.len(), BUILT_IN.len());
+                own
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -438,6 +460,34 @@ mod tests {
         library.ask(request("son", 4, false));
         drop(library);
         assert_eq!(listed(&folder.0).len(), 1);
+    }
+
+    #[test]
+    fn the_built_in_templates_end_with_a_burst_after_about_40_seconds() {
+        thread::scope(|scope| {
+            for (name, json) in BUILT_IN {
+                for seed in 1..=3 {
+                    scope.spawn(move || {
+                        let mut config = built_in(name, json).content.unwrap();
+                        config.seed = seed;
+                        let mut simulation = Simulation::from_config(&config).unwrap();
+                        let (mut now, mut events) = (Snapshot::default(), Vec::new());
+                        while now.finale.is_none() {
+                            events.clear();
+                            simulation.advance_frame(&mut events);
+                            simulation.snapshot(&mut now);
+                        }
+                        let seconds = now.sim_time + f64::from(FINALE_DURATION);
+                        println!("{name}, {seed}: {seconds:.1} s");
+                        assert!(now.finale.unwrap().bursts, "{name}, {seed}");
+                        assert!(
+                            (34.0..=46.0).contains(&seconds),
+                            "{name}, {seed}: {seconds}"
+                        );
+                    });
+                }
+            }
+        });
     }
 
     #[test]

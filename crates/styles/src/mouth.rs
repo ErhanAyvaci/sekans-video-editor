@@ -91,10 +91,12 @@ impl Mouth {
         })
     }
 
-    /// Whether the arms are still more than a right angle away from the meeting. Balls that are
+    /// Whether the arms are still a right angle or more away from the meeting. Balls that are
     /// caught so early would be gone for too long.
     pub fn is_wide(&self) -> bool {
-        matches!(self.shape, MouthShape::Hinged { half_angle, .. } if half_angle[1] < 0.0)
+        /// Arms that wait at a right angle miss it by a rounding error.
+        const ALMOST: f32 = 1e-6;
+        matches!(self.shape, MouthShape::Hinged { half_angle, .. } if half_angle[1] < ALMOST)
     }
 
     /// Free space across the mouth at this place. Negative if the arms overlap.

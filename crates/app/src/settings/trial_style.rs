@@ -76,6 +76,7 @@ pub static TRIAL: Style = Style {
         },
     ],
     squeezes: true,
+    ball_cooldown: 1.5,
     covered: |_| 0.3,
     motion: |_| unreachable!("only for the settings"),
 };

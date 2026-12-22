@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "app_version": "0.1.0",
+  "seed": 1,
+  "mode": {
+    "ball_multiplier": {
+      "initial_balls": 1,
+      "goal": 1000,
+      "burst_condition": "circle_full",
+      "max_balls": 1000,
+      "spawn_rule": "plus_one",
+      "ball_radius": 10.5,
+      "gravity": 900.0,
+      "bounce": 0.9,
+      "max_speed": 1600.0,
+      "min_impact_speed": 80.0,
+      "ball_cooldown": 2.0,
+      "arms": {
+        "style": "press",
+        "direction": "from_top",
+        "duration": 3.5,
+        "length": 390.0,
+        "thickness": 44.0
+      },
+      "squeeze_effect": "squash",
+      "time_limit": 55.0
+    }
+  },
+  "look": "neon",
+  "texts": {
+    "title": "{sayı} topa ulaşabilir mi?",
+    "subtitle": "Pres topları ezip çoğaltıyor",
+    "counter_label": "Toplar",
+    "goal_reached": "{sayı} TOPA ULAŞTI!",
+    "time_up": "SÜRE BİTTİ: {sayı}"
+  },
+  "sound": {
+    "timbre": "neon_pluck",
+    "volume": 1.0,
+    "hit_volume": 1.0,
+    "milestone_volume": 1.0,
+    "finale_volume": 1.0
+  }
+}

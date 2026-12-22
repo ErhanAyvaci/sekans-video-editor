@@ -1071,6 +1071,11 @@ fn closed_arms_hide_balloons_but_no_other_balls() {
     let configs = arm_configs().into_iter();
     let configs =
         configs.filter(|arms| ["press", "scissors", "opposed"].contains(&arms.style().id));
+    // Short enough for the arms to move all the time.
+    let configs = configs.map(|mut arms| {
+        arms.set("duration", 2.0);
+        arms
+    });
     let configs: Vec<ArmConfig> = configs.collect();
     // The press comes from the top and from the sides.
     assert_eq!(configs.len(), 4);
@@ -1190,6 +1195,7 @@ fn a_crowded_neon_press_stays_readable_and_repeats_itself() {
             continue;
         }
         arms.renew(styles::BALL_RADIUS, radius);
+        arms.set("duration", 2.0);
         // Closed, with all of 1000 balls squeezed: more light than any game gives.
         let motion = arms.motion(radius);
         let closed = 0.49 * f64::from(arms.number("duration"));

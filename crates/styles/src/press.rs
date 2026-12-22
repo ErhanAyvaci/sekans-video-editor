@@ -56,7 +56,10 @@ pub(crate) static STYLE: Style = Style {
                 |_| Value::Choice(FROM_TOP),
             )
         },
-        duration(),
+        Setting {
+            follows: &["direction"],
+            ..duration(|situation| Value::Number(if has_table(situation) { 3.5 } else { 2.5 }))
+        },
         Setting {
             most: Some(|situation| most_for_passing(situation, longest(situation))),
             follows: &[BALL_RADIUS, "direction"],
@@ -91,6 +94,7 @@ pub(crate) static STYLE: Style = Style {
         },
     ],
     squeezes: true,
+    ball_cooldown: 2.0,
     covered: |situation| {
         if !has_table(situation) {
             // Two bars with round ends.
@@ -459,7 +463,7 @@ mod tests {
 
     #[test]
     fn it_works_like_a_hydraulic_one() {
-        let period = 3.0;
+        let period = 2.0;
         for stroke in [Stroke::TOP, Stroke::SIDES] {
             let closed = |share: f64| stroke.closed_share(share * period, period);
             let speed = |share: f64| (closed(share + 0.005) - closed(share - 0.005)) / 0.01;
@@ -491,7 +495,7 @@ mod tests {
     #[test]
     fn closed_faces_touch_but_do_not_run_into_each_other() {
         for direction in [FROM_TOP, FROM_SIDES] {
-            let [closing, _] = press(direction).motion(9.0).mouths(0.97);
+            let [closing, _] = press(direction).motion(9.0).mouths(1.21);
             let width = closing.unwrap().width(100.0);
             assert!((-1.01..=-0.99).contains(&width), "{width}");
         }

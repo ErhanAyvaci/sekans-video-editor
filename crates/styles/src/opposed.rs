@@ -3,8 +3,8 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::common::{
-    covered_by_arms, duration, from_center, hinged, length, longest_reach, most_for_passing,
-    round_length, small_hub, thickness,
+    LONGEST_STROKE, covered_by_arms, duration, from_center, hinged, length, longest_reach,
+    most_for_passing, phase, round_length, small_hub, thickness,
 };
 use crate::{Arm, Most, Motion, Mouth, Situation, Style, Value};
 
@@ -19,7 +19,7 @@ pub(crate) static STYLE: Style = Style {
     description: "Ortadan çıkan iki kol ters yönlere döner ve her buluşmada birleşir; arada \
                   sıkışan toptan 2 yeni top doğar.",
     settings: &[
-        duration(),
+        duration(|_| Value::Number(3.0)),
         length(
             |situation| {
                 // Ends far from the circle anyway.
@@ -31,6 +31,7 @@ pub(crate) static STYLE: Style = Style {
         thickness(),
     ],
     squeezes: true,
+    ball_cooldown: 2.0,
     covered: |situation| {
         let [length, thickness] = ["length", "thickness"].map(|id| situation.number(id));
         covered_by_arms(2, length, thickness, small_hub(length, thickness))
@@ -74,10 +75,15 @@ struct Opposed {
 
 impl Opposed {
     /// Half turns, which meet at every whole number. They start between two meetings and slow down
-    /// until they stand still for a moment at each.
+    /// until they stand still for a moment at each. In long periods they also rest between them.
     fn turns(&self, time: f64) -> f64 {
-        let turns = 0.5 + time / self.period;
-        turns - (turns * TAU).sin() / TAU
+        let slowly = |turns: f64| turns - (turns * TAU).sin() / TAU;
+        if self.period <= LONGEST_STROKE {
+            return slowly(0.5 + time / self.period);
+        }
+        let halves = 2.0 * phase(time, self.period);
+        let whole = halves.floor();
+        0.5 + (time / self.period).floor() + (whole + slowly(halves - whole)) / 2.0
     }
 }
 

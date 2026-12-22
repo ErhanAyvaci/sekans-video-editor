@@ -639,7 +639,23 @@ mod tests {
         let folder = TestFolder::new();
         let mut screen = desk(Templates::new(Some(folder.0.clone()), || {}));
         let seed = |screen: &Screen<Desk>| screen.state.controls.session.config().seed;
-        assert!(screen.is_disabled("Şablonlar"), "there are none yet");
+        // Only the saved one can be deleted, so that tells its line.
+        let load = |screen: &mut Screen<Desk>| {
+            let (x, y) = (
+                screen.bounds("Yükle").center().x,
+                screen.bounds("Sil").center().y,
+            );
+            screen.click_at(egui::pos2(x, y));
+        };
+        // Some come with Sekans.
+        for _ in 0..2000 {
+            if !screen.is_disabled("Şablonlar") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            screen.frame(vec![]);
+        }
+        assert!(!screen.is_disabled("Şablonlar"));
 
         // The name can be typed at once, with a space in it, and Enter saves.
         screen.click("Şablon kaydet");
@@ -672,8 +688,8 @@ mod tests {
 
         // Loading brings the first number, because nothing was overwritten.
         screen.click("Şablonlar");
-        wait(&mut screen, "Yükle", true);
-        screen.click("Yükle");
+        wait(&mut screen, "Sil", true);
+        load(&mut screen);
         wait(&mut screen, "Kapat", false);
         assert_eq!(seed(&screen), first);
         screen.click("Geri al");
@@ -689,12 +705,12 @@ mod tests {
         wait(&mut screen, "Vazgeç", false);
         screen.click("Yeni numara");
         screen.click("Şablonlar");
-        wait(&mut screen, "Yükle", true);
-        screen.click("Yükle");
+        wait(&mut screen, "Sil", true);
+        load(&mut screen);
         wait(&mut screen, "Kapat", false);
         assert_eq!(seed(&screen), second);
 
-        // Deleting asks first. With the last one the dialog closes.
+        // Deleting asks first.
         let files = || std::fs::read_dir(&folder.0).unwrap().count();
         screen.click("Şablonlar");
         wait(&mut screen, "Sil", true);
@@ -710,9 +726,10 @@ mod tests {
         screen.click("Sil");
         wait(&mut screen, "Evet, sil", true);
         screen.click("Evet, sil");
-        wait(&mut screen, "Kapat", false);
+        wait(&mut screen, "Neon gece", false);
         assert_eq!(files(), 0);
-        assert!(screen.is_disabled("Şablonlar"));
+        assert!(screen.shows("1000 Top") && !screen.shows("Sil"));
+        screen.click("Kapat");
         assert_eq!(seed(&screen), second, "the settings stay");
     }
 

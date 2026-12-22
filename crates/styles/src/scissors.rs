@@ -17,7 +17,7 @@ pub(crate) static STYLE: Style = Style {
     name: "Makas",
     description: "Ortadan çıkan iki kol kapanıp açılır; arada sıkışan toptan 2 yeni top doğar.",
     settings: &[
-        duration(),
+        duration(|_| Value::Number(3.0)),
         length(
             |situation| Value::Number(round_length(longest_reach(situation))),
             |situation| most_for_passing(situation, longest_reach(situation)),
@@ -25,6 +25,7 @@ pub(crate) static STYLE: Style = Style {
         thickness(),
     ],
     squeezes: true,
+    ball_cooldown: 2.0,
     covered: |situation| {
         let [length, thickness] = ["length", "thickness"].map(|id| situation.number(id));
         covered_by_arms(2, length, thickness, small_hub(length, thickness))

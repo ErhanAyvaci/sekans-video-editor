@@ -13,7 +13,7 @@ use library::{Answer, Library, Request, Template};
 
 const WIDTH: f32 = 380.0;
 /// Leaves room for the rest of the dialog in the smallest window.
-const LIST_HEIGHT: f32 = 200.0;
+const LIST_HEIGHT: f32 = 260.0;
 /// Keeps the buttons in the list away from its scroll bar.
 const BAR_MARGIN: egui::Margin = egui::Margin {
     left: 0,
@@ -99,7 +99,7 @@ impl Templates {
         let has_list = !self.all.is_empty() || self.list_problem.is_some();
         let open = ui
             .add_enabled(has_list, Button::new("Şablonlar"))
-            .on_hover_text("Sakladığın ayarları yükler veya siler.")
+            .on_hover_text("Hazır veya kendi sakladığın ayarları yükler.")
             .on_disabled_hover_text("Henüz şablon yok. “Şablon kaydet” ile ilkini oluştur.");
         if open.clicked() {
             // Files may have come or gone meanwhile.
@@ -299,17 +299,18 @@ fn row(
             // From the right, so that a long name gets what is left.
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(layout, |ui| {
+                // On the right in every line, whether it can be deleted or not.
+                load = ui
+                    .add_enabled(template.content.is_ok(), Button::new("Yükle"))
+                    .on_hover_text("Bütün ayarları, yazılar ve şans numarası dahil, getirir.")
+                    .on_disabled_hover_text("Bu şablon açılamıyor.")
+                    .clicked();
                 if template.file.is_some() {
                     let delete = ui.button("Sil").on_hover_text("Silmeden önce sorar.");
                     if delete.clicked() {
                         doomed.clone_from(&template.file);
                     }
                 }
-                load = ui
-                    .add_enabled(template.content.is_ok(), Button::new("Yükle"))
-                    .on_hover_text("Bütün ayarları, yazılar ve şans numarası dahil, getirir.")
-                    .on_disabled_hover_text("Bu şablon açılamıyor.")
-                    .clicked();
                 let layout = egui::Layout::left_to_right(egui::Align::Center);
                 ui.with_layout(layout, |ui| ui.add(egui::Label::new(name).truncate()));
             });

@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "app_version": "0.1.0",
+  "seed": 1,
+  "mode": {
+    "ball_multiplier": {
+      "initial_balls": 1,
+      "goal": 1700,
+      "burst_condition": "circle_full",
+      "max_balls": 1700,
+      "spawn_rule": "plus_two",
+      "ball_radius": 8.0,
+      "gravity": 1100.0,
+      "bounce": 0.9,
+      "max_speed": 2000.0,
+      "min_impact_speed": 80.0,
+      "ball_cooldown": 2.0,
+      "arms": {
+        "style": "spin",
+        "count": 8,
+        "speed": 1.6,
+        "length": 370.0,
+        "thickness": 16.0
+      },
+      "squeeze_effect": "squash",
+      "time_limit": 55.0
+    }
+  },
+  "look": "neon",
+  "texts": {
+    "title": "{sayı} topa ulaşabilir mi?",
+    "subtitle": "Her çarpma 2 yeni top ekler",
+    "counter_label": "Toplar",
+    "goal_reached": "{sayı} TOPA ULAŞTI!",
+    "time_up": "SÜRE BİTTİ: {sayı}"
+  },
+  "sound": {
+    "timbre": "neon_pluck",
+    "volume": 1.0,
+    "hit_volume": 1.0,
+    "milestone_volume": 1.0,
+    "finale_volume": 1.0
+  }
+}

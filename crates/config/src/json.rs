@@ -204,10 +204,14 @@ fn upgrade(json: &mut Value) {
         Some(value) => value.as_str().and_then(styles::find),
     };
     if let Some(style) = style {
+        arms.entry("duration").or_insert(2.0.into());
         arms.retain(|id, _| id == "style" || style.settings.iter().any(|s| s.id == id));
     }
-    // The default of back then. Together with it, everything else was valid.
+    // The defaults of back then. Together with the radius, everything else was valid; the others
+    // set the pace of the game.
     game.entry("ball_radius").or_insert(9.0.into());
+    game.entry("ball_cooldown").or_insert(0.25.into());
+    game.entry("time_limit").or_insert(45.0.into());
     // Back then every goal ended with a burst.
     game.entry("burst_condition")
         .or_insert("goal_reached".into());

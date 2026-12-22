@@ -15,6 +15,10 @@ pub struct Style {
     pub settings: &'static [Setting],
     /// Whether balls get caught between the arms. Then [`Motion::mouths`] has to tell where.
     pub squeezes: bool,
+    /// Seconds until a ball can multiply at the circle again that suit the style. Together with the
+    /// other start values they should give a video of about 40 seconds. Squeezing multiplies the
+    /// balls as well, so such styles need more.
+    pub ball_cooldown: f32,
     /// Share of the circle that the arms and other solid parts take away from the balls, 0.0..1.0.
     /// The fuller the circle gets, the more it matters.
     pub covered: fn(&Situation) -> f64,

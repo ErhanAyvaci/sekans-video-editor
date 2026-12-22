@@ -58,10 +58,45 @@ pub fn fresh(rng: &mut Rng) -> ProjectConfig {
 /// New game settings from narrow ranges that look good. Texts, sound, look and the condition of the
 /// burst stay.
 ///
-/// The ranges are a first choice; T1.10 tunes them together with the templates.
+/// Most of these videos take 30 to 45 seconds and end with a full circle.
 pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
     shuffled_from(styles::ALL, config, rng)
 }
+
+/// What decides together how long a game takes: more balls take longer, more new balls per hit are
+/// faster, and a longer cooldown slows both down.
+struct Pace {
+    spawn_rule: SpawnRule,
+    ball_radius: f32,
+    /// Seconds.
+    ball_cooldown: f32,
+}
+
+const fn pace(spawn_rule: SpawnRule, ball_radius: f32, ball_cooldown: f32) -> Pace {
+    Pace {
+        spawn_rule,
+        ball_radius,
+        ball_cooldown,
+    }
+}
+
+/// Without [`SpawnRule::DoubleTotal`]: it always takes less than 15 seconds.
+const PACES: [Pace; 8] = [
+    pace(SpawnRule::PlusOne, 10.5, 0.5),
+    pace(SpawnRule::PlusOne, 12.0, 0.75),
+    pace(SpawnRule::PlusOne, 14.0, 1.4),
+    pace(SpawnRule::PlusTwo, 8.0, 0.8),
+    pace(SpawnRule::PlusTwo, 9.0, 1.15),
+    pace(SpawnRule::PlusTwo, 10.5, 1.5),
+    pace(SpawnRule::PlusThree, 8.0, 1.8),
+    pace(SpawnRule::PlusThree, 9.0, 2.0),
+];
+/// The same for arms that squeeze balls and so multiply them in a rhythm of their own.
+const SQUEEZING_PACES: [Pace; 3] = [
+    pace(SpawnRule::PlusOne, 9.5, 1.7),
+    pace(SpawnRule::PlusOne, 10.5, 2.0),
+    pace(SpawnRule::PlusOne, 11.5, 2.0),
+];
 
 /// The same with a choice of styles of the arms.
 pub fn shuffled_from(
@@ -73,9 +108,18 @@ pub fn shuffled_from(
     config.seed = rng.seed();
 
     let ball = ball_mut(&mut config);
-    ball.ball_radius = rng.step(14, 32, 1) as f32 / 2.0;
+    let style = rng.pick(styles);
+    let paces: &[Pace] = if style.squeezes {
+        &SQUEEZING_PACES
+    } else {
+        &PACES
+    };
+    let pace = &paces[rng.step(0, paces.len() as u32 - 1, 1) as usize];
+    ball.spawn_rule = pace.spawn_rule;
+    ball.ball_radius = pace.ball_radius;
+    ball.ball_cooldown = pace.ball_cooldown;
     // The arms take room from the balls, so they come first.
-    ball.arms = ArmConfig::new(rng.pick(styles), ball.ball_radius);
+    ball.arms = ArmConfig::new(style, ball.ball_radius);
     for setting in ball.arms.style().settings {
         if !setting.lively.is_empty() {
             let value = rng.pick(setting.lively);
@@ -83,27 +127,22 @@ pub fn shuffled_from(
         }
     }
     ball.squeeze_effect = rng.pick(&SqueezeEffect::ALL);
-    // Leaves some room, so that the finale does not start in a solid block of balls.
+    // Fills the circle, so that the balls burst out of it, but leaves some room: the finale should
+    // not start in a solid block of balls.
     let roomy = fit::most_balls(ball) * 9 / 10;
-    let goals = [200, 250, 300, 400, 500, 750, 1000, 1500];
-    let fitting = goals.partition_point(|goal| *goal <= roomy);
-    ball.goal = if fitting > 0 {
-        rng.pick(&goals[..fitting])
+    let round = roomy / 50 * 50;
+    ball.goal = if round >= ball.full_from() {
+        round
     } else {
-        // A style that leaves the balls hardly any room.
         roomy.max(*limits::GOAL.start())
     };
     ball.max_balls = ball.goal;
-    ball.initial_balls = rng.step(1, 5, 1);
-    ball.gravity = rng.step(600, 1200, 50) as f32;
-    ball.bounce = rng.step(85, 97, 1) as f32 / 100.0;
-    ball.max_speed = rng.step(1200, 2000, 100) as f32;
-
-    ball.spawn_rule = rng.pick(&SpawnRule::ALL);
-    ball.min_impact_speed = rng.step(60, 120, 10) as f32;
-    ball.ball_cooldown = rng.step(15, 40, 5) as f32 / 100.0;
-
-    ball.time_limit = rng.step(30, 60, 5) as f32;
+    ball.initial_balls = rng.step(1, 3, 1);
+    ball.gravity = rng.step(800, 1000, 50) as f32;
+    ball.bounce = rng.step(88, 92, 1) as f32 / 100.0;
+    ball.max_speed = rng.step(1500, 1700, 100) as f32;
+    ball.min_impact_speed = 80.0;
+    ball.time_limit = 55.0;
     config
 }
 
@@ -148,7 +187,7 @@ mod tests {
             assert_eq!(config.sound, start.sound);
             let ball = ball(&config);
             assert_eq!(ball.burst_condition, BurstCondition::GoalReached);
-            assert!(ball.goal <= ball.ball_capacity());
+            assert!((ball.full_from()..=ball.ball_capacity()).contains(&ball.goal));
             for (setting, value) in ball.arms.iter() {
                 let start = ball.arms.start_value(setting, ball.ball_radius);
                 let is_lively = setting.lively.contains(&value);
@@ -161,7 +200,8 @@ mod tests {
             seeds.insert(config.seed);
         }
         assert_eq!(motions.len(), styles::ALL.len());
-        assert_eq!((rules.len(), goals.len(), effects.len()), (4, 8, 2));
+        assert_eq!((rules.len(), effects.len()), (3, 2));
+        assert!(goals.len() >= 8, "{goals:?}");
         assert!(seeds.len() > 19_900);
     }
 
