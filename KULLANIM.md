@@ -63,7 +63,7 @@ Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman s�
 Üstteki **Düzenle** ekranında oyunları ve kendi videolarını arka arkaya dizer, üzerlerine yazı, müzik ve konuşma koyarsın. Asıl dosyaların değişmez.
 
 1. **Oyunu ekle**, "Üret" ekranındaki oyunu o anki ayarlarıyla sona ekler. **Video ekle** bilgisayarındaki bir videoyu ekler (MP4, MOV, MKV, WEBM).
-2. **Müzik ekle**, **Ses kaydı ekle** ve **Yazı ekle** imlecin olduğu yere koyar. Önce imleci istediğin ana götür.
+2. **Müzik ekle**, **Ses kaydı ekle** ve **Yazı ekle** imlecin olduğu yere koyar. Önce imleci istediğin ana götür. Pencere darsa bu düğmeler **Ekle** menüsünün içindedir.
 3. Yeni eklenen klip için "Önizleme hazırlanıyor" yazar. Beklerken düzenlemeye devam edebilirsin.
 4. Boşluk tuşuyla izle, **Video üret**'e bas. Dosyanın adı `duzenleme` ile başlar ve aynı **Videolar\Sekans** klasörüne kaydedilir.
 
