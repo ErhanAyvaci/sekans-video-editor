@@ -15,6 +15,7 @@ pub mod media;
 mod output;
 mod probe;
 mod process;
+pub mod project;
 mod script;
 mod stream;
 mod writer;

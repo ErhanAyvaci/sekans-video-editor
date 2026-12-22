@@ -14,6 +14,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
 sekans-audio.workspace = true
 sekans-config.workspace = true
+sekans-project.workspace = true
 sekans-render.workspace = true
 sekans-sim.workspace = true
 zune-jpeg = "0.5.17"
