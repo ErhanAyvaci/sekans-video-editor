@@ -79,6 +79,7 @@ pub fn burst(frames: u32, ball_count: usize, ball_radius: f32) -> (Snapshot, Eff
     }
     snapshot.finale = Some(Finale {
         outcome: Outcome::GoalReached,
+        bursts: true,
         count: 1000,
         elapsed: FINALE_BURST_AT + passed,
     });

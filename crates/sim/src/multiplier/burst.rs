@@ -27,6 +27,9 @@ impl Burst {
     const WAVES: [(f32, f32); 2] = [(3.0, 0.18), (5.0, 0.1)];
     /// Random part of the speed of each ball, as a share.
     const JITTER: f32 = 0.025;
+    /// Strongest gravity after the burst, in pixels per second squared. With more, the slow balls
+    /// from the middle would turn around in the picture and rain down again.
+    const MOST_GRAVITY: f32 = 200.0;
 
     pub fn new(places: Vec<[f32; 2]>, gravity: f32, random: &mut Random) -> Self {
         let [x, y] = Arena::STANDARD.center;
@@ -53,7 +56,7 @@ impl Burst {
             })
             .collect();
         Self {
-            gravity,
+            gravity: gravity.min(Self::MOST_GRAVITY),
             places,
             velocities,
         }

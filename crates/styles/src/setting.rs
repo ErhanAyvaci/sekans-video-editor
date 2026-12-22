@@ -15,7 +15,8 @@ pub struct Style {
     pub settings: &'static [Setting],
     /// Whether balls get caught between the arms. Then [`Motion::mouths`] has to tell where.
     pub squeezes: bool,
-    /// Share of the circle that is solid and takes room from the balls, 0.0..1.0.
+    /// Share of the circle that the arms and other solid parts take away from the balls, 0.0..1.0.
+    /// The fuller the circle gets, the more it matters.
     pub covered: fn(&Situation) -> f64,
     /// Builds the motion. All settings are valid.
     pub motion: fn(&Situation) -> Box<dyn Motion>,

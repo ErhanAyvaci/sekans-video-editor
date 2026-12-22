@@ -93,6 +93,10 @@ impl Ball {
 pub struct Finale {
     /// Why the game ended.
     pub outcome: Outcome,
+    /// Whether the balls burst out of the circle, [`FINALE_BURST_AT`](crate::FINALE_BURST_AT) into
+    /// the finale. Known from its first frame on. Otherwise the finale is calm: circle, arms and
+    /// balls stay where they are, and slow motion lasts until the end.
+    pub bursts: bool,
     /// Ball count for the result text.
     pub count: u32,
     /// Seconds of video time, not simulated time: 0 on the first frame of the finale, then

@@ -90,19 +90,21 @@ pub struct BallMultiplierConfig {
 
 impl Default for BallMultiplierConfig {
     fn default() -> Self {
+        /// With this size, 1000 balls fill the circle and still fit beside the arms of every style.
+        const BALL_RADIUS: f32 = 10.5;
         Self {
             initial_balls: 1,
             goal: 1000,
             burst_condition: BurstCondition::CircleFull,
             max_balls: 1000,
             spawn_rule: SpawnRule::PlusOne,
-            ball_radius: 9.0,
+            ball_radius: BALL_RADIUS,
             gravity: 900.0,
             bounce: 0.9,
             max_speed: 1600.0,
             min_impact_speed: 80.0,
             ball_cooldown: 0.25,
-            arms: ArmConfig::new(sekans_styles::ALL[0], 9.0),
+            arms: ArmConfig::new(sekans_styles::ALL[0], BALL_RADIUS),
             squeeze_effect: SqueezeEffect::Squash,
             time_limit: 45.0,
         }
@@ -113,7 +115,8 @@ impl Default for BallMultiplierConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BurstCondition {
-    /// The balls fill the whole circle.
+    /// The balls fill the whole circle when their count reaches the goal, see
+    /// [`full_from`](BallMultiplierConfig::full_from).
     CircleFull,
     /// The ball count reaches the goal.
     GoalReached,

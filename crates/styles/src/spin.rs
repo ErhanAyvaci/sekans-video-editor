@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 
 use crate::common::{
-    from_center, length, longest_reach, most_for_passing, round_length, thickness,
+    covered_by_arms, from_center, length, longest_reach, most_for_passing, round_length, thickness,
 };
 use crate::{Arm, Kind, Motion, Setting, Situation, Style, Value};
 
@@ -63,7 +63,11 @@ pub(crate) static STYLE: Style = Style {
         },
     ],
     squeezes: false,
-    covered: |_| 0.0,
+    covered: |situation| {
+        let [length, thickness] = ["length", "thickness"].map(|id| situation.number(id));
+        let hub = hub_radius(length, thickness);
+        covered_by_arms(situation.count("count"), length, thickness, hub)
+    },
     motion: |situation| {
         let length = situation.number("length");
         let thickness = situation.number("thickness");
@@ -72,11 +76,15 @@ pub(crate) static STYLE: Style = Style {
             speed: f64::from(situation.number("speed")),
             length: length - thickness / 2.0,
             thickness,
-            // Short arms have to stick out of it.
-            hub_radius: (28.0 + thickness / 2.0).min(0.6 * length),
+            hub_radius: hub_radius(length, thickness),
         })
     },
 };
+
+/// Short arms have to stick out of it.
+fn hub_radius(length: f32, thickness: f32) -> f32 {
+    (28.0 + thickness / 2.0).min(0.6 * length)
+}
 
 fn has_arms(situation: &Situation) -> bool {
     situation.count("count") > 0
@@ -131,6 +139,8 @@ mod tests {
             }
         }
         assert_eq!(motion.hub_radius(), 36.0);
+        // 6 arms of 324 x 16 px and the hub.
+        assert!((ArmConfig::new(&STYLE, 9.0).covered(9.0) - 0.0700).abs() < 1e-4);
         assert_eq!(motion.mouths(1.0), [None, None]);
     }
 
