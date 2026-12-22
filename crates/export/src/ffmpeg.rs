@@ -125,6 +125,9 @@ impl FfmpegTools {
         mode: Mode,
         cancel: &CancelToken,
     ) -> Result<Process, ExportError> {
+        if cancel.is_cancelled() {
+            return Err(ExportError::Cancelled);
+        }
         Process::spawn(command(program, args), mode, cancel, self.stall_limit)
             .map_err(|source| start_error(program, source))
     }

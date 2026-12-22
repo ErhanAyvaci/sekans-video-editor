@@ -63,11 +63,16 @@ fn video(path: &Path) -> Source {
     }
 }
 
-/// Black pictures that are white in the frames 30, 90, 150 and so on, each time with a beep of
-/// 0.1 s.
+/// Whether a frame of [`flashes`] is white.
+fn is_flash(frame: u32) -> bool {
+    (30..36).contains(&(frame % 60))
+}
+
+/// Black pictures that turn white for 0.1 s at the frames 30, 90, 150 and so on, each time with a
+/// beep of the same length.
 fn flashes(path: &Path, frames: u32) {
     let pictures = format!(
-        "color=black:s=320x240:r=60,drawbox=enable='eq(mod(n,60),30)':color=white:t=fill,\
+        "color=black:s=320x240:r=60,drawbox=enable='between(mod(n,60),30,35)':color=white:t=fill,\
          trim=end_frame={frames}"
     );
     let sound = format!(
@@ -163,12 +168,14 @@ fn picture_and_sound_stay_together_in_cut_and_stretched_clips() {
         100,
     );
     add(video(&source), 240, 70, 240, 50);
-    // Even, or the flashes would be among the frames that are left out.
+    // From an odd frame the first picture of a flash is left out.
     add(video(&source), 240, 4, 240, 200);
+    add(video(&source), 240, 5, 240, 200);
+    add(video(&source), 240, 7, 240, 150);
     // Just before a flash.
     project.split_clip(48).unwrap();
     let sources: BTreeSet<_> = project.clips().iter().map(|clip| clip.start).collect();
-    assert_eq!(sources, BTreeSet::from([4, 40, 60, 70, 88]));
+    assert_eq!(sources, BTreeSet::from([4, 5, 7, 40, 60, 70, 88]));
 
     let target = folder.join("çıktı");
     let result = export(&tools, &project, &target, &CancelToken::new(), |_| {}).unwrap();
@@ -182,14 +189,14 @@ fn picture_and_sound_stay_together_in_cut_and_stretched_clips() {
     for frame in 0..total {
         let shown = project.clip_at(frame).unwrap();
         let is_white =
-            matches!(shown.clip.source, Source::Video { .. }) && shown.source_frame % 60 == 30;
-        let flash = is_white.then_some((shown.clip.id, shown.source_frame));
+            matches!(shown.clip.source, Source::Video { .. }) && is_flash(shown.source_frame);
+        let flash = is_white.then_some((shown.clip.id, shown.source_frame / 60));
         if flash.is_some() && flash != before {
             expected.push((frame, shown.clip.speed));
         }
         before = flash;
     }
-    assert_eq!(expected.len(), 2 + 3 + 4);
+    assert_eq!(expected.len(), 2 + 3 + 4 + 4 + 4);
 
     let (game_start, clip) = project.clip_starts().nth(2).unwrap();
     let game_frames = game_start..game_start + clip.length();
@@ -256,7 +263,7 @@ fn picture_and_sound_stay_together_in_cut_and_stretched_clips() {
         .max_by(|a, b| agreement(*a).total_cmp(&agreement(*b)))
         .unwrap();
     writeln!(report, "oyun: ses {:+.2} kare kaymış", lag as f64 / 800.0).unwrap();
-    worst = worst.max(lag as f64 / 800.0);
+    worst = worst.max(lag.abs() as f64 / 800.0);
     writeln!(report, "en büyük kayma {worst:.2} kare").unwrap();
     println!("{report}");
     assert!(worst <= 1.0);
@@ -367,7 +374,7 @@ fn music_voice_and_texts_come_where_they_belong() {
             with_text.push(frame);
         }
     });
-    let expected: Vec<u64> = (30..90).filter(|frame| frame % 60 != 30).collect();
+    let expected: Vec<u64> = (30..90).filter(|frame| !is_flash(*frame as u32)).collect();
     assert_eq!(with_text, expected);
 }
 

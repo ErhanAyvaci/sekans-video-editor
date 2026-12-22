@@ -115,7 +115,8 @@ impl Project {
         })
     }
 
-    /// Texts and spoken words in the order they start, cut off at the end of the video.
+    /// Texts and spoken words that are heard, in the order they start, cut off at the end of the
+    /// video.
     pub fn script_lines(&self) -> Vec<ScriptLine<'_>> {
         let duration = self.duration();
         let texts = self
@@ -125,7 +126,8 @@ impl Project {
         let voices = self
             .sounds
             .iter()
-            .filter(|sound| sound.kind == SoundKind::Voice && !sound.transcript.trim().is_empty())
+            .filter(|sound| sound.kind == SoundKind::Voice && sound.volume > 0.0)
+            .filter(|sound| !sound.transcript.trim().is_empty())
             .map(|sound| (sound.frames(), sound.transcript.as_str(), true));
         let mut lines: Vec<_> = texts
             .chain(voices)
@@ -310,6 +312,9 @@ mod tests {
         let mut voice = SoundLayer::new(SoundKind::Voice, "a.wav", 8, 3);
         project.add_sound(voice.clone()).unwrap();
         voice.transcript = "Merhaba".to_owned();
+        project.add_sound(voice.clone()).unwrap();
+        // Nobody hears this one.
+        (voice.transcript, voice.volume) = ("Sessiz".to_owned(), 0.0);
         project.add_sound(voice).unwrap();
         let lines: Vec<_> = project
             .script_lines()

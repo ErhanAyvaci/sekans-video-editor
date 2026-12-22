@@ -30,6 +30,9 @@ impl SoundSource {
     /// Starts at frame `from` of the file and gives the sound for `frames` frames of the result,
     /// which at `speed` percent use up `frames * speed / 100` frames of the file. The pitch stays.
     ///
+    /// At other speeds than 100 the sound comes a little later than that, together with the
+    /// pictures of a clip, which are late because they wait for the next frame of the result.
+    ///
     /// The result always has [`SAMPLES_PER_FRAME`] samples per frame. Where the file has no
     /// sound, it is silent.
     pub fn open(
@@ -152,31 +155,54 @@ fn filters(start: i64, mono: bool, speed: u32) -> String {
     filters
 }
 
-/// `atempo` gives sounds a little early. This is by how much of the file, in microseconds, it has
-/// to start before the wanted place to make up for it. Measured with beeps at many speeds; what
-/// remains is at most one frame down to half speed and 0.4 frames of the file below that.
+/// By how much of the file, in microseconds, the sound has to start before the wanted place to be
+/// heard together with the picture. The sum of two delays:
+///
+/// - `atempo` gives sounds early, by an amount that differs from beep to beep. The middle of what
+///   `tests/drift.rs` measured is made up for.
+/// - A picture is seen from the first frame that is not before its time, so it comes up to
+///   `1 - gcd / speed` frames late. The sound is put into the middle of that.
+///
+/// What remains is at most one frame from half speed on. Below that it is 1.3 frames down to 40 %
+/// and 1.7 at 25 %: two steps scatter the beeps more than any shift can make up for.
 fn tempo_lead(speed: u32) -> i64 {
+    if speed == 100 {
+        return 0;
+    }
     let factor = f64::from(speed) / 100.0;
-    let frames = match speed {
-        100 => 0.0,
-        ..100 => 0.8 - 0.45 * factor,
-        _ => 0.4 * factor,
+    let early = match speed {
+        ..50 => 0.79,
+        50..100 => 0.76 - 0.36 * factor,
+        100..=200 => 0.65 + 0.29 * factor,
+        _ => 0.9 + 0.78 * factor,
     };
-    (frames * 1e6 / FPS as f64) as i64
+    let late_picture = f64::from(speed - gcd(speed, 100)) / 200.0;
+    ((early + late_picture) * 1e6 / FPS as f64) as i64
+}
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 /// Splits a speed into factors for `atempo`, which leaves out parts of the sound above 2.
 fn tempo_steps(speed: u32) -> Vec<f64> {
     let mut rest = f64::from(speed) / 100.0;
-    let mut steps = Vec::new();
-    while !(0.5..=2.0).contains(&rest) {
-        let step = if rest > 2.0 { 2.0 } else { 0.5 };
-        steps.push(step);
-        rest /= step;
+    let mut halves = 0;
+    while rest < 0.5 {
+        halves += 1;
+        rest *= 2.0;
     }
+    let mut doubles = 0;
+    while rest > 2.0 {
+        doubles += 1;
+        rest /= 2.0;
+    }
+    let mut steps = vec![0.5; halves];
     if rest != 1.0 {
         steps.push(rest);
     }
+    // A step shortens the errors of those before it, so the largest comes last.
+    steps.resize(steps.len() + doubles, 2.0);
     steps
 }
 
@@ -193,5 +219,12 @@ mod tests {
             let product: f64 = steps.iter().product();
             assert!((product - f64::from(speed) / 100.0).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn normal_speed_leaves_the_sound_alone() {
+        assert_eq!(tempo_lead(100), 0);
+        let filters = filters(0, false, 100);
+        assert!(!filters.contains("atempo") && !filters.contains("asetrate"));
     }
 }
