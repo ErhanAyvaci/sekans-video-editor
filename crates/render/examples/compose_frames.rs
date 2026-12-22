@@ -35,17 +35,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         save_png(&path, &compositor.read_rgba()?, [FRAME_WIDTH, FRAME_HEIGHT])
     };
 
-    let all: Vec<Text> = TextStyle::ALL
-        .into_iter()
-        .zip([
-            "1000 topa ulaşabilir mi?",
+    let all = [
+        ("1000 topa ulaşabilir mi?", TextStyle::Neon, false, 200.0),
+        ("Neon ve kutulu\nğüşıöç", TextStyle::Neon, true, 480.0),
+        (
             "ĞÜŞİÖÇ ğüşıöç\nİĞNE, ığdır, fişi",
+            TextStyle::Outlined,
+            false,
+            800.0,
+        ),
+        ("Kenarlıklı ve kutulu", TextStyle::Outlined, true, 1080.0),
+        ("Sade yazı: sessizce izle", TextStyle::Plain, false, 1320.0),
+        (
             "Bu altyazı uzun olduğu için kendiliğinden satırlara bölünür ve ortalanır.",
-            "Sade yazı: sessizce izle",
-        ])
-        .zip([330.0, 700.0, 1100.0, 1480.0])
-        .map(|((style, content), y)| text(content, style, [540.0, y]))
-        .collect();
+            TextStyle::Plain,
+            true,
+            1580.0,
+        ),
+    ]
+    .map(|(content, style, boxed, y)| text(content, style, boxed, [540.0, y]));
     let flat = |color: [u8; 3]| {
         let [r, g, b] = color;
         [r, g, b, 255].repeat((FRAME_WIDTH * FRAME_HEIGHT) as usize)
@@ -70,6 +78,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     compositor.render(Some(game), &all)?;
     save("bicimler-oyun", &compositor)?;
+    let coming = all.map(|text| Text {
+        enter: Animation {
+            kind: AnimationKind::Pop,
+            frames: 20,
+        },
+        frame: 4,
+        ..text
+    });
+    compositor.render(Some(game), &coming)?;
+    save("bicimler-giris", &compositor)?;
     let zoomed = Picture {
         zoom: 2.5,
         center: [0.5, 0.42],
@@ -95,7 +113,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             zoom,
             ..rgba(&landscape, size)
         };
-        compositor.render(Some(picture), &all[2..3])?;
+        compositor.render(Some(picture), &all[5..])?;
         save(name, &compositor)?;
     }
     let tall = [2160, 3840];
@@ -106,7 +124,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let background = flat([70, 90, 120]);
     let shown = [0, 2, 5, 9, 14, 30, 52, 55, 57, 59];
     let (width, height) = (540_usize, 300_usize);
-    for style in [TextStyle::Outlined, TextStyle::Boxed, TextStyle::Neon] {
+    for (name, style, boxed) in [
+        ("outlined", TextStyle::Outlined, false),
+        ("boxed", TextStyle::Plain, true),
+        ("neon", TextStyle::Neon, false),
+        ("neon-boxed", TextStyle::Neon, true),
+    ] {
         let mut strip = Vec::new();
         for kind in [
             AnimationKind::Fade,
@@ -119,7 +142,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     enter: Animation { kind, frames: 18 },
                     exit: Animation { kind, frames: 10 },
                     frame,
-                    ..text("Hazır mı?", style, [540.0, 960.0])
+                    ..text("Hazır mı?", style, boxed, [540.0, 960.0])
                 };
                 let picture = rgba(&background, [FRAME_WIDTH, FRAME_HEIGHT]);
                 compositor.render(Some(picture), &[moving])?;
@@ -134,27 +157,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let size = [width * shown.len(), height * 3];
         let small = shrunk(&strip, size.map(|side| side as u32), 2);
-        let path = folder.join(format!("animasyon-{style:?}.png").to_lowercase());
+        let path = folder.join(format!("animasyon-{name}.png"));
         save_png(&path, &small, size.map(|side| side as u32 / 2))?;
     }
 
     let long = "Çok uzun bir yazı da kenar boşluğunun içinde kalır. ".repeat(40);
-    let one = text(&long, TextStyle::Outlined, [540.0, 960.0]);
+    let one = text(&long, TextStyle::Outlined, false, [540.0, 960.0]);
     compositor.render(None, &[one])?;
     save("cok-uzun", &compositor)?;
     println!("Saved in {}", folder.display());
     Ok(())
 }
 
-fn text(content: &str, style: TextStyle, center: [f32; 2]) -> Text<'_> {
+fn text(content: &str, style: TextStyle, boxed: bool, center: [f32; 2]) -> Text<'_> {
     Text {
         text: content,
         center,
         size: match style {
-            TextStyle::Boxed | TextStyle::Plain => 56.0,
+            TextStyle::Plain => 56.0,
             _ => 84.0,
         },
         style,
+        boxed,
         enter: Animation::default(),
         exit: Animation::default(),
         frame: 0,

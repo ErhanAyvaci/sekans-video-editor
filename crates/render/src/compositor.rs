@@ -296,12 +296,12 @@ impl Compositor {
 
     /// Collects the quads of a text. They are only drawn by [`flush`](Self::flush).
     fn draw(&mut self, title: &Title, [x, y]: [f32; 2], target: Target) {
-        if let Some(color) = title.look.back {
+        if let Some(back) = &title.look.back {
             let bounds = title.bounds.moved(x, y);
             let size = [bounds.right - bounds.left, bounds.bottom - bounds.top];
-            let mut back = Quad::capsule(BOX, [bounds.left, bounds.top], size, 0.0, color);
-            back.detail[1] = title.corner_radius();
-            self.quads.quads.push(back);
+            let mut quad = Quad::capsule(BOX, [bounds.left, bounds.top], size, 0.0, back.color);
+            quad.detail[1] = title.corner_radius();
+            self.quads.quads.push(quad);
         }
         let paint = &title.look.paint;
         let halo_drop = (paint.halo_drop * title.font_size).round();

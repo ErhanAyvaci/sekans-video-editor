@@ -31,20 +31,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let texts = |frame, enter, count| {
         let contents = [
-            ("1000 topa ulaşabilir mi?", TextStyle::Neon),
-            ("Beyaz ve koyu kenarlıklı", TextStyle::Outlined),
+            ("1000 topa ulaşabilir mi?", TextStyle::Neon, false),
+            ("Beyaz ve koyu kenarlıklı", TextStyle::Outlined, false),
             (
                 "Kutunun içinde uzun bir altyazı, iki satır",
-                TextStyle::Boxed,
+                TextStyle::Plain,
+                true,
             ),
-            ("Sade bir yazı", TextStyle::Plain),
-            ("Beşinci yazı", TextStyle::Neon),
+            ("Sade bir yazı", TextStyle::Plain, false),
+            ("Beşinci yazı", TextStyle::Neon, true),
         ];
         let mut texts = Vec::new();
-        for (index, (text, style)) in contents.into_iter().take(count).enumerate() {
+        for (index, (text, style, boxed)) in contents.into_iter().take(count).enumerate() {
             texts.push(Text {
                 text,
                 style,
+                boxed,
                 center: [540.0, 300.0 + 300.0 * index as f32],
                 size: 72.0,
                 enter,

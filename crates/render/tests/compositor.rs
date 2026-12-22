@@ -65,12 +65,22 @@ fn at(pixels: &[u8], x: u32, y: u32) -> [u8; 3] {
     pixels[start..start + 3].try_into().unwrap()
 }
 
+const LOOKS: [(TextStyle, bool); 6] = [
+    (TextStyle::Neon, false),
+    (TextStyle::Outlined, false),
+    (TextStyle::Plain, false),
+    (TextStyle::Neon, true),
+    (TextStyle::Outlined, true),
+    (TextStyle::Plain, true),
+];
+
 fn text(text: &str) -> Text<'_> {
     Text {
         text,
         center: [540.0, 960.0],
         size: 80.0,
         style: TextStyle::Outlined,
+        boxed: false,
         enter: Animation::default(),
         exit: Animation::default(),
         frame: 0,
@@ -123,7 +133,8 @@ fn a_picture_of_the_frame_size_is_copied_exactly() {
 
     // Texts change nothing next to them.
     let boxed = Text {
-        style: TextStyle::Boxed,
+        style: TextStyle::Plain,
+        boxed: true,
         ..text("Yazı")
     };
     let with_text = frame(&mut compositor, Some(picture(&source, FRAME)), &[boxed]);
@@ -369,9 +380,10 @@ fn every_style_is_readable_on_light_and_dark() {
     let mut frames: Vec<Vec<u8>> = Vec::new();
     for background in [[245; 3], [12, 14, 20]] {
         let source = image(FRAME, |_, _| background);
-        for style in TextStyle::ALL {
+        for (style, boxed) in LOOKS {
             let text = Text {
                 style,
+                boxed,
                 ..text(content)
             };
             let result = frame(&mut compositor, Some(picture(&source, FRAME)), &[text]);
@@ -388,13 +400,16 @@ fn every_style_is_readable_on_light_and_dark() {
                 light = light.max(value);
                 dark = dark.min(value);
             }
-            let least = match (style, background[0] > 100) {
+            let least = match (style, background[0] > 100 && !boxed) {
                 (TextStyle::Plain, true) => 1.5,
                 (TextStyle::Neon, true) => 3.0,
                 _ => 4.5,
             };
             let actual = contrast(light, dark);
-            assert!(actual >= least, "{style:?} on {background:?}: {actual}");
+            assert!(
+                actual >= least,
+                "{style:?} {boxed} on {background:?}: {actual}"
+            );
             assert!(!frames.contains(&result));
             frames.push(result);
         }
@@ -408,9 +423,17 @@ fn texts_come_and_go_by_their_frame_number() {
     };
     let background = image(FRAME, |_, _| [60, 80, 110]);
     let source = picture(&background, FRAME);
-    for style in [TextStyle::Neon, TextStyle::Boxed] {
+    for (style, boxed) in [
+        (TextStyle::Neon, false),
+        (TextStyle::Neon, true),
+        (TextStyle::Plain, true),
+    ] {
         let still = text("Hazır mısın?");
-        let still = Text { style, ..still };
+        let still = Text {
+            style,
+            boxed,
+            ..still
+        };
         let at_rest = frame(&mut compositor, Some(source), &[still]);
         let bounds = compositor.text_bounds(&still).unwrap();
         for kind in [
@@ -475,7 +498,8 @@ fn equal_input_gives_equal_pixels_whatever_came_before() {
         text("Alttaki yazı"),
         Text {
             center: [560.0, 1000.0],
-            style: TextStyle::Boxed,
+            style: TextStyle::Plain,
+            boxed: true,
             enter: pop,
             frame: 6,
             ..text("Ortadaki")
@@ -494,7 +518,8 @@ fn equal_input_gives_equal_pixels_whatever_came_before() {
     let many: Vec<Text> = (0..5)
         .map(|index| Text {
             size: 100.0 + 7.0 * index as f32,
-            style: TextStyle::ALL[index % 4],
+            style: LOOKS[index].0,
+            boxed: LOOKS[index].1,
             ..text(letters)
         })
         .collect();

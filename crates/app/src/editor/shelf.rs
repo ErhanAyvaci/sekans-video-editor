@@ -700,7 +700,8 @@ mod tests {
         let mut shelf = shelf(&folder);
         save(&mut shelf, &project("İyi", 9));
         let whole = project("Yarım", 1).to_json().unwrap();
-        let newer = whole.replacen("\"schema_version\": 1", "\"schema_version\": 2", 1);
+        let version = format!("\"schema_version\": {}", sekans_project::SCHEMA_VERSION);
+        let newer = whole.replacen(&version, "\"schema_version\": 99", 1);
         assert_ne!(newer, whole);
         let cases: [(&str, &[u8], &str); 5] = [
             (

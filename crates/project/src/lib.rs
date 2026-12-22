@@ -24,4 +24,4 @@ pub use timeline::{ClipFrame, ScriptLine, SoundSpan};
 pub use validate::{Item, Problem};
 
 /// Layout of the JSON text that this version writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;

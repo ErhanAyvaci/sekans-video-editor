@@ -17,9 +17,9 @@ pub fn texts_at(project: &Project, frame: u64) -> Vec<render::Text<'_>> {
             style: match layer.style {
                 TextStyle::Neon => render::TextStyle::Neon,
                 TextStyle::Outlined => render::TextStyle::Outlined,
-                TextStyle::Boxed => render::TextStyle::Boxed,
                 TextStyle::Plain => render::TextStyle::Plain,
             },
+            boxed: layer.boxed,
             enter: animation(layer.enter),
             exit: animation(layer.exit),
             frame: to_u32(frame),
@@ -150,12 +150,15 @@ mod tests {
         assert_eq!((plan[1].start, plan[1].length), (30 * 800, 70 * 800));
         assert_eq!((plan[1].from, plan[1].fade_out), (7, 20 * 800));
 
-        project.add_text(TextLayer::new("Merhaba", 10, 50)).unwrap();
+        let mut text = TextLayer::new("Merhaba", 10, 50);
+        text.boxed = true;
+        project.add_text(text).unwrap();
         assert!(texts_at(&project, 9).is_empty());
         let texts = texts_at(&project, 12);
         assert_eq!(
             (texts[0].text, texts[0].frame, texts[0].length),
             ("Merhaba", 2, 50)
         );
+        assert!(texts[0].boxed);
     }
 }

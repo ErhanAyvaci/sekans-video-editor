@@ -123,20 +123,24 @@ impl fmt::Display for ProjectError {
 impl std::error::Error for ProjectError {}
 
 impl Project {
-    /// Reads and validates a project. Every field is required.
+    /// Reads and validates a project, also one in an older layout. Every field is required.
     pub fn from_json(text: &str) -> Result<Self, ProjectError> {
-        let json: Value = serde_json::from_str(text).map_err(|error| ProjectError::Malformed {
-            line: error.line(),
-            column: error.column(),
-            detail: error.to_string(),
-        })?;
-        check_schema_version(&json)?;
+        let mut json: Value =
+            serde_json::from_str(text).map_err(|error| ProjectError::Malformed {
+                line: error.line(),
+                column: error.column(),
+                detail: error.to_string(),
+            })?;
+        let version = check_schema_version(&json)?;
         // `json` has lost them already.
         serde_json::from_str::<UniqueKeys>(text).map_err(|error| ProjectError::DuplicateField {
             line: error.line(),
             column: error.column(),
             detail: error.to_string(),
         })?;
+        if version < 2 {
+            separate_boxes(&mut json)?;
+        }
         let project: Self = serde_path_to_error::deserialize(json)
             .map_err(|error| explain(error.path().to_string(), error.inner().to_string()))?;
         project.validate().map_err(ProjectError::Invalid)?;
@@ -151,8 +155,8 @@ impl Project {
     }
 }
 
-/// Comes first, because a newer layout may differ in every other way.
-fn check_schema_version(json: &Value) -> Result<(), ProjectError> {
+/// Returns the version. Comes first, because a newer layout may differ in every other way.
+fn check_schema_version(json: &Value) -> Result<u64, ProjectError> {
     let object = json.as_object().ok_or(ProjectError::NotAnObject)?;
     let version = object
         .get("schema_version")
@@ -161,12 +165,36 @@ fn check_schema_version(json: &Value) -> Result<(), ProjectError> {
         Some(found) if found > u64::from(SCHEMA_VERSION) => {
             Err(ProjectError::NewerSchema { found })
         }
-        Some(found) if found == u64::from(SCHEMA_VERSION) => Ok(()),
+        Some(found) if found > 0 => Ok(found),
         _ => Err(ProjectError::WrongType {
             path: "schema_version".to_owned(),
             detail: format!("there is no version {version}"),
         }),
     }
+}
+
+/// Turns version 1 into version 2. There, the box was one of the styles of a text. Whatever does not
+/// look as expected stays as it is, for the reader to complain about.
+fn separate_boxes(json: &mut Value) -> Result<(), ProjectError> {
+    json["schema_version"] = 2.into();
+    let texts = json.get_mut("texts").and_then(Value::as_array_mut);
+    for (index, text) in texts.into_iter().flatten().enumerate() {
+        let Some(text) = text.as_object_mut() else {
+            continue;
+        };
+        if text.contains_key("boxed") {
+            return Err(ProjectError::UnknownField {
+                path: format!("texts[{index}].boxed"),
+                detail: "unknown field `boxed` in version 1".to_owned(),
+            });
+        }
+        let boxed = text.get("style").is_some_and(|style| style == "boxed");
+        if boxed {
+            text.insert("style".to_owned(), "plain".into());
+        }
+        text.insert("boxed".to_owned(), boxed.into());
+    }
+    Ok(())
 }
 
 /// Sorts an error of the JSON reader at `path` by its text; Serde gives nothing else.
@@ -321,6 +349,7 @@ mod tests {
                 center: Point { x: 0.1, y: 1919.9 },
                 size: 33.3,
                 style: TextStyle::Neon,
+                boxed: true,
                 enter: Animation {
                     kind: AnimationKind::Pop,
                     frames: 12,
@@ -398,6 +427,80 @@ mod tests {
         assert_eq!(config.schema_version, sekans_config::SCHEMA_VERSION);
     }
 
+    /// As version 1 has written it.
+    const VERSION_1: &str = r#"{
+        "schema_version": 1, "app_version": "0.1.0", "name": "Eski", "next_id": 4, "clips": [],
+        "texts": [
+            {"id": 1, "text": "Kutu", "start": 0, "length": 60, "center": {"x": 540.0, "y": 960.0},
+             "size": 72.0, "style": "boxed", "enter": {"kind": "fade", "frames": 15},
+             "exit": {"kind": "none", "frames": 0}},
+            {"id": 2, "text": "Sade", "start": 5, "length": 60, "center": {"x": 540.0, "y": 300.0},
+             "size": 72.0, "style": "plain", "enter": {"kind": "none", "frames": 0},
+             "exit": {"kind": "none", "frames": 0}},
+            {"id": 3, "text": "Neon", "start": 9, "length": 60, "center": {"x": 540.0, "y": 600.0},
+             "size": 72.0, "style": "neon", "enter": {"kind": "none", "frames": 0},
+             "exit": {"kind": "none", "frames": 0}}
+        ],
+        "sounds": []
+    }"#;
+
+    #[test]
+    fn boxes_of_version_1_are_kept() {
+        let project = Project::from_json(VERSION_1).unwrap();
+        let texts = project.texts().iter();
+        assert_eq!(
+            texts
+                .map(|text| (text.style, text.boxed))
+                .collect::<Vec<_>>(),
+            [
+                (TextStyle::Plain, true),
+                (TextStyle::Plain, false),
+                (TextStyle::Neon, false)
+            ]
+        );
+        let written = project.to_json().unwrap();
+        assert!(written.contains("\"schema_version\": 2"));
+        assert_eq!(Project::from_json(&written), Ok(project));
+    }
+
+    #[test]
+    fn errors_in_version_1_are_named() {
+        let message = |from: &str, to: &str| {
+            let broken = VERSION_1.replacen(from, to, 1);
+            assert_ne!(broken, VERSION_1);
+            Project::from_json(&broken).unwrap_err().to_string()
+        };
+        for (from, to, expected) in [
+            (
+                r#""style": "boxed","#,
+                "",
+                "Projede bir alan eksik: “texts[0].style”.",
+            ),
+            (
+                r#""style": "boxed""#,
+                r#""style": 7"#,
+                "Projede “texts[0].style” alanının değeri geçersiz.",
+            ),
+            (
+                r#""style": "plain""#,
+                r#""style": "plain", "boxed": true"#,
+                "Projede tanınmayan bir alan var: “texts[1].boxed”.",
+            ),
+            (
+                r#""texts": ["#,
+                r#""texts": [5, "#,
+                "Projede “texts[0]” alanının değeri geçersiz.",
+            ),
+            (
+                r#""texts": ["#,
+                r#""text": ["#,
+                "Projede tanınmayan bir alan var: “text”.",
+            ),
+        ] {
+            assert_eq!(message(from, to), expected);
+        }
+    }
+
     #[test]
     fn text_that_is_no_project_is_refused() {
         for text in ["", "{", "{\"schema_version\": 1", "abc", "{\"a\": 1e999}"] {
@@ -420,8 +523,8 @@ mod tests {
     #[test]
     fn unknown_versions_are_refused() {
         // Nothing else in a newer file has to make sense.
-        let newer = Project::from_json(r#"{"schema_version": 2, "x": 1}"#).unwrap_err();
-        assert_eq!(newer, ProjectError::NewerSchema { found: 2 });
+        let newer = Project::from_json(r#"{"schema_version": 3, "x": 1}"#).unwrap_err();
+        assert_eq!(newer, ProjectError::NewerSchema { found: 3 });
         assert!(newer.to_string().contains("Uygulamayı güncelle"));
         for version in [serde_json::json!(0), "1".into(), Value::Null] {
             let error = error(|json| json["schema_version"] = version);
@@ -458,6 +561,17 @@ mod tests {
                 json["texts"][0].as_object_mut().unwrap().remove("start");
             }),
             "Projede bir alan eksik: “texts[0].start”."
+        );
+        assert_eq!(
+            message(|json| {
+                json["texts"][0].as_object_mut().unwrap().remove("boxed");
+            }),
+            "Projede bir alan eksik: “texts[0].boxed”."
+        );
+        // A style of version 1.
+        assert_eq!(
+            message(|json| json["texts"][0]["style"] = "boxed".into()),
+            "Projede “texts[0].style” alanının değeri geçersiz."
         );
         assert_eq!(
             message(|json| json["texts"][0]["start"] = 0.5.into()),

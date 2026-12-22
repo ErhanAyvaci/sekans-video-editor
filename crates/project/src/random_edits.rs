@@ -103,6 +103,7 @@ impl Random {
             center: self.point(1080.0, 1920.0),
             size: self.number(400.0),
             style: self.pick(&TextStyle::ALL),
+            boxed: self.pick(&[false, true]),
             enter: self.animation(),
             exit: self.animation(),
         }

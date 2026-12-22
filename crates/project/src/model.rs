@@ -135,6 +135,8 @@ pub struct TextLayer {
     /// Letter size in pixels.
     pub size: f32,
     pub style: TextStyle,
+    /// Whether there is a dark, slightly transparent box behind the text.
+    pub boxed: bool,
     pub enter: Animation,
     pub exit: Animation,
 }
@@ -150,6 +152,7 @@ impl TextLayer {
             center: Point { x: 540.0, y: 960.0 },
             size: 72.0,
             style: TextStyle::Outlined,
+            boxed: false,
             enter: Animation::NONE,
             exit: Animation::NONE,
         }
@@ -163,14 +166,12 @@ pub enum TextStyle {
     Neon,
     /// Bold with a dark outline; readable on everything.
     Outlined,
-    /// On a dark, slightly transparent box.
-    Boxed,
-    /// Nothing but a soft shadow; hard to read on bright pictures.
+    /// Nothing but a soft shadow; hard to read on bright pictures without a box.
     Plain,
 }
 
 impl TextStyle {
-    pub const ALL: [Self; 4] = [Self::Neon, Self::Outlined, Self::Boxed, Self::Plain];
+    pub const ALL: [Self; 3] = [Self::Neon, Self::Outlined, Self::Plain];
 }
 
 /// How a text appears or disappears. May be longer than the text itself; whoever draws it shortens

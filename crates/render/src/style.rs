@@ -85,11 +85,19 @@ fn shine(color: Srgb, power: f32, shade: f32) -> [f32; 4] {
 pub(crate) struct TitleLook {
     pub(crate) face: Face,
     pub(crate) paint: Paint,
-    /// Color of the box behind the text.
-    pub(crate) back: Option<[f32; 4]>,
+    pub(crate) back: Option<Back>,
 }
 
-pub(crate) fn title_look(style: TextStyle) -> TitleLook {
+/// The box behind a text of the editor.
+pub(crate) struct Back {
+    pub(crate) color: [f32; 4],
+    /// Space between the capitals and the edge of the box, relative to the font size.
+    pub(crate) padding: [f32; 2],
+    /// Least space between any letter and the edge of the box, relative to the font size.
+    pub(crate) gap: f32,
+}
+
+pub(crate) fn title_look(style: TextStyle, boxed: bool) -> TitleLook {
     const NOTHING: [f32; 4] = [0.0; 4];
     let white = cover(Srgb([255; 3]), 1.0);
     let bare = Paint {
@@ -98,8 +106,8 @@ pub(crate) fn title_look(style: TextStyle) -> TitleLook {
         halo: NOTHING,
         halo_drop: 0.0,
     };
-    let (face, paint, back) = match style {
-        TextStyle::Neon => (Face::ExtraBold, Style::of(Look::Neon).title, None),
+    let (face, mut paint) = match style {
+        TextStyle::Neon => (Face::ExtraBold, Style::of(Look::Neon).title),
         TextStyle::Outlined => {
             let paint = Paint {
                 outline: cover(NIGHT, 1.0),
@@ -107,18 +115,33 @@ pub(crate) fn title_look(style: TextStyle) -> TitleLook {
                 halo_drop: 0.04,
                 ..bare
             };
-            (Face::ExtraBold, paint, None)
+            (Face::ExtraBold, paint)
         }
-        TextStyle::Boxed => (Face::SemiBold, bare, Some(cover(NIGHT, 0.86))),
         TextStyle::Plain => {
             let paint = Paint {
                 halo: cover(NIGHT, 1.0),
                 halo_drop: 0.03,
                 ..bare
             };
-            (Face::SemiBold, paint, None)
+            (Face::SemiBold, paint)
         }
     };
+    let glows = style == TextStyle::Neon;
+    if boxed && !glows {
+        // A shadow would only smear the edge of the box.
+        paint.halo = NOTHING;
+    }
+    // Light has to fade away inside the box.
+    let (padding, gap) = if glows {
+        ([0.75, 0.7], 0.5)
+    } else {
+        ([0.5, 0.44], 0.12)
+    };
+    let back = boxed.then(|| Back {
+        color: cover(NIGHT, 0.86),
+        padding,
+        gap,
+    });
     TitleLook { face, paint, back }
 }
 

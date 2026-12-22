@@ -11,10 +11,6 @@ use crate::{
 /// Texts keep this distance from all sides of the frame.
 const MARGIN: f32 = 48.0;
 const LARGEST: f32 = 400.0;
-/// Space between the capitals and the edge of the box, relative to the font size.
-const BOX_PADDING: [f32; 2] = [0.5, 0.44];
-/// Least space between any letter and the edge of the box.
-const BOX_GAP: f32 = 0.12;
 const BOX_RADIUS: f32 = 0.36;
 /// Layouts kept for texts that are not in the current frame.
 const REMEMBERED: usize = 64;
@@ -29,6 +25,8 @@ pub struct Text<'a> {
     /// Font size in pixels, from 12 to 400. Texts that would not fit get smaller.
     pub size: f32,
     pub style: TextStyle,
+    /// Puts a dark, slightly transparent box behind the text.
+    pub boxed: bool,
     pub enter: Animation,
     pub exit: Animation,
     /// Frames since the text appeared. Nothing is drawn from `length` on.
@@ -43,14 +41,12 @@ pub enum TextStyle {
     Neon,
     /// Bold and white with a dark outline; readable on everything.
     Outlined,
-    /// On a dark, slightly transparent box.
-    Boxed,
     /// White with nothing but a soft shadow.
     Plain,
 }
 
 impl TextStyle {
-    pub const ALL: [Self; 4] = [Self::Neon, Self::Outlined, Self::Boxed, Self::Plain];
+    pub const ALL: [Self; 3] = [Self::Neon, Self::Outlined, Self::Plain];
 }
 
 /// How a text comes or goes, and in how many frames. If both together take longer than the text
@@ -185,17 +181,23 @@ pub(crate) struct Title {
 }
 
 impl Title {
-    fn new(typesetter: &mut Typesetter, text: &str, size: f32, style: TextStyle) -> Option<Self> {
-        let look = title_look(style);
-        let padding = BOX_PADDING.map(|side| if look.back.is_some() { side } else { 0.0 });
+    fn new(
+        typesetter: &mut Typesetter,
+        text: &str,
+        size: f32,
+        style: TextStyle,
+        boxed: bool,
+    ) -> Option<Self> {
+        let look = title_look(style, boxed);
+        let padding = look.back.as_ref().map_or([0.0; 2], |back| back.padding);
         let frame = [FRAME_WIDTH as f32, FRAME_HEIGHT as f32];
         let room = [0, 1].map(|axis| frame[axis] - 2.0 * (MARGIN + padding[axis] * size));
         let layout = typesetter.paragraph(text, look.face, size, room)?;
 
         let ink = layout.ink;
-        let bounds = if look.back.is_some() {
+        let bounds = if let Some(back) = &look.back {
             let [x, y] = padding.map(|side| side * layout.font_size);
-            let gap = BOX_GAP * layout.font_size;
+            let gap = back.gap * layout.font_size;
             let [top, bottom] = layout.capitals;
             Rect {
                 left: (ink.left - x).floor(),
@@ -252,6 +254,7 @@ struct Known {
     text: String,
     size: f32,
     style: TextStyle,
+    boxed: bool,
     /// `None` if there is nothing to see.
     title: Option<Arc<Title>>,
 }
@@ -268,9 +271,12 @@ impl Titles {
         if text.size.is_nan() {
             return None;
         }
-        let (size, style) = (text.size.clamp(SMALLEST, LARGEST), text.style);
+        let (size, style, boxed) = (text.size.clamp(SMALLEST, LARGEST), text.style, text.boxed);
         let found = self.known.iter().position(|known| {
-            known.size == size && known.style == style && known.text == text.text
+            known.size == size
+                && known.style == style
+                && known.boxed == boxed
+                && known.text == text.text
         });
         let known = match found {
             Some(index) => self.known.remove(index),
@@ -278,7 +284,9 @@ impl Titles {
                 text: text.text.to_owned(),
                 size,
                 style,
-                title: Title::new(&mut self.typesetter, text.text, size, style).map(Arc::new),
+                boxed,
+                title: Title::new(&mut self.typesetter, text.text, size, style, boxed)
+                    .map(Arc::new),
             },
         };
         let title = known.title.clone();
@@ -294,12 +302,22 @@ impl Titles {
 mod tests {
     use super::*;
 
+    const LOOKS: [(TextStyle, bool); 6] = [
+        (TextStyle::Neon, false),
+        (TextStyle::Outlined, false),
+        (TextStyle::Plain, false),
+        (TextStyle::Neon, true),
+        (TextStyle::Outlined, true),
+        (TextStyle::Plain, true),
+    ];
+
     fn text(text: &str) -> Text<'_> {
         Text {
             text,
             center: [540.0, 960.0],
             size: 72.0,
             style: TextStyle::Outlined,
+            boxed: false,
             enter: Animation::default(),
             exit: Animation::default(),
             frame: 0,
@@ -368,7 +386,7 @@ mod tests {
             "ş".repeat(50_000),
         ];
         for content in &texts {
-            for style in TextStyle::ALL {
+            for (style, boxed) in LOOKS {
                 for (size, center) in [
                     (1.0, [0.0, 0.0]),
                     (72.0, [5000.0, -20.0]),
@@ -377,6 +395,7 @@ mod tests {
                     let text = Text {
                         size,
                         style,
+                        boxed,
                         center,
                         ..text(content)
                     };
@@ -390,7 +409,7 @@ mod tests {
                             && bounds.top >= MARGIN - 1.5
                             && bounds.right <= FRAME_WIDTH as f32 - MARGIN + 1.5
                             && bounds.bottom <= FRAME_HEIGHT as f32 - MARGIN + 1.5,
-                        "{start} {style:?} {size}: {bounds:?}"
+                        "{start} {style:?} {boxed} {size}: {bounds:?}"
                     );
                 }
             }
@@ -432,6 +451,11 @@ mod tests {
             ..text("Bir")
         };
         assert!(Arc::ptr_eq(&first, &titles.get(&moved).unwrap()));
+        let boxed = Text {
+            boxed: true,
+            ..text("Bir")
+        };
+        assert!(!Arc::ptr_eq(&first, &titles.get(&boxed).unwrap()));
         for number in 0..500 {
             titles.get(&text(&number.to_string()));
             titles.get(&text("Bir"));

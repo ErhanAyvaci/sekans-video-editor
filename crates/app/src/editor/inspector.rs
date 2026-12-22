@@ -144,7 +144,6 @@ impl Inspector {
         let styles = [
             (TextStyle::Neon, "Neon"),
             (TextStyle::Outlined, "Kenarlıklı"),
-            (TextStyle::Boxed, "Kutulu"),
             (TextStyle::Plain, "Sade"),
         ];
         if let Some(style) = choose(ui, "Biçim", Some(text.style), &styles) {
@@ -154,10 +153,16 @@ impl Inspector {
         let about = match text.style {
             TextStyle::Neon => "Oyunun başlığı gibi parlar.",
             TextStyle::Outlined => "Kalın ve koyu kenarlı; her görüntüde okunur.",
-            TextStyle::Boxed => "Arkasında koyu, yarı saydam bir kutu olur.",
+            TextStyle::Plain if text.boxed => "Düz beyaz; kutuyla her görüntüde okunur.",
             TextStyle::Plain => "Yalnızca hafif gölgeli; açık renkli görüntüde zor okunur.",
         };
         note(ui, about);
+        let boxed = theme::switch(ui, &mut new.boxed, "Kutu");
+        follow_focus(ui, &boxed);
+        let help = "Yazının arkasına koyu, yarı saydam bir kutu koyar.";
+        if boxed.on_hover_text(help).changed() {
+            changed = Some("boxed");
+        }
         let size = row(
             "Boy",
             "Harflerin büyüklüğü (videonun eni 1080 px).",

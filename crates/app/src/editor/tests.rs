@@ -1,7 +1,7 @@
 //! The whole editor, operated like a user does it.
 
 use eframe::egui::{Event, Key, Modifiers, Rect, pos2, vec2};
-use sekans_project::{Clip, SoundLayer, Source, TextLayer};
+use sekans_project::{Clip, SoundLayer, Source, TextLayer, TextStyle};
 
 use super::{sources::tests::FakeFiles, *};
 use crate::{screen::Screen, sound::timeline::TimelineSound};
@@ -362,6 +362,33 @@ fn a_text_is_written_and_never_empty() {
     screen.press_with(Modifiers::COMMAND, Key::Z);
     assert_eq!(stored(&screen), "Kaç top olacak?");
     assert!(!screen.state.desk.can_undo());
+}
+
+#[test]
+fn every_style_of_a_text_can_have_a_box() {
+    let mut screen = screen(filled());
+    let look = |screen: &Screen<Editor>| {
+        let text = &screen.state.desk.project().texts()[0];
+        (text.style, text.boxed)
+    };
+    screen.click(TEXT);
+    screen.click("Kutu");
+    assert_eq!(look(&screen), (TextStyle::Outlined, true));
+    screen.press_with(Modifiers::COMMAND, Key::Z);
+    assert_eq!(look(&screen), (TextStyle::Outlined, false));
+    assert!(!screen.state.desk.can_undo());
+
+    screen.click("Biçim: Sade");
+    let warning = "Yalnızca hafif gölgeli; açık renkli görüntüde zor okunur.";
+    assert!(screen.shows(warning));
+    screen.click("Kutu");
+    assert_eq!(look(&screen), (TextStyle::Plain, true));
+    assert!(!screen.shows(warning));
+    // Another style keeps the box.
+    screen.click("Biçim: Neon");
+    assert_eq!(look(&screen), (TextStyle::Neon, true));
+    screen.click("Kutu");
+    assert_eq!(look(&screen), (TextStyle::Neon, false));
 }
 
 #[test]
