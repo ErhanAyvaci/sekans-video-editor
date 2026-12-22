@@ -16,7 +16,7 @@ use sekans_render::RenderError;
 use super::{
     desk::Desk,
     prepare::{Copy, Preparations, part_of, source_of},
-    stage::{LiveStage, Stage, View},
+    stage::{LiveStage, Stage, TextPlace, View},
     workshop::Workshop,
 };
 use crate::sound::timeline::{Part, Piece, TimelineSound};
@@ -99,6 +99,11 @@ impl Live {
             preparations: &mut self.preparations,
         };
         self.stage.paint(ui, view, area);
+    }
+
+    /// The texts in the picture, from back to front.
+    pub fn text_places(&mut self, desk: &Desk) -> Vec<TextPlace> {
+        self.stage.text_places(desk.project(), shown_frame(desk))
     }
 }
 

@@ -10,7 +10,7 @@ use eframe::egui::{
     StrokeKind, TextStyle, TextWrapMode, WidgetInfo, WidgetText, pos2, scroll_area::ScrollSource,
     vec2,
 };
-use sekans_project::{Clip, Item, Project, SoundKind, Source};
+use sekans_project::{Clip, Item, Project, SoundKind, Source, TextLayer};
 
 use super::{desk::Desk, time};
 use crate::theme;
@@ -481,8 +481,7 @@ fn describe(project: &Project, item: Item) -> (String, String) {
             (clip_name(clip), details)
         }),
         Item::Text(id) => project.text(id).map_or_else(Default::default, |text| {
-            let line = text.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            (line, time::format(text.length))
+            (text_name(text), time::format(text.length))
         }),
         Item::Sound(id) => project.sound(id).map_or_else(Default::default, |sound| {
             let frames = sound.frames();
@@ -512,6 +511,11 @@ fn kind_name(project: &Project, item: Item) -> String {
 fn speed(percent: u32) -> String {
     let unit = crate::panel::unit::Unit::Times;
     unit.format(f64::from(percent) / 100.0)
+}
+
+/// The text in one line.
+pub fn text_name(text: &TextLayer) -> String {
+    text.text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn clip_name(clip: &Clip) -> String {

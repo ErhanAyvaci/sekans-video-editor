@@ -16,7 +16,7 @@ use sekans_render::{Compositor, Gpu, wgpu};
 use super::{
     prepare::{Copy, Maker, Order, Part, Preparations, Product, tests::FakeMaker},
     sources::tests::FakeFiles,
-    stage::{LiveStage, Stage, View},
+    stage::{LiveStage, Stage, TextPlace, View},
     tests::draw,
     *,
 };
@@ -341,6 +341,10 @@ impl Stage for Timed {
         watch.is_right =
             shown.is_some() && shown == wanted.as_ref().map(|(path, frame)| (&**path, *frame));
         watch.late += usize::from(!watch.is_right);
+    }
+
+    fn text_places(&mut self, project: &Project, frame: u64) -> Vec<TextPlace> {
+        self.0.text_places(project, frame)
     }
 }
 

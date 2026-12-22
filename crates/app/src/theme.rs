@@ -96,6 +96,13 @@ pub fn item_fill(color: Color32, is_hovered: bool) -> Color32 {
     }
 }
 
+/// A line over the picture, from the bottom up. Its dark edges keep it visible on every color.
+pub fn over_picture(width: f32, is_selected: bool) -> [Stroke; 2] {
+    let color = if is_selected { BLUE } else { Color32::WHITE };
+    let edges = STAGE.gamma_multiply(0.8);
+    [Stroke::new(width + 2.0, edges), Stroke::new(width, color)]
+}
+
 /// The one filled button of the window. Only its style sets it apart, not its size.
 pub fn primary_button(ui: &mut Ui, enabled: bool, name: &str) -> Response {
     ui.scope(|ui| {
@@ -394,6 +401,15 @@ pub mod tests {
                     "{is_hovered} {behind:?}: {contrast:.2}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn lines_over_the_picture_are_visible_on_every_color() {
+        for is_selected in [false, true] {
+            let [_, line] = over_picture(1.0, is_selected);
+            let contrast = contrast(line.color, STAGE);
+            assert!(contrast >= VISIBLE, "{is_selected}: {contrast:.2}");
         }
     }
 

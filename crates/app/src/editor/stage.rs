@@ -1,9 +1,9 @@
 //! The picture above the timeline.
 
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 
 use eframe::{
-    egui::{self, Rect, TextStyle as Font, Vec2, text::LayoutJob, vec2},
+    egui::{self, Pos2, Rect, TextStyle as Font, Vec2, pos2, text::LayoutJob, vec2},
     egui_wgpu::RenderState,
     wgpu,
 };
@@ -31,11 +31,43 @@ pub struct View<'a> {
     pub preparations: &'a mut Preparations,
 }
 
+/// Where a text is seen while it is at rest, in pixels of the picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextPlace {
+    pub id: u64,
+    /// With its box.
+    pub bounds: Rect,
+    /// Not always the one in the project: no text is drawn beyond the edges.
+    pub center: Pos2,
+    /// All places where the center can be.
+    pub reach: Rect,
+}
+
+impl TextPlace {
+    /// `bounds` tells where the text is seen when its center is put somewhere.
+    fn find(id: u64, center: [f32; 2], bounds: impl Fn([f32; 2]) -> Option<Rect>) -> Option<Self> {
+        let size = [FRAME_WIDTH as f32, FRAME_HEIGHT as f32];
+        // Nothing is in the way there.
+        let middle = size.map(|side| side / 2.0);
+        let offset = bounds(middle)?.min - Pos2::from(middle);
+        let seen = |center| bounds(center).map(|bounds| (bounds.min - offset).round());
+        Some(Self {
+            id,
+            bounds: bounds(center)?,
+            center: seen(center)?,
+            reach: Rect::from_min_max(seen([0.0; 2])?, seen(size)?),
+        })
+    }
+}
+
 /// Draws one frame of the video.
 pub trait Stage {
     /// `area` is 9:16. Must not wait for anything: what is not ready yet is drawn later, after a
     /// repaint was asked for.
     fn paint(&mut self, ui: &mut egui::Ui, view: View, area: Rect);
+
+    /// The texts in a frame of the timeline, from back to front.
+    fn text_places(&mut self, project: &Project, frame: u64) -> Vec<TextPlace>;
 
     /// Another project follows, whose revisions start over.
     fn forget(&mut self) {}
@@ -193,6 +225,12 @@ impl LiveStage {
         Some((&shown.place.copy.path, shown.place.frame))
     }
 
+    /// The whole picture as it was drawn last.
+    #[cfg(test)]
+    pub fn pixels(&self) -> Vec<u8> {
+        self.compositor.read_rgba().unwrap()
+    }
+
     /// Draws only if something is different from the last time.
     fn compose(&mut self, view: &View) {
         let shown = self.projector.shown.as_ref();
@@ -257,6 +295,25 @@ impl Stage for LiveStage {
         }
     }
 
+    fn text_places(&mut self, project: &Project, frame: u64) -> Vec<TextPlace> {
+        let layers = project.texts_at(frame).map(|(layer, _)| layer);
+        let texts = texts_at(project, frame);
+        let compositor = RefCell::new(&mut self.compositor);
+        layers
+            .zip(&texts)
+            .filter_map(|(layer, text)| {
+                TextPlace::find(layer.id, text.center, |center| {
+                    let text = sekans_render::Text { center, ..*text };
+                    let bounds = compositor.borrow_mut().text_bounds(&text)?;
+                    Some(Rect::from_min_max(
+                        pos2(bounds.left, bounds.top),
+                        pos2(bounds.right, bounds.bottom),
+                    ))
+                })
+            })
+            .collect()
+    }
+
     fn forget(&mut self) {
         self.drawn = None;
     }
@@ -291,7 +348,7 @@ fn show(ui: &mut egui::Ui, text: Arc<egui::Galley>, area: Rect, height: f32) {
     let half = (text.size().y / 2.0).min(area.height() / 2.0);
     let middle = area.top() + height * area.height();
     let middle = middle.clamp(area.top() + half, area.bottom() - half);
-    let middle = egui::pos2(area.center().x, middle);
+    let middle = pos2(area.center().x, middle);
     let size = vec2(text.size().x.max(area.width()), text.size().y);
     // Also read by screen readers.
     ui.put(Rect::from_center_size(middle, size), egui::Label::new(text));
@@ -330,5 +387,22 @@ impl Stage for Placeholder {
         });
         let text = layout(ui, &notice, area);
         show(ui, text, area, 0.5);
+    }
+
+    /// Every letter is half as wide as it is high.
+    fn text_places(&mut self, project: &Project, frame: u64) -> Vec<TextPlace> {
+        const SPACE: f32 = 48.0;
+        let place = |text: &sekans_project::TextLayer| {
+            let letters = text.text.lines().map(|line| line.chars().count()).max()?;
+            let size = vec2(letters as f32 / 2.0, text.text.lines().count() as f32) * text.size;
+            let least = (size / 2.0 + Vec2::splat(SPACE)).to_pos2();
+            let most = pos2(FRAME_WIDTH as f32, FRAME_HEIGHT as f32) - least.to_vec2();
+            TextPlace::find(text.id, [text.center.x, text.center.y], |center| {
+                let center = Pos2::from(center).min(most).max(least);
+                Some(Rect::from_center_size(center, size))
+            })
+        };
+        let texts = project.texts_at(frame);
+        texts.filter_map(|(text, _)| place(text)).collect()
     }
 }

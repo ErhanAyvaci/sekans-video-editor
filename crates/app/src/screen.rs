@@ -1,6 +1,6 @@
 //! A part of the interface without a window, for tests.
 
-use std::{fs::File, path::Path};
+use std::{fs::File, path::Path, time::Duration};
 
 use eframe::egui::{
     self, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Ui, Vec2,
@@ -28,6 +28,8 @@ pub struct Screen<T> {
     time: f64,
     /// What the window was told in the last frame.
     pub commands: Vec<ViewportCommand>,
+    /// How long the last frame may stay.
+    pub repaint_after: Duration,
     /// The last text that was copied.
     pub copied: Option<String>,
     /// The only texture that does not come from the interface itself, for pictures.
@@ -54,6 +56,7 @@ impl<T> Screen<T> {
             shapes: Vec::new(),
             time: 0.0,
             commands: Vec::new(),
+            repaint_after: Duration::ZERO,
             copied: None,
             native: None,
         };
@@ -99,6 +102,9 @@ impl<T> Screen<T> {
             }
         }
         let window = output.viewport_output.remove(&ViewportId::ROOT);
+        self.repaint_after = window
+            .as_ref()
+            .map_or(Duration::MAX, |window| window.repaint_delay);
         self.commands = window.map_or(Vec::new(), |window| window.commands);
         self.shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();

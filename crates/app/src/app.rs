@@ -1121,6 +1121,57 @@ mod tests {
         }
     }
 
+    /// Writes pictures of a text that is moved to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_a_moved_text() {
+        const TEXT: &str = "Yazı: Kaç top olacak?";
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let home = TestFolder::new();
+            let (editor, picture) = editor::live_tests::shown(&gpu, &home);
+            let mut screen = whole(size, Page::Edit, editor);
+            screen.native = Some(picture);
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let settle = |screen: &mut Screen<Whole>| {
+                for _ in 0..60 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    screen.frame(vec![]);
+                }
+            };
+            save(&screen, "1-hazir-degil");
+            while screen.shows("Önizleme hazırlanıyor") {
+                settle(&mut screen);
+            }
+            screen.state.editor.seek(100);
+            let place = screen.bounds(TEXT).center();
+            screen.frame(vec![egui::Event::PointerMoved(place)]);
+            settle(&mut screen);
+            save(&screen, "2-uzerine-gelince");
+            screen.click_at(place);
+            settle(&mut screen);
+            save(&screen, "3-secili");
+            let step = size.y / 40.0;
+            for (way, name) in [
+                (egui::vec2(1.0, 2.0 * step), "4-dikey-kilavuz"),
+                (egui::vec2(step, -1.0), "5-yatay-kilavuz"),
+                (egui::vec2(-step, -3.0 * step), "6-kilavuzsuz"),
+            ] {
+                let place = screen.bounds(TEXT).center();
+                screen.hold(place, place + way);
+                settle(&mut screen);
+                save(&screen, name);
+                screen.press(Key::Escape);
+                screen.release(place + way);
+            }
+        }
+    }
+
     /// The toolbar is drawn before the list that still holds the number.
     #[test]
     fn a_number_that_is_being_typed_gets_into_the_video() {

@@ -7,6 +7,9 @@ mod live;
 #[cfg(test)]
 pub mod live_tests;
 mod missing;
+mod moving;
+#[cfg(test)]
+mod moving_tests;
 mod pictures;
 #[cfg(test)]
 pub use pictures::tests as pictures_tests;
@@ -42,6 +45,7 @@ pub use explain::explain;
 use inspector::Inspector;
 pub use live::Live;
 use missing::Watch;
+use moving::Mover;
 pub use playback::Playback;
 use projects::Projects;
 pub use sources::SystemFiles;
@@ -113,6 +117,8 @@ impl Addition {
 pub struct Editor {
     desk: Desk,
     timeline: Timeline,
+    /// Moves the texts on the picture.
+    mover: Mover,
     inspector: Inspector,
     live: Live,
     files: Arc<dyn Files>,
@@ -130,6 +136,7 @@ impl Editor {
         Self {
             desk: Desk::new(Project::new("")),
             timeline: Timeline::new(),
+            mover: Mover::default(),
             inspector: Inspector::default(),
             live,
             files,
@@ -142,7 +149,8 @@ impl Editor {
 
     /// Plays or pauses.
     pub fn toggle(&mut self) {
-        if !self.projects.is_waiting() {
+        // The text in the hand would disappear at the end of its time.
+        if !self.projects.is_waiting() && !self.mover.is_dragging() {
             self.desk.toggle();
         }
     }
@@ -195,6 +203,7 @@ impl Editor {
     fn open(&mut self, project: Project) {
         self.desk = Desk::new(project);
         self.timeline = Timeline::new();
+        self.mover = Mover::default();
         self.inspector = Inspector::default();
         self.search = None;
         self.watch = Watch::default();
@@ -222,7 +231,9 @@ impl Editor {
             // The project may be replaced, so nothing changes it any more.
             return;
         }
-        if let Some(outcome) = self.search.as_ref().and_then(Search::outcome) {
+        // A drag stays one step: whatever was found waits for its end.
+        let search = self.search.as_ref().filter(|_| !self.is_dragging());
+        if let Some(outcome) = search.and_then(Search::outcome) {
             self.search = None;
             match outcome {
                 Ok(Some(found)) => {
@@ -254,12 +265,16 @@ impl Editor {
         }
     }
 
+    fn is_dragging(&self) -> bool {
+        self.timeline.is_dragging() || self.mover.is_dragging()
+    }
+
     /// Texts and dialogs keep their keys for themselves. So does the mouse while it drags.
     fn shortcuts(&mut self, ui: &egui::Ui) {
         let ctx = ui.ctx();
         let is_taken = ctx.text_edit_focused()
             || ctx.memory(|memory| !memory.allows_interaction(ui.layer_id()))
-            || self.timeline.is_dragging();
+            || self.is_dragging();
         if is_taken {
             return;
         }
@@ -498,7 +513,11 @@ impl Editor {
                 return;
             }
             let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-            self.live.paint(ui, &self.desk, fit_frame(area));
+            let picture = fit_frame(area);
+            let (mover, desk, live) = (&mut self.mover, &mut self.desk, &mut self.live);
+            mover.update(ui, desk, live, area, picture);
+            live.paint(ui, desk, picture);
+            mover.paint(ui, desk, live, picture);
         });
 
         // A drag ends with the mouse button, typing with the text field.
