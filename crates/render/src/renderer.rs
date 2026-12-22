@@ -3,7 +3,11 @@ use sekans_sim::Snapshot;
 
 use crate::{
     Effects, FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT, RenderError, STORAGE_FORMAT, finale,
-    overlay::Overlay, post::PostPass, readback::ReadBuffer, scene::Scene, scene_pass::ScenePass,
+    overlay::Overlay,
+    post::PostPass,
+    readback::{FrameSource, ReadBuffer},
+    scene::Scene,
+    scene_pass::ScenePass,
     style::Style,
 };
 
@@ -32,11 +36,7 @@ pub struct FrameRenderer {
 impl FrameRenderer {
     /// Fails on the OpenGL backend, for which nothing here is made or tested.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self, RenderError> {
-        let backend = device.adapter_info().backend;
-        if backend == wgpu::Backend::Gl {
-            return Err(RenderError::UnsupportedBackend(backend));
-        }
-
+        check_backend(&device)?;
         let texture = create_target(
             &device,
             "frame",
@@ -124,15 +124,24 @@ impl FrameRenderer {
     pub fn read_rgba(&self) -> Result<Vec<u8>, RenderError> {
         self.readback.read(&self.device, &self.queue, &self.texture)
     }
+}
 
-    /// What reading a frame needs.
-    pub(crate) fn source(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Texture) {
+impl FrameSource for FrameRenderer {
+    fn source(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Texture) {
         (&self.device, &self.queue, &self.texture)
     }
 }
 
+/// Nothing here is made or tested for OpenGL.
+pub(crate) fn check_backend(device: &wgpu::Device) -> Result<(), RenderError> {
+    match device.adapter_info().backend {
+        wgpu::Backend::Gl => Err(RenderError::UnsupportedBackend(wgpu::Backend::Gl)),
+        _ => Ok(()),
+    }
+}
+
 /// A texture of the size of the frame that can be drawn to and sampled.
-fn create_target(
+pub(crate) fn create_target(
     device: &wgpu::Device,
     label: &str,
     format: wgpu::TextureFormat,

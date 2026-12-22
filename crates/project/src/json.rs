@@ -320,7 +320,7 @@ mod tests {
             .add_text(TextLayer {
                 center: Point { x: 0.1, y: 1919.9 },
                 size: 33.3,
-                style: TextStyle::Title,
+                style: TextStyle::Neon,
                 enter: Animation {
                     kind: AnimationKind::Pop,
                     frames: 12,

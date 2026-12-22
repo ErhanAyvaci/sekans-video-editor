@@ -15,17 +15,22 @@
 //!     simulation.advance_frame(&mut events);
 //! }
 //! ```
+//!
+//! The editor uses a [`Compositor`] instead, which puts texts on top of pictures.
 
 mod atlas;
 mod captions;
 mod color;
+mod compositor;
 mod effects;
 mod error;
 mod finale;
 mod gpu;
 mod machine;
 mod overlay;
+mod picture;
 mod post;
+mod quads;
 mod readback;
 mod renderer;
 mod safe_area;
@@ -33,14 +38,19 @@ mod scene;
 mod scene_pass;
 mod style;
 mod text;
+mod title;
 
 pub use captions::{Caption, captions};
+pub use compositor::Compositor;
 pub use effects::Effects;
 pub use error::RenderError;
 pub use gpu::Gpu;
-pub use readback::FrameReader;
+pub use picture::{Image, Picture};
+pub use readback::{FrameReader, FrameSource};
 pub use renderer::FrameRenderer;
 pub use safe_area::SafeArea;
+pub use text::Rect;
+pub use title::{Animation, AnimationKind, Text, TextStyle};
 /// The wgpu version whose types appear in this crate's API.
 pub use wgpu;
 

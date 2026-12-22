@@ -149,7 +149,7 @@ impl TextLayer {
             length,
             center: Point { x: 540.0, y: 960.0 },
             size: 72.0,
-            style: TextStyle::Plain,
+            style: TextStyle::Outlined,
             enter: Animation::NONE,
             exit: Animation::NONE,
         }
@@ -159,13 +159,18 @@ impl TextLayer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextStyle {
-    Title,
-    Subtitle,
+    /// Glowing, like the title of the games.
+    Neon,
+    /// Bold with a dark outline; readable on everything.
+    Outlined,
+    /// On a dark, slightly transparent box.
+    Boxed,
+    /// Nothing but a soft shadow; hard to read on bright pictures.
     Plain,
 }
 
 impl TextStyle {
-    pub const ALL: [Self; 3] = [Self::Title, Self::Subtitle, Self::Plain];
+    pub const ALL: [Self; 4] = [Self::Neon, Self::Outlined, Self::Boxed, Self::Plain];
 }
 
 /// How a text appears or disappears. May be longer than the text itself; whoever draws it shortens

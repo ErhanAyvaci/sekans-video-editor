@@ -1,13 +1,13 @@
 //! Texts and progress bar on top of the finished picture. They do not shake and do not feed the
 //! bloom, so they stay sharp and readable in every frame.
 
-use bytemuck::{Pod, Zeroable};
 use sekans_config::{TextConfig, fill_count};
 use sekans_sim::{FINALE_RESULT_AT, FRAMES_PER_SECOND, Finale, Outcome, Snapshot};
 
 use crate::{
-    FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT, SafeArea,
-    atlas::{Atlas, Full},
+    FRAME_WIDTH, SafeArea,
+    atlas::Full,
+    quads::{BOX, BOX_LIGHT, FILL, HALO, OUTLINE, Quad, QuadPass},
     style::{Bar, Paint, Style},
     text::{Face, Layout, Placed, Rect, Slot, Typesetter},
 };
@@ -69,8 +69,6 @@ const BAR_EDGE: f32 = 2.0;
 /// The result fades in and rises a little, once.
 const ENTRY_SECONDS: f32 = 0.3;
 const ENTRY_RISE: f32 = 36.0;
-
-const INITIAL_QUADS: usize = 512;
 
 /// The texts as they are drawn, without anything of the graphics device.
 pub(crate) struct Texts {
@@ -223,91 +221,17 @@ fn entry(finale: Finale) -> Option<f32> {
     Some(1.0 - left.max(0.0).powi(3))
 }
 
-/// Must match `Quad` in `overlay.wgsl`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
-struct Quad {
-    origin: [f32; 2],
-    size: [f32; 2],
-    detail: [f32; 2],
-    kind: u32,
-    /// Premultiplied linear light. Light without opacity is added to what lies below.
-    color: [f32; 4],
-}
-
-impl Quad {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Uint32, 4 => Float32x4
-    ];
-
-    /// A box with round ends, grown by `margin` for the light around it.
-    fn capsule(
-        kind: u32,
-        [x, y]: [f32; 2],
-        [w, h]: [f32; 2],
-        margin: f32,
-        color: [f32; 4],
-    ) -> Self {
-        Self {
-            origin: [x - margin, y - margin],
-            size: [w + 2.0 * margin, h + 2.0 * margin],
-            detail: [margin, w.min(h) / 2.0],
-            kind,
-            color,
-        }
-    }
-}
-
-const FILL: u32 = 0;
-const OUTLINE: u32 = 1;
-const HALO: u32 = 2;
-const BOX: u32 = 3;
-const BOX_LIGHT: u32 = 4;
-
 /// Draws [`Texts`] and the bar into a transparent layer of the size of the frame.
 pub(crate) struct Overlay {
     texts: Texts,
-    atlas: Atlas,
-    pipeline: wgpu::RenderPipeline,
-    bindings: wgpu::BindGroup,
-    buffer: wgpu::Buffer,
-    /// Kept only for its memory.
-    quads: Vec<Quad>,
+    pass: QuadPass,
 }
 
 impl Overlay {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let pipeline = create_pipeline(device);
-        let atlas = Atlas::new(device);
-        let frame_size = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("overlay uniforms"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let size = [FRAME_WIDTH as f32, FRAME_HEIGHT as f32, 0.0, 0.0];
-        queue.write_buffer(&frame_size, 0, bytemuck::bytes_of(&size));
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("overlay"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&atlas.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: frame_size.as_entire_binding(),
-                },
-            ],
-        });
         Self {
             texts: Texts::new(),
-            atlas,
-            pipeline,
-            bindings,
-            buffer: create_quad_buffer(device, INITIAL_QUADS),
-            quads: Vec::new(),
+            pass: QuadPass::new(device, queue),
         }
     }
 
@@ -325,35 +249,15 @@ impl Overlay {
         // Old images are only dropped when the texture is full. If everything still does not fit
         // after that, the texts are far longer than allowed and the rest stays invisible.
         if self.collect(queue, snapshot, style).is_err() {
-            self.atlas.clear();
+            self.pass.atlas.clear();
             let _ = self.collect(queue, snapshot, style);
         }
-        let bytes: &[u8] = bytemuck::cast_slice(&self.quads);
-        if bytes.len() as u64 > self.buffer.size() {
-            self.buffer = create_quad_buffer(device, self.quads.len().next_power_of_two());
-        }
-        queue.write_buffer(&self.buffer, 0, bytes);
+        self.pass.upload(device, queue);
     }
 
     /// Replaces what `target` holds.
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("overlay"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
-        pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..4, 0..self.quads.len() as u32);
+        self.pass.draw(encoder, target, true);
     }
 
     /// Fills `quads` from back to front.
@@ -363,16 +267,17 @@ impl Overlay {
         snapshot: &Snapshot,
         style: &Style,
     ) -> Result<(), Full> {
-        self.quads.clear();
-        add_bar(snapshot, &style.bar, &mut self.quads);
+        self.pass.quads.clear();
+        add_bar(snapshot, &style.bar, &mut self.pass.quads);
         for block in self.texts.blocks(snapshot, style) {
             let (paint, opacity) = (block.paint, block.opacity);
-            let start = self.quads.len();
+            let start = self.pass.quads.len();
             for glyph in &block.glyphs {
-                let sprite = self
-                    .atlas
-                    .sprite(queue, &mut self.texts.typesetter, glyph.key)?;
-                self.quads.extend(sprite.map(|sprite| Quad {
+                let sprite =
+                    self.pass
+                        .atlas
+                        .sprite(queue, &mut self.texts.typesetter, glyph.key)?;
+                self.pass.quads.extend(sprite.map(|sprite| Quad {
                     origin: [
                         (glyph.x + sprite.offset[0]) as f32,
                         (glyph.y + sprite.offset[1]) as f32 + block.drop,
@@ -384,18 +289,18 @@ impl Overlay {
                 }));
             }
             // All halos lie below all outlines, and those below all letters.
-            let halos = start..self.quads.len();
+            let halos = start..self.pass.quads.len();
             for (kind, color) in [(OUTLINE, paint.outline), (FILL, paint.fill)] {
                 for index in halos.clone() {
-                    self.quads.push(Quad {
+                    self.pass.quads.push(Quad {
                         kind,
                         color: color.map(|channel| channel * opacity),
-                        ..self.quads[index]
+                        ..self.pass.quads[index]
                     });
                 }
             }
             let shift = (paint.halo_drop * block.font_size).round();
-            for quad in &mut self.quads[halos] {
+            for quad in &mut self.pass.quads[halos] {
                 quad.origin[1] += shift;
             }
         }
@@ -408,10 +313,12 @@ impl Overlay {
         let waiting = finale.is_some_and(|finale| entry(finale).is_none());
         if let Some((_, Some(layout))) = &self.texts.result
             && waiting
-            && let Some(glyph) = layout.glyphs.iter().find(|g| !self.atlas.has(g.key))
+            && let Some(glyph) = layout.glyphs.iter().find(|g| !self.pass.atlas.has(g.key))
         {
             let key = glyph.key;
-            self.atlas.sprite(queue, &mut self.texts.typesetter, key)?;
+            self.pass
+                .atlas
+                .sprite(queue, &mut self.texts.typesetter, key)?;
         }
         Ok(())
     }
@@ -445,57 +352,12 @@ fn add_bar(snapshot: &Snapshot, bar: &Bar, quads: &mut Vec<Quad>) {
     }
 }
 
-fn create_quad_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("overlay quads"),
-        size: (capacity * size_of::<Quad>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("overlay.wgsl"));
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("overlay"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_quad"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Quad>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &Quad::ATTRIBUTES,
-            })],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_quad"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: LIGHT_FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use sekans_config::Look;
 
     use super::*;
-    use crate::{Gpu, RenderError};
+    use crate::{FRAME_HEIGHT, Gpu, RenderError};
 
     fn gpu() -> Option<Gpu> {
         match Gpu::headless() {
@@ -647,7 +509,7 @@ mod tests {
         let (_, layout) = overlay.texts.result.clone().unwrap();
         let glyphs = layout.unwrap().glyphs;
         assert!(glyphs.len() > 10);
-        assert!(glyphs.iter().all(|glyph| overlay.atlas.has(glyph.key)));
+        assert!(glyphs.iter().all(|glyph| overlay.pass.atlas.has(glyph.key)));
     }
 
     #[test]
@@ -658,11 +520,11 @@ mod tests {
         let style = Style::of(Look::Neon);
         let finale = snapshot(1000, Some(2.0));
         overlay.collect(&gpu.queue, &finale, &style).unwrap();
-        let before = overlay.quads.len();
+        let before = overlay.pass.quads.len();
 
         // A full texture starts over without losing a letter.
         overlay.set_texts(&TextConfig::default());
-        overlay.atlas.fill_up();
+        overlay.pass.atlas.fill_up();
         assert!(overlay.collect(&gpu.queue, &finale, &style).is_err());
         overlay.upload(&gpu.device, &gpu.queue, &finale, &style);
         let mut texts = Texts::new();
@@ -674,6 +536,7 @@ mod tests {
             .sum::<usize>();
         assert!(before > expected);
         let letters = overlay
+            .pass
             .quads
             .iter()
             .filter(|quad| quad.kind == FILL)

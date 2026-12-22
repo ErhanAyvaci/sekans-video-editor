@@ -5,7 +5,7 @@
 
 use sekans_config::Look;
 
-use crate::color::Srgb;
+use crate::{TextStyle, color::Srgb, text::Face};
 
 /// Number of ball colors; the generation of a ball picks one.
 pub(crate) const BALL_COLORS: usize = 4;
@@ -79,6 +79,47 @@ fn cover(color: Srgb, opacity: f32) -> [f32; 4] {
 fn shine(color: Srgb, power: f32, shade: f32) -> [f32; 4] {
     let [r, g, b] = color.times(power);
     [r, g, b, shade]
+}
+
+/// Look of a text of the editor.
+pub(crate) struct TitleLook {
+    pub(crate) face: Face,
+    pub(crate) paint: Paint,
+    /// Color of the box behind the text.
+    pub(crate) back: Option<[f32; 4]>,
+}
+
+pub(crate) fn title_look(style: TextStyle) -> TitleLook {
+    const NOTHING: [f32; 4] = [0.0; 4];
+    let white = cover(Srgb([255; 3]), 1.0);
+    let bare = Paint {
+        fill: white,
+        outline: NOTHING,
+        halo: NOTHING,
+        halo_drop: 0.0,
+    };
+    let (face, paint, back) = match style {
+        TextStyle::Neon => (Face::ExtraBold, Style::of(Look::Neon).title, None),
+        TextStyle::Outlined => {
+            let paint = Paint {
+                outline: cover(NIGHT, 1.0),
+                halo: cover(NIGHT, 0.6),
+                halo_drop: 0.04,
+                ..bare
+            };
+            (Face::ExtraBold, paint, None)
+        }
+        TextStyle::Boxed => (Face::SemiBold, bare, Some(cover(NIGHT, 0.86))),
+        TextStyle::Plain => {
+            let paint = Paint {
+                halo: cover(NIGHT, 1.0),
+                halo_drop: 0.03,
+                ..bare
+            };
+            (Face::SemiBold, paint, None)
+        }
+    };
+    TitleLook { face, paint, back }
 }
 
 /// Gradient around the center of the arena.
