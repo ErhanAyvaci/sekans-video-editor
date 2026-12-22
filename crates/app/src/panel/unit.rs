@@ -1,6 +1,6 @@
 //! How numbers are written for the user: decimal comma, familiar units.
 
-use sekans_config::Field;
+use sekans_config::{Field, styles::Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -12,16 +12,38 @@ pub enum Unit {
     Percent,
     /// Stored as radians per second.
     TurnsPerMinute,
+    /// Whatever else a style of the arms measures.
+    Other {
+        name: &'static str,
+        decimals: usize,
+    },
 }
 
 impl Unit {
     pub fn of(field: Field) -> Self {
         match field {
-            Field::BallRadius | Field::BladeLength | Field::BladeThickness => Self::Pixels,
+            Field::BallRadius => Self::Pixels,
             Field::MaxSpeed | Field::MinImpactSpeed => Self::PixelsPerSecond,
-            Field::BallCooldown | Field::SqueezeDuration | Field::TimeLimit => Self::Seconds,
-            Field::Bounce | Field::Volume => Self::Percent,
-            Field::BladeSpeed => Self::TurnsPerMinute,
+            Field::BallCooldown | Field::TimeLimit => Self::Seconds,
+            Field::Bounce
+            | Field::Volume
+            | Field::HitVolume
+            | Field::MilestoneVolume
+            | Field::FinaleVolume => Self::Percent,
+            Field::ArmSetting(setting) => match &setting.kind {
+                Kind::Number(_, "px") => Self::Pixels,
+                Kind::Number(_, "saniye") => Self::Seconds,
+                Kind::Number(_, "rad/s") => Self::TurnsPerMinute,
+                Kind::Number(range, name) => Self::Other {
+                    name,
+                    decimals: match range.end() - range.start() {
+                        100.0.. => 0,
+                        10.0.. => 1,
+                        _ => 2,
+                    },
+                },
+                _ => Self::None,
+            },
             _ => Self::None,
         }
     }
@@ -37,6 +59,17 @@ impl Unit {
         (shown * grid).round() / grid / self.scale()
     }
 
+    /// The largest value up to this stored one that is written without a needless fraction.
+    pub fn round_down(self, stored: f64) -> f64 {
+        let shown = self.show(stored);
+        let grid = if shown >= 10.0 {
+            1.0
+        } else {
+            10_f64.powi(self.decimals() as i32)
+        };
+        (shown * grid).floor() / grid / self.scale()
+    }
+
     fn scale(self) -> f64 {
         match self {
             Self::Percent => 100.0,
@@ -49,6 +82,7 @@ impl Unit {
         match self {
             Self::Pixels | Self::TurnsPerMinute => 1,
             Self::Seconds => 2,
+            Self::Other { decimals, .. } => decimals,
             _ => 0,
         }
     }
@@ -56,10 +90,11 @@ impl Unit {
     fn suffix(self) -> &'static str {
         match self {
             Self::None | Self::Percent => "",
-            Self::Pixels => " px",
-            Self::PixelsPerSecond => " px/sn",
-            Self::Seconds => " sn",
-            Self::TurnsPerMinute => " tur/dk",
+            Self::Pixels => "px",
+            Self::PixelsPerSecond => "px/sn",
+            Self::Seconds => "sn",
+            Self::TurnsPerMinute => "tur/dk",
+            Self::Other { name, .. } => name,
         }
     }
 
@@ -74,14 +109,15 @@ impl Unit {
         let number = number.replace('.', ",");
         match self {
             Self::Percent => format!("%{number}"),
-            _ => number + self.suffix(),
+            _ if self.suffix().is_empty() => number,
+            _ => format!("{number} {}", self.suffix()),
         }
     }
 
     /// Reads what the user typed, with or without the unit.
     pub fn parse(self, text: &str) -> Option<f64> {
         let text = text.trim().trim_start_matches('%').trim_end_matches('%');
-        let text = text.strip_suffix(self.suffix().trim()).unwrap_or(text);
+        let text = text.strip_suffix(self.suffix()).unwrap_or(text);
         let text: String = text
             .chars()
             .filter(|c| !c.is_whitespace())
@@ -115,6 +151,11 @@ impl Unit {
 mod tests {
     use super::*;
 
+    const DEGREES: Unit = Unit::Other {
+        name: "derece",
+        decimals: 1,
+    };
+
     #[test]
     fn numbers_are_written_the_turkish_way() {
         for (unit, stored, text) in [
@@ -127,6 +168,7 @@ mod tests {
             (Unit::Percent, f64::from(0.9_f32), "%90"),
             (Unit::TurnsPerMinute, f64::from(0.8_f32), "7,6 tur/dk"),
             (Unit::TurnsPerMinute, -0.0001, "0 tur/dk"),
+            (DEGREES, 12.34, "12,3 derece"),
         ] {
             assert_eq!(unit.format(unit.show(stored)), text);
         }
@@ -145,6 +187,7 @@ mod tests {
             (Unit::Percent, "%85", Some(85.0)),
             (Unit::Percent, "85 %", Some(85.0)),
             (Unit::TurnsPerMinute, "−7,6", Some(-7.6)),
+            (DEGREES, "12,5 derece", Some(12.5)),
             (Unit::None, "nan", None),
             (Unit::None, "inf", None),
             (Unit::None, "1e9", None),

@@ -6,6 +6,7 @@
 
 mod crowd;
 mod cue;
+mod level;
 mod limiter;
 mod player;
 mod reverb;

@@ -322,6 +322,9 @@ fn row(
                     .small(),
             );
         }
+        if let Some(change) = &template.change {
+            ui.label(RichText::new(change).weak().small());
+        }
     }
     ui.add_space(4.0);
     load

@@ -1,9 +1,13 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use sekans_styles::{Kind, Setting, turkish};
 use serde::Serialize;
 
-use crate::{BladeMotion, Look, SCHEMA_VERSION, SpawnRule, Timbre, limits};
+use crate::{
+    BurstCondition, Look, ProjectConfig, SCHEMA_VERSION, SpawnRule, SqueezeEffect, Timbre, limits,
+};
 
 /// Identifies one setting, for example to highlight it in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +19,7 @@ pub enum Field {
     BallMultiplier,
     InitialBalls,
     Goal,
+    BurstCondition,
     MaxBalls,
     SpawnRule,
     BallRadius,
@@ -23,12 +28,11 @@ pub enum Field {
     MaxSpeed,
     MinImpactSpeed,
     BallCooldown,
-    BladeMotion,
-    BladeCount,
-    BladeSpeed,
-    BladeLength,
-    BladeThickness,
-    SqueezeDuration,
+    Arms,
+    ArmStyle,
+    /// A setting of the chosen style.
+    ArmSetting(&'static Setting),
+    SqueezeEffect,
     TimeLimit,
     Look,
     Texts,
@@ -40,6 +44,9 @@ pub enum Field {
     Sound,
     Timbre,
     Volume,
+    HitVolume,
+    MilestoneVolume,
+    FinaleVolume,
 }
 
 /// What a field accepts. `Display` completes the sentence "“Hedef” ...".
@@ -57,7 +64,9 @@ pub(crate) enum Rule {
 }
 
 impl Field {
-    pub const ALL: [Self; 32] = [
+    /// Every field but the settings of the arms, which depend on their style. See
+    /// [`ProjectConfig::fields`].
+    pub const ALL: [Self; 33] = [
         Self::SchemaVersion,
         Self::AppVersion,
         Self::Seed,
@@ -65,6 +74,7 @@ impl Field {
         Self::BallMultiplier,
         Self::InitialBalls,
         Self::Goal,
+        Self::BurstCondition,
         Self::MaxBalls,
         Self::SpawnRule,
         Self::BallRadius,
@@ -73,12 +83,9 @@ impl Field {
         Self::MaxSpeed,
         Self::MinImpactSpeed,
         Self::BallCooldown,
-        Self::BladeMotion,
-        Self::BladeCount,
-        Self::BladeSpeed,
-        Self::BladeLength,
-        Self::BladeThickness,
-        Self::SqueezeDuration,
+        Self::Arms,
+        Self::ArmStyle,
+        Self::SqueezeEffect,
         Self::TimeLimit,
         Self::Look,
         Self::Texts,
@@ -90,11 +97,17 @@ impl Field {
         Self::Sound,
         Self::Timbre,
         Self::Volume,
+        Self::HitVolume,
+        Self::MilestoneVolume,
+        Self::FinaleVolume,
     ];
 
     /// Place in the JSON text, for example `sound.volume`.
-    pub fn path(self) -> &'static str {
-        self.info().0
+    pub fn path(self) -> Cow<'static, str> {
+        match self {
+            Self::ArmSetting(setting) => format!("{}.{}", Self::Arms.path(), setting.id).into(),
+            _ => self.info().0.into(),
+        }
     }
 
     /// Turkish name shown to the user.
@@ -120,6 +133,11 @@ impl Field {
                 Count(limits::INITIAL_BALLS),
             ),
             Self::Goal => ("mode.ball_multiplier.goal", "Hedef", Count(limits::GOAL)),
+            Self::BurstCondition => (
+                "mode.ball_multiplier.burst_condition",
+                "Patlama",
+                Choice(json_names(&BurstCondition::ALL)),
+            ),
             Self::MaxBalls => (
                 "mode.ball_multiplier.max_balls",
                 "En fazla top",
@@ -160,35 +178,25 @@ impl Field {
                 "Top bekleme süresi",
                 Number(limits::BALL_COOLDOWN, "saniye"),
             ),
-            Self::BladeMotion => (
-                "mode.ball_multiplier.blade_motion",
+            Self::Arms => ("mode.ball_multiplier.arms", "Kollar", Group),
+            Self::ArmStyle => (
+                "mode.ball_multiplier.arms.style",
                 "Kol hareketi",
-                Choice(json_names(&BladeMotion::ALL)),
+                Choice(names(sekans_styles::ALL.iter().map(|style| style.id))),
             ),
-            Self::BladeCount => (
-                "mode.ball_multiplier.blade_count",
-                "Kol sayısı",
-                Count(limits::BLADE_COUNT),
+            Self::ArmSetting(setting) => (
+                setting.id,
+                setting.name,
+                match &setting.kind {
+                    Kind::Count(range) => Count(range.clone()),
+                    Kind::Number(range, unit) => Number(range.clone(), unit),
+                    Kind::Choice(choices) => Choice(names(choices.iter().map(|choice| choice.id))),
+                },
             ),
-            Self::BladeSpeed => (
-                "mode.ball_multiplier.blade_speed",
-                "Kol dönüşü",
-                Number(limits::BLADE_SPEED, "rad/s"),
-            ),
-            Self::BladeLength => (
-                "mode.ball_multiplier.blade_length",
-                "Kol uzunluğu",
-                Number(limits::BLADE_LENGTH, "px"),
-            ),
-            Self::BladeThickness => (
-                "mode.ball_multiplier.blade_thickness",
-                "Kol kalınlığı",
-                Number(limits::BLADE_THICKNESS, "px"),
-            ),
-            Self::SqueezeDuration => (
-                "mode.ball_multiplier.squeeze_duration",
-                "Sıkıştırma süresi",
-                Number(limits::SQUEEZE_DURATION, "saniye"),
+            Self::SqueezeEffect => (
+                "mode.ball_multiplier.squeeze_effect",
+                "Sıkışma etkisi",
+                Choice(json_names(&SqueezeEffect::ALL)),
             ),
             Self::TimeLimit => (
                 "mode.ball_multiplier.time_limit",
@@ -204,9 +212,47 @@ impl Field {
             Self::TimeUp => ("texts.time_up", "Süre bitti yazısı", Text),
             Self::Sound => ("sound", "Ses", Group),
             Self::Timbre => ("sound.timbre", "Tını", Choice(json_names(&Timbre::ALL))),
-            Self::Volume => ("sound.volume", "Ses düzeyi", Number(limits::VOLUME, "")),
+            Self::Volume => (
+                "sound.volume",
+                "Genel ses düzeyi",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::HitVolume => (
+                "sound.hit_volume",
+                "Çarpma sesleri",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::MilestoneVolume => (
+                "sound.milestone_volume",
+                "Hedefe yaklaşma sesleri",
+                Number(limits::VOLUME, ""),
+            ),
+            Self::FinaleVolume => (
+                "sound.finale_volume",
+                "Final sesi",
+                Number(limits::VOLUME, ""),
+            ),
         }
     }
+}
+
+impl ProjectConfig {
+    /// Every field of these settings, with those of the chosen style of the arms.
+    pub fn fields(&self) -> Vec<Field> {
+        let crate::GameConfig::BallMultiplier(game) = &self.mode;
+        let mut fields = Vec::new();
+        for field in Field::ALL {
+            fields.push(field);
+            if field == Field::ArmStyle {
+                fields.extend(game.arms.style().settings.iter().map(Field::ArmSetting));
+            }
+        }
+        fields
+    }
+}
+
+fn names<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    ids.map(str::to_owned).collect()
 }
 
 /// Names of the variants as they appear in the JSON text.
@@ -248,23 +294,11 @@ impl fmt::Display for Rule {
     }
 }
 
-/// Number with a decimal comma.
-pub(crate) fn turkish(value: f32) -> String {
-    if value.is_nan() {
-        "sayı değil".to_owned()
-    } else if value.is_infinite() {
-        "sonsuz".to_owned()
-    } else {
-        value.to_string().replace('.', ",")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::ProjectConfig;
 
     fn collect_paths(prefix: &str, value: &Value, paths: &mut Vec<String>) {
         for (key, value) in value.as_object().into_iter().flatten() {
@@ -275,22 +309,21 @@ mod tests {
     }
 
     #[test]
-    fn all_blade_settings_use_the_same_turkish_word() {
-        for field in Field::ALL {
-            if field.path().contains(".blade_") {
-                assert!(field.label().starts_with("Kol "), "{}", field.label());
-            }
-        }
-    }
-
-    #[test]
     fn every_json_key_has_exactly_one_field() {
-        let mut keys = Vec::new();
-        let json = serde_json::to_value(ProjectConfig::default()).unwrap();
-        collect_paths("", &json, &mut keys);
-        let mut fields = Field::ALL.map(|field| field.path().to_owned()).to_vec();
-        keys.sort();
-        fields.sort();
-        assert_eq!(keys, fields);
+        for style in sekans_styles::ALL {
+            let mut config = ProjectConfig::default();
+            let crate::GameConfig::BallMultiplier(game) = &mut config.mode;
+            game.arms.change_style(style, 9.0);
+            let mut keys = Vec::new();
+            collect_paths("", &serde_json::to_value(&config).unwrap(), &mut keys);
+            let mut fields: Vec<String> = config
+                .fields()
+                .into_iter()
+                .map(|field| field.path().into_owned())
+                .collect();
+            keys.sort();
+            fields.sort();
+            assert_eq!(keys, fields);
+        }
     }
 }

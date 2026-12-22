@@ -1,3 +1,4 @@
+use sekans_styles::ArmConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::{APP_VERSION, SCHEMA_VERSION};
@@ -5,6 +6,7 @@ use crate::{APP_VERSION, SCHEMA_VERSION};
 /// Everything needed to produce one video.
 ///
 /// The fields can be set freely; [`validate`](Self::validate) tells whether the result is usable.
+/// Read it with [`from_json`](Self::from_json) only: Serde alone does not know the arms.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
@@ -52,15 +54,17 @@ impl Default for GameConfig {
 
 /// Settings of "Top Katlama". The allowed ranges are in [`limits`](crate::limits).
 ///
-/// Settings that the chosen [`BladeMotion`] does not use are ignored: any finite value is valid.
+/// Settings of the arms that change nothing at the moment are ignored: any finite value is valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BallMultiplierConfig {
     pub initial_balls: u32,
     /// Ball count that starts the finale.
     pub goal: u32,
+    /// What it takes for the balls to burst out of the circle in the finale.
+    pub burst_condition: BurstCondition,
     /// The ball count never exceeds this. At most
-    /// [`ball_capacity`](crate::limits::ball_capacity).
+    /// [`ball_capacity`](Self::ball_capacity).
     pub max_balls: u32,
     pub spawn_rule: SpawnRule,
     /// Radius of every ball during the whole run, in pixels.
@@ -75,19 +79,11 @@ pub struct BallMultiplierConfig {
     pub min_impact_speed: f32,
     /// Seconds until the same ball can multiply again.
     pub ball_cooldown: f32,
-    pub blade_motion: BladeMotion,
-    /// Number of arms starting at the center. Only for [`BladeMotion::Spin`]; the other motions
-    /// always have two.
-    pub blade_count: u32,
-    /// Radians per second. Only for [`BladeMotion::Spin`].
-    pub blade_speed: f32,
-    /// Pixels. From the center to the outermost point of the tip, or from end to end for
-    /// [`BladeMotion::Press`]. At most [`longest_blade`](crate::limits::longest_blade).
-    pub blade_length: f32,
-    /// Pixels.
-    pub blade_thickness: f32,
-    /// Seconds in which the blades close and open again once. Not for [`BladeMotion::Spin`].
-    pub squeeze_duration: f32,
+    /// Style of the arms and its own settings.
+    #[serde(skip_deserializing, serialize_with = "crate::json::write_arms")]
+    pub arms: ArmConfig,
+    /// How squeezed balls are shown. Only for styles that [squeeze](sekans_styles::Style::squeezes).
+    pub squeeze_effect: SqueezeEffect,
     /// Seconds until the game ends without reaching the goal.
     pub time_limit: f32,
 }
@@ -97,6 +93,7 @@ impl Default for BallMultiplierConfig {
         Self {
             initial_balls: 1,
             goal: 1000,
+            burst_condition: BurstCondition::CircleFull,
             max_balls: 1000,
             spawn_rule: SpawnRule::PlusOne,
             ball_radius: 9.0,
@@ -105,15 +102,25 @@ impl Default for BallMultiplierConfig {
             max_speed: 1600.0,
             min_impact_speed: 80.0,
             ball_cooldown: 0.25,
-            blade_motion: BladeMotion::Spin,
-            blade_count: 6,
-            blade_speed: 0.8,
-            blade_length: 280.0,
-            blade_thickness: 16.0,
-            squeeze_duration: 2.0,
+            arms: ArmConfig::new(sekans_styles::ALL[0], 9.0),
+            squeeze_effect: SqueezeEffect::Squash,
             time_limit: 45.0,
         }
     }
+}
+
+/// When the finale ends with a burst. Without one it is calm: everything stays where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BurstCondition {
+    /// The balls fill the whole circle.
+    CircleFull,
+    /// The ball count reaches the goal.
+    GoalReached,
+}
+
+impl BurstCondition {
+    pub const ALL: [Self; 2] = [Self::CircleFull, Self::GoalReached];
 }
 
 /// What a valid hit on the outer circle adds.
@@ -137,20 +144,19 @@ impl SpawnRule {
     ];
 }
 
-/// How the blades move.
+/// What happens to a ball that is caught between two arms. The rules stay the same: it always
+/// turns into three balls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BladeMotion {
-    /// The blades turn around the center.
-    Spin,
-    /// Two blades starting at the center close and open.
-    Scissors,
-    /// Two upright blades move from the left and right to the middle and back.
-    Press,
+pub enum SqueezeEffect {
+    /// The ball is pressed flat, and grows out of the opening arms together with the new ones.
+    Squash,
+    /// The ball swells like a balloon and bursts into three.
+    Swell,
 }
 
-impl BladeMotion {
-    pub const ALL: [Self; 3] = [Self::Spin, Self::Scissors, Self::Press];
+impl SqueezeEffect {
+    pub const ALL: [Self; 2] = [Self::Squash, Self::Swell];
 }
 
 /// Style in which every game is drawn.
@@ -201,8 +207,14 @@ impl Default for TextConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct SoundConfig {
     pub timbre: Timbre,
-    /// 0 is silent, 1 is the full level of the mix.
+    /// Level of everything together: 0 is silent, 1 is the full level of the mix.
     pub volume: f32,
+    /// Share of `volume` for hits on the circle, the arms and other balls.
+    pub hit_volume: f32,
+    /// Share of `volume` for the round numbers on the way to the goal.
+    pub milestone_volume: f32,
+    /// Share of `volume` for the finale.
+    pub finale_volume: f32,
 }
 
 impl Default for SoundConfig {
@@ -210,6 +222,9 @@ impl Default for SoundConfig {
         Self {
             timbre: Timbre::NeonPluck,
             volume: 1.0,
+            hit_volume: 1.0,
+            milestone_volume: 1.0,
+            finale_volume: 1.0,
         }
     }
 }

@@ -96,6 +96,7 @@ fn broken_numbers_do_no_harm() {
         player.set_sound(&SoundConfig {
             timbre: Timbre::Marimba,
             volume: bad,
+            ..SoundConfig::default()
         });
         loudest(&seconds(&mut player, 1));
     }
@@ -147,6 +148,7 @@ fn a_volume_change_has_no_step() {
     player.set_sound(&SoundConfig {
         timbre: Timbre::Kalimba,
         volume: 0.0,
+        ..SoundConfig::default()
     });
     let after = seconds(&mut player, 1);
     assert!(largest_step(&after) <= largest_step(&before));

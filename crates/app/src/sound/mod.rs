@@ -547,6 +547,27 @@ mod tests {
     }
 
     #[test]
+    fn hits_can_be_turned_down_while_they_play() {
+        let mut stage = Stage::new();
+        stage.run(2.0);
+        // The other levels leave hits alone.
+        stage.config.milestone_volume = 0.0;
+        stage.config.finale_volume = 0.0;
+        let changed = stage.now;
+        stage.run(1.5);
+        assert!(stage.loudest_since(changed + 0.4) > 0.1);
+        stage.config.hit_volume = 0.0;
+        let muted = stage.now;
+        stage.run(2.0);
+        assert!(stage.loudest_since(muted + 1.0) < 1e-3);
+        stage.config.hit_volume = 1.0;
+        let loud = stage.now;
+        stage.run(1.5);
+        assert!(stage.loudest_since(loud + 0.4) > 0.1);
+        assert!(stage.sound.has_begun);
+    }
+
+    #[test]
     fn the_ending_fades_after_the_last_picture() {
         let mut stage = Stage::new();
         stage.run(1.0);

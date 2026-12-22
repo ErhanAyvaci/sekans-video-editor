@@ -12,7 +12,10 @@ use std::{
 use sekans_config::{APP_VERSION, ProjectConfig};
 
 use super::file_name;
-use crate::settings::store::{explain, write_whole};
+use crate::settings::{
+    old,
+    store::{explain, write_whole},
+};
 
 /// Templates that come with the application: name and JSON. T1.10 fills this from `presets/`:
 /// `("Klasik 6 Kol", include_str!("../../../../presets/klasik-6-kol.json"))`.
@@ -28,6 +31,8 @@ pub struct Template {
     pub file: Option<OsString>,
     /// The settings, or why they cannot be used, in Turkish.
     pub content: Result<ProjectConfig, String>,
+    /// What had to change in the settings of an older version, in Turkish.
+    pub change: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -174,10 +179,12 @@ fn answer(folder: &Path, request: Request) -> Answer {
 }
 
 fn built_in(name: &str, json: &str) -> Template {
+    let (content, change) = split(parse(json.as_bytes()));
     Template {
         name: name.to_owned(),
         file: None,
-        content: parse(json.as_bytes()),
+        content,
+        change,
     }
 }
 
@@ -198,10 +205,12 @@ fn list(folder: &Path) -> io::Result<Vec<Template>> {
         let content = read(&folder.join(&file))
             .map_err(|error| format!("Dosya okunamadı: {}.", explain(&error)))
             .and_then(|bytes| parse(&bytes));
+        let (content, change) = split(content);
         templates.push(Template {
             name,
             file: Some(file),
             content,
+            change,
         });
     }
     templates.sort_by_cached_key(|template| (template.name.to_lowercase(), template.file.clone()));
@@ -217,7 +226,17 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn parse(bytes: &[u8]) -> Result<ProjectConfig, String> {
+/// Settings and what had to change in them.
+type Parsed = Result<(ProjectConfig, Option<String>), String>;
+
+fn split(parsed: Parsed) -> (Result<ProjectConfig, String>, Option<String>) {
+    match parsed {
+        Ok((config, change)) => (Ok(config), change),
+        Err(reason) => (Err(reason), None),
+    }
+}
+
+fn parse(bytes: &[u8]) -> Parsed {
     if bytes.len() as u64 > MAX_BYTES {
         return Err("Dosya bir şablon olamayacak kadar büyük.".to_owned());
     }
@@ -225,9 +244,10 @@ fn parse(bytes: &[u8]) -> Result<ProjectConfig, String> {
     // Notepad may put a byte order mark in front.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut config = ProjectConfig::from_json(text).map_err(|error| error.to_string())?;
+    let change = old::changes(text, &config);
     // It is for the next video, whatever version stored it.
     APP_VERSION.clone_into(&mut config.app_version);
-    Ok(config)
+    Ok((config, change))
 }
 
 fn save(folder: &Path, name: &str, config: &ProjectConfig, overwrite: bool) -> io::Result<()> {
@@ -254,7 +274,7 @@ fn save(folder: &Path, name: &str, config: &ProjectConfig, overwrite: bool) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{ball_mut, store::tests::TestFolder};
+    use crate::settings::{ball_mut, old::tests::old_press, store::tests::TestFolder};
 
     fn config(seed: u64) -> ProjectConfig {
         let mut config = ProjectConfig {
@@ -392,6 +412,13 @@ mod tests {
         let templates = listed(&folder.0);
         assert_eq!(templates[0].name, "Elle");
         assert_eq!(templates[0].content, Ok(config(3)));
+        assert_eq!(templates[0].change, None);
+
+        fs::write(folder.0.join("Elle.JSON"), old_press(600.0)).unwrap();
+        let templates = listed(&folder.0);
+        assert!(templates[0].content.is_ok());
+        let change = templates[0].change.as_ref().unwrap();
+        assert!(change.contains("Kol uzunluğu"), "{change}");
     }
 
     #[test]

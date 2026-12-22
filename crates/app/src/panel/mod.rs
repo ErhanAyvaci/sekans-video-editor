@@ -1,16 +1,17 @@
 //! The list of settings on the left.
 
-mod unit;
+pub mod unit;
 mod words;
 
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, DragValue, RichText, Slider, SliderClamping, TextEdit, TextStyle,
-    collapsing_header::CollapsingState, scroll_area::ScrollBarVisibility,
+    self, ComboBox, DragValue, RichText, Slider, SliderClamping, TextEdit, TextStyle,
+    collapsing_header::CollapsingState, scroll_area::ScrollBarVisibility, text::LayoutJob,
 };
 use sekans_config::{
-    BallMultiplierConfig, BladeMotion, COUNT_PLACEHOLDER, Field, ProjectConfig, fill_count, limits,
+    BallMultiplierConfig, COUNT_PLACEHOLDER, Field, ProjectConfig, fill_count, limits,
+    styles::{self, Kind, Style},
 };
 
 use crate::{
@@ -20,12 +21,18 @@ use crate::{
 use unit::Unit;
 use words::Choice;
 
-/// Column of the names to the left of sliders. A name that needs more gets a line of its own.
+/// Column of the names to the left of sliders and menus.
 const NAME_WIDTH: f32 = 128.0;
-/// Shorter sliders are too coarse; then the name moves above as well.
+/// Shorter sliders are too coarse; then the names move above.
 const SHORTEST_SLIDER: f32 = 80.0;
 /// Width of the box with the number next to a slider.
 const NUMBER_WIDTH: f32 = 96.0;
+/// Extra space around whatever is taller than a line with a slider.
+const ROW_GAP: f32 = 8.0;
+/// More options than this open as a menu, so that the list of settings stays short.
+const MOST_IN_VIEW: usize = 4;
+/// Height of such a menu before it scrolls.
+const MENU_HEIGHT: f32 = 380.0;
 /// Width and height of the triangle in a title.
 const TRIANGLE: f32 = 10.0;
 /// Space between the frame of a title and what is in it. The frame reaches into the margin of the
@@ -34,8 +41,8 @@ pub const TITLE_PADDING: f32 = 8.0;
 
 struct Group {
     name: &'static str,
-    /// Shown above the settings.
-    intro: Option<&'static str>,
+    /// A hint and the setting above which it is shown.
+    intro: Option<(Field, &'static str)>,
     /// In the order of the panel.
     fields: &'static [Field],
 }
@@ -63,19 +70,16 @@ const GROUPS: [Group; 7] = [
     },
     Group {
         name: "Çoğalma kuralı",
-        intro: Some("Top çembere çarpınca:"),
+        intro: Some((Field::SpawnRule, "Top çembere çarpınca:")),
         fields: &[Field::SpawnRule, Field::MinImpactSpeed, Field::BallCooldown],
     },
     Group {
         name: "Kollar",
         intro: None,
         fields: &[
-            Field::BladeMotion,
-            Field::BladeCount,
-            Field::BladeSpeed,
-            Field::SqueezeDuration,
-            Field::BladeLength,
-            Field::BladeThickness,
+            // Followed by the settings of the chosen style.
+            Field::ArmStyle,
+            Field::SqueezeEffect,
         ],
     },
     Group {
@@ -85,31 +89,66 @@ const GROUPS: [Group; 7] = [
     },
     Group {
         name: "Yazılar",
-        intro: Some("Başlıklarda {sayı} yazan yere hedef kendiliğinden gelir."),
+        intro: Some((
+            Field::Title,
+            "Başlıklarda {sayı} yazan yere hedef kendiliğinden gelir.",
+        )),
         fields: &[Field::Title, Field::Subtitle, Field::CounterLabel],
     },
     Group {
         name: "Ses",
         intro: None,
-        fields: &[Field::Timbre, Field::Volume],
+        fields: &[
+            Field::Timbre,
+            Field::Volume,
+            Field::HitVolume,
+            Field::MilestoneVolume,
+            Field::FinaleVolume,
+        ],
     },
     Group {
         name: "Final ve süre",
-        intro: Some("Final yazılarında {sayı} yazan yere ulaşılan top sayısı gelir."),
-        fields: &[Field::TimeLimit, Field::GoalReached, Field::TimeUp],
+        intro: Some((
+            Field::GoalReached,
+            "Final yazılarında {sayı} yazan yere ulaşılan top sayısı gelir.",
+        )),
+        fields: &[
+            Field::BurstCondition,
+            Field::TimeLimit,
+            Field::GoalReached,
+            Field::TimeUp,
+        ],
     },
 ];
+
+impl Group {
+    fn fields(&self, ball: &BallMultiplierConfig) -> Vec<Field> {
+        let mut fields = self.fields.to_vec();
+        if let Some(place) = fields.iter().position(|f| *f == Field::ArmStyle) {
+            let settings = ball.arms.style().settings.iter().map(Field::ArmSetting);
+            fields.splice(place + 1..place + 1, settings);
+        }
+        fields
+    }
+}
 
 /// What the panel has to remember between frames.
 pub struct Panel {
     /// The lucky number while it is being typed; it may be empty for a moment.
     seed_text: String,
+    /// The styles of the arms on offer.
+    styles: &'static [&'static Style],
 }
 
 impl Panel {
     pub fn new() -> Self {
+        Self::with_styles(styles::ALL)
+    }
+
+    fn with_styles(styles: &'static [&'static Style]) -> Self {
         Self {
             seed_text: String::new(),
+            styles,
         }
     }
 
@@ -117,6 +156,7 @@ impl Panel {
         let mut editor = Editor {
             config: session.config().clone(),
             session,
+            styles: self.styles,
             edited: None,
             picked: None,
         };
@@ -287,49 +327,46 @@ fn name(ui: &mut egui::Ui, field: Field) -> egui::Response {
         .on_hover_text(words::help(field))
 }
 
-/// The name to the left of a control, as wide as all the others.
+/// The name to the left of a control, as wide as all the others. A long one takes two lines.
 fn name_column(ui: &mut egui::Ui, field: Field) -> egui::Response {
-    let label = name(ui, field);
+    let font = TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let text = words::label(field).to_owned();
+    let text = ui.painter().layout(text, font, color, NAME_WIDTH);
+    let label = if text.rows.len() > 1 {
+        ui.label(text).on_hover_text(words::help(field))
+    } else {
+        name(ui, field)
+    };
     ui.add_space(NAME_WIDTH - label.rect.width());
     label
 }
 
 /// Whether name, slider and number fit into one line.
-fn fits_one_line(ui: &egui::Ui, field: Field) -> bool {
-    let font = TextStyle::Body.resolve(ui.style());
-    let name =
-        ui.painter()
-            .layout_no_wrap(words::label(field).to_owned(), font, egui::Color32::WHITE);
+fn fits_one_line(ui: &egui::Ui) -> bool {
     let gaps = 2.0 * ui.spacing().item_spacing.x;
-    name.size().x <= NAME_WIDTH
-        && NAME_WIDTH + SHORTEST_SLIDER + NUMBER_WIDTH + gaps <= ui.available_width()
+    NAME_WIDTH + SHORTEST_SLIDER + NUMBER_WIDTH + gaps <= ui.available_width()
 }
 
 /// Whether the current choices make use of the setting.
 fn matters(field: Field, ball: &BallMultiplierConfig) -> bool {
-    let spins = ball.blade_motion == BladeMotion::Spin;
     match field {
-        Field::BladeCount => spins,
-        Field::BladeSpeed => spins && ball.blade_count > 0,
-        Field::SqueezeDuration => !spins,
-        Field::BladeLength | Field::BladeThickness => !spins || ball.blade_count > 0,
+        Field::SqueezeEffect => ball.arms.style().squeezes,
+        Field::ArmSetting(setting) => ball.arms.uses(setting, ball.ball_radius),
         _ => true,
     }
 }
 
 fn count_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<u32> {
-    // An unusable size is a problem of its own and must not close the other sliders.
-    let radius = if limits::BALL_RADIUS.contains(&ball.ball_radius) {
-        ball.ball_radius
-    } else {
-        *limits::BALL_RADIUS.start()
-    };
-    let most = fit::most_balls(radius);
+    let most = fit::most_balls(ball);
     match field {
         Field::InitialBalls => limits::INITIAL_BALLS,
         Field::Goal => *limits::GOAL.start()..=most.min(*limits::GOAL.end()),
         Field::MaxBalls => *limits::MAX_BALLS.start()..=most,
-        Field::BladeCount => limits::BLADE_COUNT,
+        Field::ArmSetting(setting) => match &setting.kind {
+            Kind::Count(range) => range.clone(),
+            _ => unreachable!("{field:?} is not a count"),
+        },
         _ => unreachable!("{field:?} is not a count"),
     }
 }
@@ -342,16 +379,14 @@ fn number_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<f32
         Field::MaxSpeed => limits::MAX_SPEED,
         Field::MinImpactSpeed => limits::MIN_IMPACT_SPEED,
         Field::BallCooldown => limits::BALL_COOLDOWN,
-        Field::BladeSpeed => limits::BLADE_SPEED,
-        Field::BladeLength => {
-            let longest = limits::longest_blade(ball.blade_motion, ball.ball_radius);
-            let (start, end) = limits::BLADE_LENGTH.into_inner();
-            start..=longest.clamp(start, end)
-        }
-        Field::BladeThickness => limits::BLADE_THICKNESS,
-        Field::SqueezeDuration => limits::SQUEEZE_DURATION,
+        Field::ArmSetting(setting) => ball
+            .arms
+            .number_range(setting, ball.ball_radius)
+            .expect("only for numbers"),
         Field::TimeLimit => limits::TIME_LIMIT,
-        Field::Volume => limits::VOLUME,
+        Field::Volume | Field::HitVolume | Field::MilestoneVolume | Field::FinaleVolume => {
+            limits::VOLUME
+        }
         _ => unreachable!("{field:?} is not a number"),
     }
 }
@@ -359,6 +394,7 @@ fn number_range(field: Field, ball: &BallMultiplierConfig) -> RangeInclusive<f32
 /// One pass over the panel.
 struct Editor<'a> {
     session: &'a Session,
+    styles: &'static [&'static Style],
     /// Copy that the widgets change.
     config: ProjectConfig,
     edited: Option<Field>,
@@ -375,8 +411,8 @@ impl Editor<'_> {
     }
 
     fn group(&mut self, ui: &mut egui::Ui, group: &Group, open: bool) {
-        let problems = group
-            .fields
+        let fields = group.fields(ball(self.session.config()));
+        let problems = fields
             .iter()
             .filter(|field| self.has_error(**field))
             .count();
@@ -393,13 +429,23 @@ impl Editor<'_> {
             state.toggle(ui);
         }
         state.show_body_unindented(ui, |ui| {
-            if let Some(intro) = group.intro {
-                ui.label(RichText::new(intro).weak().small());
-            }
-            for &field in group.fields {
+            let mut is_tight = false;
+            for field in fields {
                 // A problem is never hidden.
                 if matters(field, ball(self.session.config())) || self.has_error(field) {
-                    self.row(ui, field, !group.names(field));
+                    let is_slider = matches!(
+                        slot(&mut self.config, field),
+                        Some(Slot::Count(_) | Slot::Number(_))
+                    );
+                    if is_tight && !is_slider {
+                        ui.add_space(ROW_GAP);
+                    }
+                    if let Some((first, intro)) = group.intro
+                        && first == field
+                    {
+                        ui.label(RichText::new(intro).weak().small());
+                    }
+                    is_tight = self.row(ui, field, !group.names(field));
                 }
             }
             // Keeps the next title away from what belongs to this one.
@@ -407,21 +453,16 @@ impl Editor<'_> {
         });
     }
 
-    fn row(&mut self, ui: &mut egui::Ui, field: Field, has_name: bool) {
+    /// Whether the next slider may follow closely.
+    fn row(&mut self, ui: &mut egui::Ui, field: Field, has_name: bool) -> bool {
         let limits = ball(&self.config).clone();
         let goal = limits.goal;
         let Some(slot) = slot(&mut self.config, field) else {
-            return;
+            return false;
         };
         let top = ui.cursor().top();
         let is_slider = matches!(slot, Slot::Count(_) | Slot::Number(_));
-        let is_choice = matches!(
-            slot,
-            Slot::SpawnRule(_) | Slot::BladeMotion(_) | Slot::Look(_) | Slot::Timbre(_)
-        );
-        if is_choice && has_name {
-            name(ui, field);
-        }
+        let is_choice = !is_slider && !matches!(slot, Slot::Text(_) | Slot::Seed(_));
         let changed = match slot {
             Slot::Count(value) => {
                 let range = count_range(field, &limits);
@@ -441,18 +482,60 @@ impl Editor<'_> {
                     .is_some()
             }
             Slot::Text(value) => text(ui, field, value, goal),
-            Slot::SpawnRule(value) => choice(ui, value),
-            Slot::BladeMotion(value) => choice(ui, value),
-            Slot::Look(value) => choice(ui, value),
-            Slot::Timbre(value) => choice(ui, value),
+            Slot::ArmStyle(arms) => {
+                let mut style = arms.style();
+                let options = self
+                    .styles
+                    .iter()
+                    .map(|s| Item::new(*s, s.name, s.description));
+                // This list grows, so it is a menu from the start.
+                let changed = menu(
+                    ui,
+                    field,
+                    has_name,
+                    &mut style,
+                    &options.collect::<Vec<_>>(),
+                );
+                if changed {
+                    arms.change_style(style, limits.ball_radius);
+                }
+                changed
+            }
+            Slot::Option(value, choices) => {
+                let options = choices
+                    .iter()
+                    .map(|c| Item::new(c.id, c.name, c.description));
+                choice_of(ui, field, has_name, value, &options.collect::<Vec<_>>())
+            }
+            Slot::SpawnRule(value) => choice(ui, field, has_name, value),
+            Slot::SqueezeEffect(value) => choice(ui, field, has_name, value),
+            Slot::BurstCondition(value) => choice(ui, field, has_name, value),
+            Slot::Look(value) => choice(ui, field, has_name, value),
+            Slot::Timbre(value) => choice(ui, field, has_name, value),
             Slot::Seed(_) => false,
         };
         if changed {
-            self.edited = Some(field);
+            let ball = ball_mut(&mut self.config);
+            match field {
+                Field::BallRadius => fit::resize(ball, ball.ball_radius),
+                Field::ArmSetting(setting) => ball.arms.renew(setting.id, ball.ball_radius),
+                _ => {}
+            }
+            if is_choice {
+                // Every click is a step of its own on the way back.
+                self.picked = Some(self.config.clone());
+            } else {
+                self.edited = Some(field);
+            }
         }
 
-        if field == Field::BallRadius {
-            capacity(ui, ball(self.session.config()));
+        if let Some(note) = note(field, ball(self.session.config())) {
+            let text = RichText::new(note.text).small();
+            ui.label(if note.is_warning {
+                text.color(ui.visuals().warn_fg_color)
+            } else {
+                text.weak()
+            });
         }
         for error in self.session.errors() {
             if error.field == field {
@@ -466,9 +549,11 @@ impl Editor<'_> {
         self.fixes(ui, field);
         // Lines of sliders stay close together; anything taller needs to be told apart.
         let one_line = theme::CONTROL_HEIGHT + 2.0 * ui.spacing().item_spacing.y;
-        if !is_slider || ui.cursor().top() - top > one_line {
-            ui.add_space(8.0);
+        let is_tight = is_slider && ui.cursor().top() - top <= one_line;
+        if !is_tight {
+            ui.add_space(ROW_GAP);
         }
+        is_tight
     }
 
     fn fixes(&mut self, ui: &mut egui::Ui, field: Field) {
@@ -497,17 +582,26 @@ impl Editor<'_> {
     }
 }
 
-fn capacity(ui: &mut egui::Ui, ball: &BallMultiplierConfig) {
-    if !limits::BALL_RADIUS.contains(&ball.ball_radius) {
-        return;
+/// What the current settings mean, below one of them.
+struct Note {
+    text: String,
+    is_warning: bool,
+}
+
+fn note(field: Field, ball: &BallMultiplierConfig) -> Option<Note> {
+    match field {
+        Field::BallRadius if limits::BALL_RADIUS.contains(&ball.ball_radius) => Some(Note {
+            text: format!("Bu boyutta en fazla {} top sığar.", fit::most_balls(ball)),
+            is_warning: fit::is_too_full(ball),
+        }),
+        _ => None,
     }
-    let most = fit::most_balls(ball.ball_radius);
-    let text = RichText::new(format!("Bu boyutta en fazla {most} top sığar.")).small();
-    ui.label(if fit::is_too_full(ball) {
-        text.color(ui.visuals().warn_fg_color)
-    } else {
-        text.weak()
-    });
+}
+
+/// Whether small values need as much of the slider as large ones: from 10 to 100 it is as far as
+/// from 1000 to 10,000.
+fn is_logarithmic(field: Field) -> bool {
+    matches!(field, Field::Goal | Field::MaxBalls)
 }
 
 /// A slider with a box to type in. Returns the new stored value when the user changed it.
@@ -519,7 +613,7 @@ fn number(ui: &mut egui::Ui, field: Field, stored: f64, range: RangeInclusive<f6
     // A value that no longer fits stays until the user changes it.
     let reach = start.min(old)..=end.max(old);
 
-    let one_line = fits_one_line(ui, field);
+    let one_line = fits_one_line(ui);
     let label_above = (!one_line).then(|| name(ui, field));
     ui.horizontal(|ui| {
         let label = label_above.unwrap_or_else(|| name_column(ui, field));
@@ -533,12 +627,17 @@ fn number(ui: &mut egui::Ui, field: Field, stored: f64, range: RangeInclusive<f6
                     Slider::new(&mut shown, reach.clone())
                         .show_value(false)
                         .clamping(SliderClamping::Edits)
+                        .logarithmic(is_logarithmic(field))
                         .max_decimals(unit.decimals())
                         .trailing_fill(true),
                 )
             })
             .inner;
-        let speed = (reach.end() - reach.start()) / f64::from(rail);
+        let speed = if is_logarithmic(field) {
+            old / f64::from(rail)
+        } else {
+            (reach.end() - reach.start()) / f64::from(rail)
+        };
         let number = ui.add(
             DragValue::new(&mut shown)
                 .min_size(egui::vec2(NUMBER_WIDTH, theme::CONTROL_HEIGHT))
@@ -564,26 +663,128 @@ fn number(ui: &mut egui::Ui, field: Field, stored: f64, range: RangeInclusive<f6
     Some(unit.store(shown).clamp(*range.start(), *range.end()))
 }
 
-fn choice<T: Choice>(ui: &mut egui::Ui, value: &mut T) -> bool {
+/// An option with its name and a sentence about it.
+struct Item<T> {
+    value: T,
+    name: &'static str,
+    description: String,
+}
+
+impl<T> Item<T> {
+    fn new(value: T, name: &'static str, description: impl Into<String>) -> Self {
+        Self {
+            value,
+            name,
+            description: description.into(),
+        }
+    }
+}
+
+fn choice<T: Choice>(ui: &mut egui::Ui, field: Field, has_name: bool, value: &mut T) -> bool {
+    let options = T::ALL.iter().map(|o| Item::new(*o, o.name(), o.describe()));
+    choice_of(ui, field, has_name, value, &options.collect::<Vec<_>>())
+}
+
+/// All options below each other, or a menu when there are many.
+fn choice_of<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    field: Field,
+    has_name: bool,
+    value: &mut T,
+    options: &[Item<T>],
+) -> bool {
+    if options.len() > MOST_IN_VIEW {
+        return menu(ui, field, has_name, value, options);
+    }
+    if has_name {
+        name(ui, field);
+    }
     let mut changed = false;
-    for &option in T::ALL {
+    for option in options {
         ui.scope(|ui| {
             // Name and description belong together.
             ui.spacing_mut().item_spacing.y = 0.0;
             let radio = ui.scope(|ui| {
-                theme::mark_choice(ui, *value == option);
-                ui.radio_value(value, option, option.name())
+                theme::mark_choice(ui, *value == option.value);
+                ui.radio_value(value, option.value, option.name)
             });
             follow_focus(ui, &radio.inner);
             changed |= radio.inner.changed();
             let mut below_name = egui::Margin::ZERO;
             below_name.left = (ui.spacing().icon_width + ui.spacing().icon_spacing) as i8;
             egui::Frame::new().inner_margin(below_name).show(ui, |ui| {
-                ui.label(RichText::new(option.describe()).weak().small());
+                ui.label(RichText::new(&option.description).weak().small());
             });
         });
     }
     changed
+}
+
+/// A button that shows the chosen option and opens a menu with all of them.
+fn menu<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    field: Field,
+    has_name: bool,
+    value: &mut T,
+    options: &[Item<T>],
+) -> bool {
+    let mut changed = false;
+    let chosen = options.iter().find(|option| option.value == *value);
+    let is_beside = has_name && fits_one_line(ui);
+    let above = (has_name && !is_beside).then(|| name(ui, field));
+    ui.horizontal(|ui| {
+        let label = above.or_else(|| is_beside.then(|| name_column(ui, field)));
+        let button = ComboBox::from_id_salt(&*field.path())
+            .selected_text(chosen.map_or("", |option| option.name))
+            .width(ui.available_width())
+            .height(MENU_HEIGHT.min(0.7 * ui.ctx().content_rect().height()))
+            .truncate()
+            .show_ui(ui, |ui| {
+                for option in options {
+                    let is_chosen = *value == option.value;
+                    if menu_item(ui, is_chosen, option.name, &option.description).clicked() {
+                        changed |= !is_chosen;
+                        *value = option.value;
+                    }
+                }
+            });
+        let mut button = button.response.on_hover_text(words::help(field));
+        if let Some(label) = label {
+            button = button.labelled_by(label.id);
+        }
+        follow_focus(ui, &button);
+    });
+    if let Some(option) = options.iter().find(|option| option.value == *value) {
+        ui.label(RichText::new(&option.description).weak().small());
+    }
+    changed
+}
+
+fn menu_item(ui: &mut egui::Ui, is_chosen: bool, name: &str, description: &str) -> egui::Response {
+    let mut text = LayoutJob::default();
+    // The colors come from the button, the weaker one from the theme.
+    for (part, style, color) in [
+        (name, TextStyle::Body, egui::Color32::PLACEHOLDER),
+        ("\n", TextStyle::Small, egui::Color32::PLACEHOLDER),
+        (
+            description,
+            TextStyle::Small,
+            ui.visuals().weak_text_color(),
+        ),
+    ] {
+        let format = egui::TextFormat::simple(style.resolve(ui.style()), color);
+        text.append(part, 0.0, format);
+    }
+    let width = ui.available_width();
+    let button = egui::Button::selectable(is_chosen, text)
+        .wrap()
+        .min_size(egui::vec2(width, 0.0));
+    let item = ui.add(button);
+    item.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), is_chosen, name)
+    });
+    follow_focus(ui, &item);
+    item
 }
 
 fn text(ui: &mut egui::Ui, field: Field, value: &mut String, goal: u32) -> bool {
@@ -606,7 +807,7 @@ fn text(ui: &mut egui::Ui, field: Field, value: &mut String, goal: u32) -> bool 
     let response = ui
         .add(
             TextEdit::singleline(value)
-                .id_salt(field.path())
+                .id_salt(&*field.path())
                 .char_limit(most)
                 .desired_width(f32::INFINITY),
         )
@@ -649,6 +850,7 @@ mod tests {
 
     use super::*;
     use crate::screen::Screen;
+    use crate::settings::trial_style::TRIAL;
     use crate::theme::tests::{READABLE, VISIBLE, contrast};
 
     struct Editing {
@@ -677,8 +879,34 @@ mod tests {
 
     fn open_all(screen: &mut Screen<Editing>) {
         for group in &GROUPS[1..] {
-            screen.click(group.name);
+            let problem = format!("{} (düzeltilmeli)", group.name);
+            let name = if screen.shows(&problem) {
+                &problem
+            } else {
+                group.name
+            };
+            screen.click(name);
         }
+        screen.frame(vec![]);
+    }
+
+    /// Turns to another style as the user does it.
+    fn set_style(config: &mut ProjectConfig, style: &'static Style) {
+        let ball = ball_mut(config);
+        ball.arms.change_style(style, ball.ball_radius);
+    }
+
+    fn setting(style: &'static Style, id: &str) -> Field {
+        let mut settings = style.settings.iter();
+        Field::ArmSetting(settings.find(|setting| setting.id == id).unwrap())
+    }
+
+    /// Chooses an option in the menu that shows `now`.
+    fn pick(screen: &mut Screen<Editing>, now: &str, next: &str) {
+        screen.click(now);
+        screen.frame(vec![]);
+        screen.click(next);
+        screen.frame(vec![]);
     }
 
     #[test]
@@ -690,6 +918,7 @@ mod tests {
             Field::SchemaVersion,
             Field::AppVersion,
             Field::BallMultiplier,
+            Field::Arms,
             Field::Texts,
             Field::Sound,
         ];
@@ -711,37 +940,43 @@ mod tests {
 
     #[test]
     fn all_settings_of_the_chosen_motion_are_on_the_screen() {
-        for motion in BladeMotion::ALL {
-            let mut screen = screen(|config| ball_mut(config).blade_motion = motion);
+        for style in styles::ALL {
+            let mut screen = screen(|config| set_style(config, style));
             open_all(&mut screen);
             assert!(screen.shows("Mod: Top Katlama"));
             assert!(screen.shows("Şans numarası"));
-            for field in GROUPS.iter().flat_map(|group| group.fields) {
-                let expected = match field {
-                    Field::BladeCount | Field::BladeSpeed => motion == BladeMotion::Spin,
-                    Field::SqueezeDuration => motion != BladeMotion::Spin,
-                    _ => true,
-                };
-                assert_eq!(screen.shows(words::label(*field)), expected, "{field:?}");
+            let ball = ball(screen.state.session.config()).clone();
+            for field in GROUPS.iter().flat_map(|group| group.fields(&ball)) {
+                let expected = field != Field::SqueezeEffect || style.squeezes;
+                assert_eq!(screen.shows(words::label(field)), expected, "{field:?}");
             }
-            for option in ["Toplam x2", "Makas", "Normal", "Cam/Çan"] {
+            for option in ["Toplam x2", "Normal", "Cam/Çan", "Çember dolunca"] {
                 assert!(screen.shows(option), "{option}");
+            }
+            // The menu is closed, but what was chosen is explained.
+            for &other in styles::ALL {
+                assert_eq!(screen.shows(other.name), other == *style);
+                assert_eq!(screen.shows(other.description), other == *style);
             }
         }
     }
 
     /// The names of all settings with a slider, and all sliders, from top to bottom.
     fn names_and_sliders(screen: &Screen<Editing>) -> Vec<(Rect, Rect)> {
-        let mut config = ProjectConfig::default();
-        let mut fields: Vec<_> = GROUPS.iter().flat_map(|group| group.fields).collect();
+        let mut config = screen.state.session.config().clone();
+        let ball = ball(&config).clone();
+        let mut fields: Vec<_> = GROUPS
+            .iter()
+            .flat_map(|group| group.fields(&ball))
+            .collect();
         fields.retain(|field| {
-            let slot = slot(&mut config, **field);
+            let slot = slot(&mut config, *field);
             let has_slider = matches!(slot, Some(Slot::Count(_) | Slot::Number(_)));
-            has_slider && screen.shows(words::label(**field))
+            has_slider && screen.shows(words::label(*field))
         });
         let names = fields
             .iter()
-            .map(|field| screen.bounds(words::label(**field)));
+            .map(|field| screen.bounds(words::label(*field)));
         let sliders = screen.all_bounds(Role::Slider);
         assert_eq!(names.len(), sliders.len());
         names.zip(sliders).collect()
@@ -749,8 +984,8 @@ mod tests {
 
     #[test]
     fn names_stand_beside_their_sliders() {
-        for motion in [BladeMotion::Spin, BladeMotion::Press] {
-            let mut screen = screen(|config| ball_mut(config).blade_motion = motion);
+        for style in styles::ALL.iter().chain(&[&TRIAL]) {
+            let mut screen = screen(|config| set_style(config, style));
             open_all(&mut screen);
             let rows = names_and_sliders(&screen);
             for (name, slider) in &rows {
@@ -829,7 +1064,7 @@ mod tests {
         let mut screen = Screen::with_width(
             400.0,
             // One of the titles also says that something is wrong.
-            editing(|config| ball_mut(config).ball_radius = 18.0),
+            editing(|config| fit::resize(ball_mut(config), 18.0)),
             |state, ui| {
                 egui::Frame::new()
                     .inner_margin(theme::GAP)
@@ -932,7 +1167,7 @@ mod tests {
         let mut screen = small_list();
         let mut seen = 0;
         let mut was_last = false;
-        for _ in 0..70 {
+        for _ in 0..90 {
             screen.press(Key::Tab);
             screen.frame(vec![]);
             screen.frame(vec![]);
@@ -975,37 +1210,32 @@ mod tests {
 
     #[test]
     fn the_longest_numbers_fit_into_their_boxes() {
-        for at_end in [false, true] {
-            for motion in [BladeMotion::Spin, BladeMotion::Press] {
+        for style in styles::ALL {
+            for at_end in [false, true] {
                 let mut screen = screen(|config| {
-                    ball_mut(config).blade_motion = motion;
+                    set_style(config, style);
                     let limits = ball(config).clone();
-                    for field in GROUPS.iter().flat_map(|group| group.fields) {
-                        if let Some(Slot::Number(value)) = slot(config, *field) {
-                            let range = number_range(*field, &limits);
-                            // Not round, so that all decimals are shown.
-                            *value = if at_end {
-                                *range.end() * 0.9987
-                            } else {
-                                *range.start() + (range.end() - range.start()) * 0.0123
-                            };
+                    for field in config.fields() {
+                        match slot(config, field) {
+                            Some(Slot::Number(value)) => {
+                                let range = number_range(field, &limits);
+                                // Not round, so that all decimals are shown.
+                                *value = if at_end {
+                                    *range.end() * 0.9987
+                                } else {
+                                    *range.start() + (range.end() - range.start()) * 0.0123
+                                };
+                            }
+                            Some(Slot::Count(value)) if at_end && field == Field::MaxBalls => {
+                                *value = *limits::MAX_BALLS.end();
+                            }
+                            _ => {}
                         }
                     }
                 });
-                for group in &GROUPS {
-                    if !screen.shows(words::label(group.fields[0])) || group.names(group.fields[0])
-                    {
-                        let problem = format!("{} (düzeltilmeli)", group.name);
-                        let name = if screen.shows(&problem) {
-                            &problem
-                        } else {
-                            group.name
-                        };
-                        screen.click(name);
-                    }
-                }
+                open_all(&mut screen);
                 let numbers = screen.all_bounds(Role::SpinButton);
-                assert!(numbers.len() > 8, "{numbers:?}");
+                assert!(numbers.len() > 12, "{numbers:?}");
                 for number in numbers {
                     assert_eq!(number.width(), NUMBER_WIDTH);
                     assert!(number.right() <= 360.0);
@@ -1015,43 +1245,152 @@ mod tests {
     }
 
     #[test]
-    fn choosing_another_motion_swaps_the_settings() {
+    fn choosing_another_style_swaps_the_settings() {
         let mut screen = screen(|_| {});
         open_all(&mut screen);
         assert!(screen.shows("Kol sayısı") && !screen.shows("Sıkıştırma süresi"));
-        screen.click("Makas");
-        assert_eq!(
-            ball(screen.state.session.config()).blade_motion,
-            BladeMotion::Scissors
-        );
-        screen.frame(vec![]);
+        assert!(!screen.shows("Sıkışma etkisi"));
+        let arms = |screen: &Screen<Editing>| ball(screen.state.session.config()).arms.clone();
+        let mut steps = vec![arms(&screen)];
+        for pair in styles::ALL.windows(2) {
+            pick(&mut screen, pair[0].name, pair[1].name);
+            let radius = ball(screen.state.session.config()).ball_radius;
+            let now = arms(&screen);
+            assert_eq!(now.style(), pair[1]);
+            // As long and thick as is good for this style.
+            for id in ["length", "thickness"] {
+                let start = sekans_config::ArmConfig::new(pair[1], radius);
+                assert_eq!(now.number(id), start.number(id), "{id}");
+            }
+            assert_eq!(screen.state.session.errors(), []);
+            assert_eq!(screen.shows("Sıkışma etkisi"), pair[1].squeezes);
+            steps.push(now);
+        }
         assert!(!screen.shows("Kol sayısı") && screen.shows("Sıkıştırma süresi"));
+        // Each choice is one step back.
+        while let Some(expected) = steps.pop() {
+            assert_eq!(arms(&screen), expected);
+            screen.state.session.undo();
+        }
+        assert!(!screen.state.session.can_undo());
+    }
+
+    #[test]
+    fn the_menu_explains_every_style_and_works_with_the_keyboard() {
+        let mut screen = screen(|_| {});
+        open_all(&mut screen);
+        let menu = screen.all_bounds(Role::ComboBox)[0];
+        while screen.focused() != Some(menu) {
+            screen.press(Key::Tab);
+        }
+        screen.press(Key::Enter);
+        screen.frame(vec![]);
+        for style in styles::ALL {
+            assert!(screen.shows(style.name));
+        }
+        let second = screen.bounds(styles::ALL[1].name);
+        assert!(second.height() > 35.0, "with its description: {second:?}");
+        while screen.focused() != Some(second) {
+            screen.press(Key::Tab);
+        }
+        screen.press(Key::Enter);
+        let ball = ball(screen.state.session.config());
+        assert_eq!(ball.arms.style(), styles::ALL[1]);
+    }
+
+    /// Nothing in the panel knows this style.
+    #[test]
+    fn a_style_that_is_added_later_needs_no_change_here() {
+        let styles = Box::leak(Box::new([styles::ALL[0], &TRIAL]));
+        let mut state = editing(|_| {});
+        state.panel = Panel::with_styles(styles);
+        let mut screen = Screen::new(state, draw);
+        open_all(&mut screen);
+        pick(&mut screen, styles::ALL[0].name, TRIAL.name);
+        let arms = |screen: &Screen<Editing>| ball(screen.state.session.config()).arms.clone();
+        assert_eq!(arms(&screen).style(), &TRIAL);
+        assert!(screen.shows(TRIAL.description) && screen.shows("Sıkışma etkisi"));
+        for setting in TRIAL.settings {
+            assert!(screen.shows(setting.name), "{setting:?}");
+        }
+        // Five options are a menu, and what follows them gets its new start value.
+        assert!(screen.shows("30 derece") && !screen.shows("Beşinci yol"));
+        pick(&mut screen, "Birinci yol", "Beşinci yol");
+        assert_eq!(arms(&screen).choice("way"), "e");
+        assert!(screen.shows("45 derece"));
+        screen.state.session.undo();
+        let before = arms(&screen);
+        assert_eq!((before.choice("way"), before.number("angle")), ("a", 30.0));
+
+        // Settings that change nothing are hidden, problems are explained and can be repaired.
+        let mut config = screen.state.session.config().clone();
+        ball_mut(&mut config).arms.set("teeth", 0);
+        fit::resize(ball_mut(&mut config), 9.0);
+        ball_mut(&mut config).arms.set("reach", 250.0);
+        screen.state.session.replace(config);
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert!(!screen.shows("Dişlerin ortaya göre eğimi"));
+        assert!(screen.shows("Kollar (düzeltilmeli)"));
+        screen.click("191 px yap");
+        assert_eq!(arms(&screen).number("reach"), 191.0);
+    }
+
+    #[test]
+    fn a_new_ball_size_renews_the_arms_in_one_step() {
+        for style in styles::ALL {
+            let mut screen = screen(|config| {
+                set_style(config, style);
+                let ball = ball_mut(config);
+                (ball.goal, ball.max_balls) = (50, 50);
+                ball.arms.set("length", 100.0);
+            });
+            let before = ball(screen.state.session.config()).clone();
+            let shown = Unit::Pixels.format(f64::from(before.ball_radius));
+            screen.click(&shown);
+            screen.frame(vec![Event::Text("20".to_owned())]);
+            screen.press(Key::Enter);
+            let after = ball(screen.state.session.config());
+            assert_eq!(after.ball_radius, 20.0);
+            let start = sekans_config::ArmConfig::new(style, 20.0);
+            assert_eq!(after.arms.number("length"), start.number("length"));
+            assert_eq!(screen.state.session.errors(), []);
+            screen.state.session.undo();
+            assert_eq!(ball(screen.state.session.config()), &before);
+        }
     }
 
     #[test]
     fn a_problem_is_shown_and_solved_with_one_click() {
-        let mut screen = screen(|config| ball_mut(config).ball_radius = 18.0);
-        assert!(screen.shows("Bu boyutta en fazla 271 top sığar."));
-        assert!(screen.shows("Toplar (düzeltilmeli)"));
-        let message = screen.state.session.errors()[0].message.clone();
-        assert!(screen.shows(&message));
-        // Looking at it changes nothing.
-        assert_eq!(ball(screen.state.session.config()).goal, 1000);
-        assert_eq!(screen.state.session.revision(), 0);
+        for style in styles::ALL {
+            let mut screen = screen(|config| {
+                set_style(config, style);
+                fit::resize(ball_mut(config), 18.0);
+            });
+            let before = ball(screen.state.session.config()).clone();
+            let most = before.ball_capacity();
+            assert!(screen.shows(&format!("Bu boyutta en fazla {most} top sığar.")));
+            assert!(screen.shows("Toplar (düzeltilmeli)"));
+            let message = screen.state.session.errors()[0].message.clone();
+            assert!(screen.shows(&message));
+            // Looking at it changes nothing.
+            assert_eq!(screen.state.session.revision(), 0);
 
-        screen.click("Top sayısını 271 yap");
-        assert_eq!(ball(screen.state.session.config()).goal, 271);
-        assert_eq!(screen.state.session.errors(), []);
-        screen.frame(vec![]);
-        assert!(screen.shows("Toplar") && !screen.shows(&message));
+            screen.click(&format!("Top sayısını {most} yap"));
+            assert_eq!(ball(screen.state.session.config()).goal, most);
+            assert_eq!(screen.state.session.errors(), []);
+            screen.frame(vec![]);
+            assert!(screen.shows("Toplar") && !screen.shows(&message));
+        }
     }
 
     #[test]
     fn numbers_can_be_typed() {
         let mut screen = screen(|_| {});
-        screen.click("9 px");
+        let before = ball(screen.state.session.config()).ball_radius;
+        screen.click(&Unit::Pixels.format(f64::from(before)));
         screen.frame(vec![Event::Text("7,5".to_owned())]);
-        assert_eq!(ball(screen.state.session.config()).ball_radius, 9.0);
+        assert_eq!(ball(screen.state.session.config()).ball_radius, before);
         screen.press(Key::Enter);
         assert_eq!(ball(screen.state.session.config()).ball_radius, 7.5);
         // More than fits ends at the last ball that does.
@@ -1065,12 +1404,12 @@ mod tests {
     fn walking_through_with_the_keyboard_changes_nothing() {
         let mut screen = screen(|config| {
             // Values that the boxes show rounded, and one that is too large.
-            ball_mut(config).blade_speed = 0.8;
-            ball_mut(config).ball_radius = 18.03;
+            ball_mut(config).arms.set("speed", 0.8);
+            fit::resize(ball_mut(config), 18.03);
         });
         open_all(&mut screen);
         let before = screen.state.session.config().clone();
-        for _ in 0..80 {
+        for _ in 0..100 {
             screen.press(Key::Tab);
         }
         assert_eq!(screen.state.session.config(), &before);
@@ -1093,21 +1432,57 @@ mod tests {
 
     #[test]
     fn slider_ends_stop_at_what_fits() {
-        let mut ball = BallMultiplierConfig {
-            ball_radius: 18.0,
-            ..Default::default()
+        for style in styles::ALL {
+            let mut ball = BallMultiplierConfig::default();
+            ball.arms.change_style(style, ball.ball_radius);
+            for radius in [*limits::BALL_RADIUS.start(), 9.0, 18.0, 40.0] {
+                fit::resize(&mut ball, radius);
+                let most = ball.ball_capacity().min(*limits::MAX_BALLS.end());
+                for field in [Field::Goal, Field::MaxBalls] {
+                    assert_eq!(count_range(field, &ball), 10..=most);
+                }
+                let length = number_range(setting(style, "length"), &ball);
+                let longest = ball.arms.number("length");
+                assert!(length.contains(&longest), "{style:?} {radius}: {length:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_and_large_counts_can_be_set_with_the_same_slider() {
+        let mut screen = screen(|config| {
+            let ball = ball_mut(config);
+            fit::resize(ball, *limits::BALL_RADIUS.start());
+            (ball.goal, ball.max_balls) = (10, 10);
+            ball.initial_balls = 1;
+        });
+        let most = |screen: &Screen<Editing>| ball(screen.state.session.config()).max_balls;
+        // Every press of a key moves on, even where one point is less than one ball.
+        for _ in 0..200 {
+            if screen.focused() == Some(screen.all_bounds(Role::Slider)[1]) {
+                break;
+            }
+            screen.press(Key::Tab);
+        }
+        for expected in [11, 12] {
+            screen.press(Key::ArrowRight);
+            assert_eq!(most(&screen), expected);
+        }
+        let rail = screen.all_bounds(Role::Slider)[1];
+        let mut at = |share: f32| {
+            screen.click_at(egui::pos2(
+                rail.left() + share * rail.width(),
+                rail.center().y,
+            ));
+            most(&screen)
         };
-        assert_eq!(count_range(Field::Goal, &ball), 10..=271);
-        assert_eq!(count_range(Field::MaxBalls, &ball), 10..=271);
-        ball.ball_radius = 4.0;
-        assert_eq!(count_range(Field::MaxBalls, &ball), limits::MAX_BALLS);
-        ball.ball_radius = 40.0;
-        assert_eq!(number_range(Field::BladeLength, &ball), 60.0..=304.0);
-        ball.blade_motion = BladeMotion::Press;
-        assert_eq!(
-            number_range(Field::BladeLength, &ball),
-            limits::BLADE_LENGTH
-        );
+        let quarters = [0.25, 0.5, 0.75].map(&mut at);
+        assert!((30..150).contains(&quarters[0]), "{quarters:?}");
+        assert!((300..1000).contains(&quarters[1]), "{quarters:?}");
+        assert!((2000..8000).contains(&quarters[2]), "{quarters:?}");
+        assert_eq!(at(0.0), 10);
+        let end = at(1.0);
+        assert_eq!(end, ball(screen.state.session.config()).ball_capacity());
     }
 
     #[test]
@@ -1132,7 +1507,7 @@ mod tests {
         open_all(&mut screen);
         screen.frame(vec![]);
         for is_hovered in [false, true] {
-            let place = screen.bounds("Makas");
+            let place = screen.bounds("Kalimba");
             if is_hovered {
                 screen.frame(vec![Event::PointerMoved(place.center())]);
                 screen.frame(vec![]);
@@ -1157,7 +1532,7 @@ mod tests {
 
     #[test]
     fn a_title_with_a_problem_is_readable_in_every_state() {
-        let mut screen = screen(|config| ball_mut(config).ball_radius = 18.0);
+        let mut screen = screen(|config| fit::resize(ball_mut(config), 18.0));
         let title = screen.bounds("Toplar (düzeltilmeli)");
         let center = title.center();
         let states = [

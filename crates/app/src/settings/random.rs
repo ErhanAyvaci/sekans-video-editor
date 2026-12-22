@@ -2,7 +2,10 @@
 
 use std::hash::{BuildHasher as _, RandomState};
 
-use sekans_config::{BladeMotion, ProjectConfig, SpawnRule};
+use sekans_config::{
+    ArmConfig, ProjectConfig, SpawnRule, SqueezeEffect, limits,
+    styles::{self, Style},
+};
 
 use super::{ball_mut, fit};
 
@@ -52,20 +55,44 @@ pub fn fresh(rng: &mut Rng) -> ProjectConfig {
     }
 }
 
-/// New game settings from narrow ranges that look good. Texts, sound and look stay.
+/// New game settings from narrow ranges that look good. Texts, sound, look and the condition of the
+/// burst stay.
 ///
 /// The ranges are a first choice; T1.10 tunes them together with the templates.
 pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
+    shuffled_from(styles::ALL, config, rng)
+}
+
+/// The same with a choice of styles of the arms.
+pub fn shuffled_from(
+    styles: &[&'static Style],
+    config: &ProjectConfig,
+    rng: &mut Rng,
+) -> ProjectConfig {
     let mut config = config.clone();
     config.seed = rng.seed();
 
     let ball = ball_mut(&mut config);
     ball.ball_radius = rng.step(14, 32, 1) as f32 / 2.0;
+    // The arms take room from the balls, so they come first.
+    ball.arms = ArmConfig::new(rng.pick(styles), ball.ball_radius);
+    for setting in ball.arms.style().settings {
+        if !setting.lively.is_empty() {
+            let value = rng.pick(setting.lively);
+            ball.arms.change(setting.id, value, ball.ball_radius);
+        }
+    }
+    ball.squeeze_effect = rng.pick(&SqueezeEffect::ALL);
     // Leaves some room, so that the finale does not start in a solid block of balls.
-    let roomy = fit::most_balls(ball.ball_radius) * 9 / 10;
+    let roomy = fit::most_balls(ball) * 9 / 10;
     let goals = [200, 250, 300, 400, 500, 750, 1000, 1500];
     let fitting = goals.partition_point(|goal| *goal <= roomy);
-    ball.goal = rng.pick(&goals[..fitting]);
+    ball.goal = if fitting > 0 {
+        rng.pick(&goals[..fitting])
+    } else {
+        // A style that leaves the balls hardly any room.
+        roomy.max(*limits::GOAL.start())
+    };
     ball.max_balls = ball.goal;
     ball.initial_balls = rng.step(1, 5, 1);
     ball.gravity = rng.step(600, 1200, 50) as f32;
@@ -76,18 +103,6 @@ pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
     ball.min_impact_speed = rng.step(60, 120, 10) as f32;
     ball.ball_cooldown = rng.step(15, 40, 5) as f32 / 100.0;
 
-    ball.blade_motion = rng.pick(&BladeMotion::ALL);
-    ball.blade_thickness = rng.step(12, 22, 1) as f32;
-    ball.blade_length = match ball.blade_motion {
-        BladeMotion::Spin | BladeMotion::Scissors => rng.step(220, 320, 10),
-        BladeMotion::Press => rng.step(320, 480, 10),
-    } as f32;
-    if ball.blade_motion == BladeMotion::Spin {
-        ball.blade_count = rng.step(3, 8, 1);
-        ball.blade_speed = rng.step(5, 16, 1) as f32 / 10.0 * rng.pick(&[1.0, -1.0]);
-    } else {
-        ball.squeeze_duration = rng.step(15, 35, 5) as f32 / 10.0;
-    }
     ball.time_limit = rng.step(30, 60, 5) as f32;
     config
 }
@@ -96,10 +111,10 @@ pub fn shuffled(config: &ProjectConfig, rng: &mut Rng) -> ProjectConfig {
 mod tests {
     use std::collections::HashSet;
 
-    use sekans_config::{Look, Timbre};
+    use sekans_config::{BurstCondition, Look, Timbre};
 
     use super::*;
-    use crate::settings::ball;
+    use crate::settings::{ball, trial_style::TRIAL};
 
     #[test]
     fn shuffled_settings_are_always_valid_and_keep_the_users_style() {
@@ -110,12 +125,15 @@ mod tests {
         };
         start.sound.timbre = Timbre::Glass;
         start.sound.volume = 0.3;
+        start.sound.hit_volume = 0.2;
         start.texts.title = "Benim başlığım".to_owned();
         // Game settings that do not fit together must not leak into the result.
+        ball_mut(&mut start).burst_condition = BurstCondition::GoalReached;
         ball_mut(&mut start).ball_radius = 40.0;
-        ball_mut(&mut start).blade_length = 600.0;
+        ball_mut(&mut start).arms.set("length", 400.0);
         assert!(start.validate().is_err());
 
+        let mut effects = HashSet::new();
         let mut motions = HashSet::new();
         let mut rules = HashSet::new();
         let mut seeds = HashSet::new();
@@ -126,13 +144,41 @@ mod tests {
             assert_eq!(config.look, start.look);
             assert_eq!(config.texts, start.texts);
             assert_eq!(config.sound, start.sound);
-            motions.insert(format!("{:?}", ball(&config).blade_motion));
-            rules.insert(format!("{:?}", ball(&config).spawn_rule));
-            goals.insert(ball(&config).goal);
+            let ball = ball(&config);
+            assert_eq!(ball.burst_condition, BurstCondition::GoalReached);
+            assert!(ball.goal <= ball.ball_capacity());
+            for (setting, value) in ball.arms.iter() {
+                let start = ball.arms.start_value(setting, ball.ball_radius);
+                let is_lively = setting.lively.contains(&value);
+                assert!(is_lively || value == start, "{setting:?}: {value:?}");
+            }
+            effects.insert(format!("{:?}", ball.squeeze_effect));
+            motions.insert(ball.arms.style().id);
+            rules.insert(format!("{:?}", ball.spawn_rule));
+            goals.insert(ball.goal);
             seeds.insert(config.seed);
         }
-        assert_eq!((motions.len(), rules.len(), goals.len()), (3, 4, 8));
+        assert_eq!(motions.len(), styles::ALL.len());
+        assert_eq!((rules.len(), goals.len(), effects.len()), (4, 8, 2));
         assert!(seeds.len() > 19_900);
+    }
+
+    #[test]
+    fn a_style_that_is_added_later_is_shuffled_as_well() {
+        let mut rng = Rng::new(2);
+        let mut seen = HashSet::new();
+        for _ in 0..1000 {
+            let config = shuffled_from(&[&TRIAL], &ProjectConfig::default(), &mut rng);
+            assert_eq!(config.validate(), Ok(()), "{config:?}");
+            let arms = &ball(&config).arms;
+            seen.insert((arms.count("teeth"), arms.choice("way")));
+            // Followed the way that was picked.
+            assert_eq!(arms.number("angle"), 45.0);
+        }
+        assert_eq!(
+            seen,
+            HashSet::from([(2, "b"), (2, "e"), (9, "b"), (9, "e")])
+        );
     }
 
     #[test]

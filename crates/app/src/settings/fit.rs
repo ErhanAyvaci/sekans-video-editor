@@ -1,17 +1,33 @@
 //! Slider ends that depend on other settings, and one-click repairs for settings that do not fit
 //! together.
 
-use sekans_config::{BallMultiplierConfig, BladeMotion, Field, limits};
+use sekans_config::{
+    BallMultiplierConfig, Field, limits,
+    styles::{self, Value},
+};
 
-/// Most balls the user can ask for at this ball size.
-pub fn most_balls(ball_radius: f32) -> u32 {
-    limits::ball_capacity(ball_radius).min(*limits::MAX_BALLS.end())
+use crate::panel::unit::Unit;
+
+/// Most balls the user can ask for with this ball size and these arms.
+pub fn most_balls(ball: &BallMultiplierConfig) -> u32 {
+    let most = *limits::MAX_BALLS.end();
+    // An unusable size is a problem of its own and says nothing about the number.
+    if limits::BALL_RADIUS.contains(&ball.ball_radius) {
+        most.min(ball.ball_capacity())
+    } else {
+        most
+    }
 }
 
 /// Whether the ball counts are too large for the ball size.
 pub fn is_too_full(ball: &BallMultiplierConfig) -> bool {
-    limits::BALL_RADIUS.contains(&ball.ball_radius)
-        && ball.goal.max(ball.max_balls) > most_balls(ball.ball_radius)
+    ball.goal.max(ball.max_balls) > most_balls(ball)
+}
+
+/// Changes the size of the balls, and what the style of the arms makes depend on it.
+pub fn resize(ball: &mut BallMultiplierConfig, radius: f32) {
+    ball.ball_radius = radius;
+    ball.arms.renew(styles::BALL_RADIUS, radius);
 }
 
 /// A change that solves one problem.
@@ -35,7 +51,7 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
             result,
         });
     };
-    let most = most_balls(ball.ball_radius);
+    let most = most_balls(ball);
 
     if is_too_full(ball) {
         offer(
@@ -46,12 +62,12 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
                 ball.max_balls = ball.max_balls.min(most);
             },
         );
-        if let Some(radius) = largest_radius(ball.goal.max(ball.max_balls)) {
-            let shown = radius.to_string().replace('.', ",");
+        if let Some(radius) = largest_radius(ball) {
+            let shown = Unit::of(Field::BallRadius).format(f64::from(radius));
             offer(
                 Field::BallRadius,
-                format!("Topu küçült: {shown} px"),
-                &|ball| ball.ball_radius = radius,
+                format!("Topu küçült: {shown}"),
+                &|ball| resize(ball, radius),
             );
         }
     }
@@ -77,31 +93,41 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
             &|ball| ball.initial_balls = initial,
         );
     }
-    let longest = limits::longest_blade(ball.blade_motion, ball.ball_radius);
-    let no_blades = ball.blade_motion == BladeMotion::Spin && ball.blade_count == 0;
-    if ball.blade_length > longest && !no_blades {
-        let longest = longest.floor();
-        offer(
-            Field::BladeLength,
-            format!("Kolu {longest} px yap"),
-            &|ball| ball.blade_length = longest,
-        );
+    for (setting, value) in ball.arms.iter() {
+        if let Value::Number(value) = value
+            && ball.arms.uses(setting, ball.ball_radius)
+            && let Some(most) = ball.arms.most(setting, ball.ball_radius)
+            && value > most.value
+        {
+            let field = Field::ArmSetting(setting);
+            let unit = Unit::of(field);
+            let most = unit.round_down(f64::from(most.value));
+            offer(
+                field,
+                format!("{} yap", unit.format(unit.show(most))),
+                &|ball| ball.arms.change(setting.id, most as f32, ball.ball_radius),
+            );
+        }
     }
     fixes
 }
 
-/// Largest ball size, in tenths of a pixel, at which this many balls fit.
-fn largest_radius(balls: u32) -> Option<f32> {
+/// Largest ball size, in tenths of a pixel, at which all balls fit.
+fn largest_radius(ball: &BallMultiplierConfig) -> Option<f32> {
+    let mut ball = ball.clone();
     let tenths = |radius: f32| (radius * 10.0).round() as u32;
     (tenths(*limits::BALL_RADIUS.start())..=tenths(*limits::BALL_RADIUS.end()))
         .rev()
         .map(|radius| radius as f32 / 10.0)
-        .find(|radius| most_balls(*radius) >= balls)
+        .find(|radius| {
+            resize(&mut ball, *radius);
+            !is_too_full(&ball)
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use sekans_config::ProjectConfig;
+    use sekans_config::{ArmConfig, ProjectConfig, styles::Style};
 
     use super::*;
     use crate::settings::{ball_mut, random::Rng};
@@ -112,35 +138,63 @@ mod tests {
         config.validate().err().map_or(0, |errors| errors.len())
     }
 
+    /// The default game with balls that are too big for it.
+    fn big_balls(style: &'static Style) -> BallMultiplierConfig {
+        BallMultiplierConfig {
+            ball_radius: 18.0,
+            arms: ArmConfig::new(style, 18.0),
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn capacity_limits_the_ball_count() {
-        assert_eq!(most_balls(9.0), 1086);
-        assert_eq!(most_balls(18.0), 271);
-        // More would fit, but the setting ends earlier.
-        assert_eq!(most_balls(4.0), 5000);
+    fn the_solid_parts_of_a_style_count() {
+        for style in styles::ALL {
+            let mut ball = big_balls(style);
+            assert_eq!(most_balls(&ball), ball.ball_capacity(), "{style:?}");
+            ball.ball_radius = *limits::BALL_RADIUS.start();
+            assert!(most_balls(&ball) > 10_000, "{style:?}");
+            ball.ball_radius = f32::NAN;
+            assert_eq!(most_balls(&ball), *limits::MAX_BALLS.end());
+        }
     }
 
     #[test]
     fn a_ball_that_grew_too_big_gets_two_offers() {
-        let ball = BallMultiplierConfig {
-            ball_radius: 18.0,
-            ..Default::default()
-        };
-        assert!(is_too_full(&ball));
-        let fixes = fixes(&ball);
-        let labels: Vec<_> = fixes.iter().map(|fix| fix.label.as_str()).collect();
-        assert_eq!(labels, ["Top sayısını 271 yap", "Topu küçült: 9,3 px"]);
-        for fix in &fixes {
-            assert_eq!(fix.field, Field::BallRadius);
-            assert_eq!(errors(&fix.result), 0, "{}", fix.label);
+        for style in styles::ALL {
+            let ball = big_balls(style);
+            let most = ball.ball_capacity();
+            assert!(is_too_full(&ball));
+            let fixes = fixes(&ball);
+            assert_eq!(fixes.len(), 2, "{fixes:?}");
+            assert_eq!(fixes[0].label, format!("Top sayısını {most} yap"));
+            assert!(fixes[1].label.starts_with("Topu küçült: "));
+            for fix in &fixes {
+                assert_eq!(fix.field, Field::BallRadius);
+                assert_eq!(errors(&fix.result), 0, "{}", fix.label);
+            }
+            let fewer = &fixes[0].result;
+            assert_eq!((fewer.goal, fewer.max_balls), (most, most));
+            assert_eq!(fewer.ball_radius, 18.0);
+            let mut smaller = fixes[1].result.clone();
+            assert_eq!(smaller.goal, ball.goal);
+            // The arms follow, and nothing larger would do.
+            assert_eq!(smaller.arms, ArmConfig::new(style, smaller.ball_radius));
+            let next = ((smaller.ball_radius * 10.0).round() + 1.0) / 10.0;
+            resize(&mut smaller, next);
+            assert!(is_too_full(&smaller));
         }
-        assert_eq!(
-            (fixes[0].result.goal, fixes[0].result.max_balls),
-            (271, 271)
-        );
-        assert_eq!(fixes[0].result.ball_radius, 18.0);
-        assert_eq!(fixes[1].result.goal, 1000);
-        assert!(most_balls(9.4) < 1000);
+    }
+
+    #[test]
+    fn a_setting_beyond_its_end_is_shortened() {
+        let mut ball = BallMultiplierConfig::default();
+        resize(&mut ball, 9.0);
+        ball.arms.set("length", 400.0);
+        let fix = fixes(&ball).remove(0);
+        assert_eq!(fix.label, "378 px yap");
+        assert_eq!(fix.result.arms.number("length"), 378.0);
+        assert_eq!(errors(&fix.result), 0);
     }
 
     #[test]
@@ -157,13 +211,12 @@ mod tests {
             let mut ball = BallMultiplierConfig {
                 initial_balls: rng.step(1, 50, 1),
                 goal: rng.step(10, 5000, 1),
-                max_balls: rng.step(10, 5000, 1),
-                ball_radius: rng.step(40, 400, 1) as f32 / 10.0,
-                blade_motion: rng.pick(&BladeMotion::ALL),
-                blade_length: rng.step(60, 600, 1) as f32,
-                blade_count: rng.step(0, 12, 1),
+                max_balls: rng.step(10, *limits::MAX_BALLS.end(), 1),
+                ball_radius: rng.step(20, 400, 1) as f32 / 10.0,
+                arms: ArmConfig::new(rng.pick(styles::ALL), 9.0),
                 ..Default::default()
             };
+            ball.arms.set("length", rng.step(60, 400, 1) as f32);
             // Small counts are where the starting balls get in the way.
             if rng.step(0, 1, 1) == 0 {
                 ball.goal = rng.step(10, 60, 1);

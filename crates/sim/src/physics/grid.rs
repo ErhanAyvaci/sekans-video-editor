@@ -44,7 +44,8 @@ impl Grid {
     }
 
     /// Sorts the balls into cells of the given size. Balls closer than that are then neighbors.
-    pub fn rebuild(&mut self, positions: &[Vec2], cell: f32) {
+    /// Balls to skip are left out.
+    pub fn rebuild(&mut self, positions: &[Vec2], skip: &[bool], cell: f32) {
         let row = Self::row(self.extent, cell);
         self.row = row;
         self.starts.clear();
@@ -54,10 +55,10 @@ impl Grid {
         let last = (row - 3) as f32;
         let index = |value: f32| ((value + self.extent) / cell).clamp(0.0, last) as usize + 1;
         self.cells.clear();
-        for position in positions {
+        for (position, &skip) in positions.iter().zip(skip) {
             let cell = index(position.y) * row + index(position.x);
             self.cells.push(cell as u32);
-            self.starts[cell] += 1;
+            self.starts[cell] += u32::from(!skip);
         }
         let mut end = 0;
         for start in &mut self.starts {
@@ -70,8 +71,11 @@ impl Grid {
             position: Vec2::ZERO,
         };
         self.members.clear();
-        self.members.resize(positions.len(), empty);
+        self.members.resize(end as usize, empty);
         for (ball, &cell) in self.cells.iter().enumerate().rev() {
+            if skip[ball] {
+                continue;
+            }
             let start = &mut self.starts[cell as usize];
             *start -= 1;
             self.members[*start as usize] = Member {
@@ -121,7 +125,7 @@ mod tests {
         }
         let mut grid = Grid::new(50.0, 4.0, positions.len());
         for cell in [4.0, 9.7, 50.0, 200.0] {
-            grid.rebuild(&positions, cell);
+            grid.rebuild(&positions, &vec![false; positions.len()], cell);
             let close = |a: Vec2, b: Vec2| (a - b).length() < cell;
             let mut found = Vec::new();
             for (slot, member) in grid.members().iter().enumerate() {

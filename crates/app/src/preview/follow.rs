@@ -128,7 +128,7 @@ mod tests {
     use sekans_config::Field;
 
     use super::*;
-    use crate::settings::ball_mut;
+    use crate::settings::{ball_mut, fit};
 
     fn change(session: &mut Session, change: impl FnOnce(&mut ProjectConfig)) {
         let mut config = session.config().clone();
@@ -184,10 +184,12 @@ mod tests {
             c.look = Look::Normal;
             c.texts.title = "Yeni".to_owned();
             c.sound.volume = 0.5;
+            c.sound.finale_volume = 0.25;
         });
         follow.observe(&session, 1.0);
         assert_eq!(follow.look(), Look::Normal);
-        assert_eq!(follow.sound().volume, 0.5);
+        let sound = follow.sound();
+        assert_eq!((sound.volume, sound.finale_volume), (0.5, 0.25));
         assert!(!follow.take_texts(1.0));
         assert_ne!(follow.texts().title, "Yeni");
         assert!(follow.take_texts(1.0 + PAUSE));
@@ -199,7 +201,7 @@ mod tests {
     #[test]
     fn problems_keep_the_last_game() {
         let (mut session, mut follow) = started();
-        change(&mut session, |c| ball_mut(c).ball_radius = 18.0);
+        change(&mut session, |c| fit::resize(ball_mut(c), 18.0));
         follow.observe(&session, 1.0);
         assert!(follow.is_blocked());
         assert_eq!((follow.take_game(9.0), follow.wait(9.0)), (None, None));

@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
-use crate::physics::{Arm, World};
+use crate::physics::World;
 use crate::{Arena, StepRate};
 
-use super::arms::{distance, separates};
 use super::random::Random;
+use super::solids::{Solids, separates};
 
 /// A ball that is about to appear.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,8 +13,6 @@ pub(super) struct Birth {
     pub parent: u32,
     /// Strength of the hit that caused it.
     pub intensity: f32,
-    /// Closing of the arms that caused it, if any.
-    pub squeezed_in: Option<u32>,
     /// Set once there was no room. From this step on, the ball appears anyway.
     pub wait_until: Option<u64>,
 }
@@ -22,9 +20,12 @@ pub(super) struct Birth {
 /// Queue of new balls, which lets them appear in quick succession instead of all at once.
 pub(super) struct Births {
     queue: VecDeque<Birth>,
-    /// Balls that may appear per step, and what is left of it.
-    per_step: usize,
+    /// Steps per second.
+    hz: u32,
+    /// Balls that may appear in this step.
     left: usize,
+    /// Part of a ball that is left over for the next step, times `hz`.
+    rest: u32,
     /// Steps that a ball waits for room.
     patience: u64,
     /// Centers of the balls around a parent. Kept only for its memory.
@@ -42,8 +43,9 @@ impl Births {
     pub fn new(rate: StepRate, max_balls: usize) -> Self {
         Self {
             queue: VecDeque::with_capacity(max_balls),
-            per_step: (Self::PER_SECOND / rate.hz()) as usize,
+            hz: rate.hz(),
             left: 0,
+            rest: 0,
             patience: (Self::PATIENCE * rate.hz() as f32) as u64,
             nearby: Vec::with_capacity(64),
         }
@@ -71,7 +73,10 @@ impl Births {
     }
 
     pub fn start_step(&mut self) {
-        self.left = self.per_step.min(self.queue.len());
+        // Less than one per step at the highest rate.
+        let due = self.rest + Self::PER_SECOND;
+        self.rest = due % self.hz;
+        self.left = ((due / self.hz) as usize).min(self.queue.len());
     }
 
     /// Next ball of this step and its center.
@@ -79,15 +84,18 @@ impl Births {
         &mut self,
         tick: u64,
         world: &World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
     ) -> Option<(Birth, [f32; 2])> {
         while self.left > 0 {
             self.left -= 1;
             let mut birth = self.queue.pop_front()?;
-            let (place, is_free) = self.place(birth.parent, world, arms, random);
-            if is_free || birth.wait_until.is_some_and(|end| tick >= end) {
-                return Some((birth, place));
+            // A parent that is stuck between the arms comes back soon.
+            if !world.is_held(birth.parent as usize) {
+                let (place, is_free) = self.place(birth.parent, world, solids, random);
+                if is_free || birth.wait_until.is_some_and(|end| tick >= end) {
+                    return Some((birth, place));
+                }
             }
             // Others may have room now.
             birth.wait_until.get_or_insert(tick + self.patience);
@@ -104,7 +112,7 @@ impl Births {
         &mut self,
         parent: u32,
         world: &World,
-        arms: &[Arm],
+        solids: &Solids,
         random: &mut Random,
     ) -> ([f32; 2], bool) {
         let radius = world.settings().ball_radius;
@@ -114,7 +122,7 @@ impl Births {
         self.nearby.clear();
         self.nearby.extend(
             (0..world.len())
-                .filter(|&ball| ball != parent as usize)
+                .filter(|&ball| ball != parent as usize && !world.is_held(ball))
                 .map(|ball| world.center(ball))
                 .filter(|center| {
                     let (x, y) = (center[0] - start[0], center[1] - start[1]);
@@ -131,8 +139,8 @@ impl Births {
                 start[0] + dx * cos - dy * sin,
                 start[1] + dx * sin + dy * cos,
             ];
-            if solid_clearance(world, arms, place) < 0.0
-                || arms.iter().any(|arm| separates(arm, start, place))
+            if solids.clearance(world, place) < 0.0
+                || solids.arms.iter().any(|arm| separates(arm, start, place))
             {
                 continue;
             }
@@ -148,27 +156,12 @@ impl Births {
     }
 }
 
-/// Distance to the closest solid part, negative inside of it.
-fn solid_clearance(world: &World, arms: &[Arm], place: [f32; 2]) -> f32 {
-    let radius = world.settings().ball_radius;
-    let hub_radius = world.settings().hub_radius;
-    let Arena {
-        center,
-        radius: limit,
-    } = Arena::STANDARD;
-    let from_center = (place[0] - center[0]).hypot(place[1] - center[1]);
-    let mut clearance = limit - from_center - radius;
-    if hub_radius > 0.0 {
-        clearance = clearance.min(from_center - hub_radius - radius);
-    }
-    for arm in arms {
-        clearance = clearance.min(distance(arm, place) - arm.thickness / 2.0 - radius);
-    }
-    clearance
-}
-
 /// Distance to the closest of the other balls, negative if they overlap.
-fn ball_clearance(others: impl Iterator<Item = [f32; 2]>, radius: f32, place: [f32; 2]) -> f32 {
+pub(super) fn ball_clearance(
+    others: impl Iterator<Item = [f32; 2]>,
+    radius: f32,
+    place: [f32; 2],
+) -> f32 {
     let closest = others
         .map(|other| {
             let (x, y) = (other[0] - place[0], other[1] - place[1]);
@@ -178,9 +171,15 @@ fn ball_clearance(others: impl Iterator<Item = [f32; 2]>, radius: f32, place: [f
     closest.sqrt() - 2.0 * radius
 }
 
-/// Place for one of the first balls: in the upper middle if possible, and apart from the others.
-pub(super) fn starting_place(world: &World, arms: &[Arm], random: &mut Random) -> [f32; 2] {
-    /// Tries in the upper middle, and in total.
+/// Place for one of the first balls: in the middle between these two heights, relative to the center
+/// of the circle, if possible, and apart from the others.
+pub(super) fn starting_place(
+    world: &World,
+    solids: &Solids,
+    heights: [f32; 2],
+    random: &mut Random,
+) -> [f32; 2] {
+    /// Tries in the middle, and in total.
     const TRIES: [u32; 2] = [100, 400];
     let radius = world.settings().ball_radius;
     let Arena {
@@ -192,15 +191,16 @@ pub(super) fn starting_place(world: &World, arms: &[Arm], random: &mut Random) -
         let place = if number < TRIES[0] {
             [
                 x + random.between(-0.35, 0.35) * limit,
-                y - random.between(0.3, 0.9) * limit,
+                y - random.between(heights[0], heights[1]) * limit,
             ]
         } else {
             let [dx, dy] = random.in_disc(limit);
             [x + dx, y + dy]
         };
         let others = (0..world.len()).map(|ball| world.center(ball));
-        let clearance =
-            solid_clearance(world, arms, place).min(ball_clearance(others, radius, place));
+        let clearance = solids
+            .clearance(world, place)
+            .min(ball_clearance(others, radius, place));
         if clearance >= 0.0 {
             return place;
         }
@@ -214,7 +214,7 @@ pub(super) fn starting_place(world: &World, arms: &[Arm], random: &mut Random) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::WorldSettings;
+    use crate::physics::{Arm, WorldSettings};
 
     const RADIUS: f32 = 9.0;
     const X: f32 = Arena::STANDARD.center[0];
@@ -228,6 +228,7 @@ mod tests {
             max_balls: 1000,
             ball_radius: RADIUS,
             hub_radius: 0.0,
+            floor: None,
         };
         World::new(settings, arms)
     }
@@ -236,7 +237,6 @@ mod tests {
         Birth {
             parent,
             intensity: 1.0,
-            squeezed_in: None,
             wait_until: None,
         }
     }
@@ -252,6 +252,10 @@ mod tests {
             ends: [[X, Y - 100.0], [X, Y + 100.0]],
             thickness: 6.0,
         };
+        let solids = Solids {
+            arms: vec![arm],
+            filling: None,
+        };
         for start in [[X + 12.0, Y], [X, Y + 391.0], [X + 200.0, Y]] {
             for seed in 0..50 {
                 let mut world = world(&[arm]);
@@ -260,7 +264,7 @@ mod tests {
                 births.plan(birth(0));
                 births.start_step();
                 let (_, place) = births
-                    .next(1, &world, &[arm], &mut Random::new(seed))
+                    .next(1, &world, &solids, &mut Random::new(seed))
                     .expect("there is room");
                 let from_parent = distance(place, start);
                 assert!((18.0..19.0).contains(&from_parent), "{from_parent}");
@@ -295,11 +299,16 @@ mod tests {
         births.plan(birth(parent as u32));
         for tick in 1..=60 {
             births.start_step();
-            assert_eq!(births.next(tick, &world, &[], &mut random), None);
+            assert_eq!(
+                births.next(tick, &world, &Solids::default(), &mut random),
+                None
+            );
         }
         assert_eq!(births.len(), 1);
         births.start_step();
-        let (_, place) = births.next(61, &world, &[], &mut random).unwrap();
+        let (_, place) = births
+            .next(61, &world, &Solids::default(), &mut random)
+            .unwrap();
         assert!(distance(place, [X, Y]) < 19.0);
         assert!(births.is_empty());
     }
@@ -316,9 +325,34 @@ mod tests {
         let mut per_step = Vec::new();
         for tick in 1..=4 {
             births.start_step();
-            let born = std::iter::from_fn(|| births.next(tick, &world, &[], &mut random));
+            let born =
+                std::iter::from_fn(|| births.next(tick, &world, &Solids::default(), &mut random));
             per_step.push(born.count());
         }
         assert_eq!(per_step, [4, 4, 2, 0]);
+    }
+
+    #[test]
+    fn balls_also_appear_at_the_highest_rate() {
+        // 1920 steps per second for 960 balls.
+        let settings = WorldSettings {
+            max_speed: 2500.0,
+            ball_radius: 2.0,
+            ..world(&[]).settings().clone()
+        };
+        let mut world = World::new(settings, &[]);
+        assert_eq!(world.step_rate(), StepRate::Hz1920);
+        world.add_ball([X, Y], [0.0, 0.0]);
+        let mut births = Births::new(world.step_rate(), 100);
+        let mut random = Random::new(1);
+        (0..10).for_each(|_| births.plan(birth(0)));
+        let mut born = 0;
+        for tick in 1..=10 {
+            births.start_step();
+            born +=
+                std::iter::from_fn(|| births.next(tick, &world, &Solids::default(), &mut random))
+                    .count();
+        }
+        assert_eq!(born, 5);
     }
 }

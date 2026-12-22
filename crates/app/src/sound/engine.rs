@@ -298,6 +298,7 @@ mod tests {
             let glass = SoundConfig {
                 timbre: Timbre::Glass,
                 volume: 0.5,
+                ..SoundConfig::default()
             };
             for order in [
                 Order::Start(synth(), round),

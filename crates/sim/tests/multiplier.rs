@@ -2,16 +2,11 @@
 
 mod games;
 
-use games::{Record, change, play};
-use sekans_config::{BladeMotion, Field, ProjectConfig, SpawnRule, limits};
-use sekans_sim::{Arena, EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
+use games::{Record, change, motions, play};
+use sekans_config::{Field, ProjectConfig, SpawnRule, SqueezeEffect, styles};
+use sekans_sim::{EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
 
 const FINALE_FRAMES: u64 = (FINALE_DURATION * 60.0) as u64;
-
-#[test]
-fn the_config_knows_the_right_circle() {
-    assert_eq!(limits::ARENA_RADIUS, Arena::STANDARD.radius);
-}
 
 #[test]
 fn a_wrong_config_is_an_error() {
@@ -23,11 +18,11 @@ fn a_wrong_config_is_an_error() {
 
 #[test]
 fn the_same_config_gives_the_same_video() {
-    for motion in BladeMotion::ALL {
+    for motion in motions() {
         for spawn_rule in SpawnRule::ALL {
             let config = |seed| {
                 change(seed, |game| {
-                    game.blade_motion = motion;
+                    game.arms = motion.clone();
                     game.spawn_rule = spawn_rule;
                     game.goal = 300;
                     game.time_limit = 12.0;
@@ -41,22 +36,15 @@ fn the_same_config_gives_the_same_video() {
 }
 
 #[test]
-fn settings_of_other_motions_do_not_matter() {
-    for motion in BladeMotion::ALL {
-        let plain = change(3, |game| {
-            game.blade_motion = motion;
+fn settings_that_change_nothing_do_not_matter() {
+    let play = |speed| {
+        play(&change(3, |game| {
+            game.arms.set("count", 0u32);
+            game.arms.set("speed", speed);
             game.time_limit = 6.0;
-        });
-        let mut odd = plain.clone();
-        let game = games::game(&mut odd);
-        if motion == BladeMotion::Spin {
-            game.squeeze_duration = -7.0;
-        } else {
-            game.blade_count = 4_000_000_000;
-            game.blade_speed = 1e30;
-        }
-        assert_eq!(play(&plain), play(&odd), "{motion:?}");
-    }
+        }))
+    };
+    assert_eq!(play(0.8), play(1e30));
 }
 
 #[test]
@@ -66,6 +54,90 @@ fn the_default_goal_is_within_reach() {
         record.outcome == Outcome::GoalReached && record.count == 1000
     });
     assert!(reached.count() >= 1);
+}
+
+#[test]
+fn every_motion_reaches_the_default_goal() {
+    for motion in motions() {
+        let reaches = |seed| {
+            let record = play(&change(seed, |game| game.arms = motion.clone()));
+            (record.outcome, record.count) == (Outcome::GoalReached, 1000)
+        };
+        assert!((1..=3).any(reaches), "{motion:?}");
+    }
+}
+
+#[test]
+fn squeezed_balls_leave_the_picture_only_for_a_moment() {
+    for motion in motions().filter(|arms| arms.style().squeezes) {
+        for effect in SqueezeEffect::ALL {
+            let config = change(2, |game| {
+                game.arms = motion.clone();
+                game.squeeze_effect = effect;
+            });
+            let mut simulation = Simulation::from_config(&config).unwrap();
+            let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+            // For how many frames each ball has been invisible.
+            let mut hidden: Vec<u32> = Vec::new();
+            let mut swells = false;
+            loop {
+                simulation.advance_frame(&mut events);
+                simulation.snapshot(&mut snapshot);
+                if snapshot.finale.is_some() {
+                    break;
+                }
+                hidden.resize(snapshot.balls.len(), 0);
+                for (ball, frames) in snapshot.balls.iter().zip(&mut hidden) {
+                    *frames = if ball.scale == 0.0 { *frames + 1 } else { 0 };
+                    // Arms are closed for a part of two seconds, and then the crowd leaves.
+                    assert!(*frames < 120, "{motion:?}, {effect:?}");
+                    swells |= ball.scale > 1.0;
+                    assert!((0.0..=1.8).contains(&ball.scale));
+                    assert!((0.0..=1.0).contains(&ball.squash));
+                    assert!((0.0..=1.0).contains(&ball.glow));
+                }
+                // Most of the balls are always there to be seen.
+                let gone = hidden.iter().filter(|&&frames| frames > 0).count();
+                assert!(
+                    gone <= 20 + snapshot.balls.len() / 4,
+                    "{gone} of {}, {motion:?}, {effect:?}",
+                    snapshot.balls.len()
+                );
+            }
+            assert_eq!(swells, effect == SqueezeEffect::Swell);
+        }
+    }
+}
+
+#[test]
+fn few_balls_stay_on_top_of_the_plate_of_a_press() {
+    let press = styles::find("press").unwrap();
+    let mut worst = 0.0f32;
+    for seed in 1..=3 {
+        // Starts with a press from the top.
+        let config = change(seed, |game| game.arms.change_style(press, 9.0));
+        let mut simulation = Simulation::from_config(&config).unwrap();
+        let (mut snapshot, mut events) = (Snapshot::default(), Vec::new());
+        let mut round = 0;
+        while !simulation.is_finished() {
+            simulation.advance_frame(&mut events);
+            simulation.snapshot(&mut snapshot);
+            // The plate starts to come down 0.24 s after the beginning of each round of 2 s.
+            let now = ((snapshot.sim_time - 0.24) / 2.0).floor() as i32;
+            if snapshot.finale.is_some() || now == round {
+                continue;
+            }
+            round = now;
+            let ([left, right], half) = (snapshot.arms[0].ends, snapshot.arms[0].thickness / 2.0);
+            let columns = left[0] - half..=right[0] + half;
+            let above = snapshot.balls.iter().map(|ball| ball.center);
+            let above = above.filter(|[x, y]| *y < left[1] && columns.contains(x));
+            if snapshot.count >= 100 {
+                worst = worst.max(above.count() as f32 / snapshot.count as f32);
+            }
+        }
+    }
+    assert!(worst > 0.0 && worst <= 0.15, "{worst}");
 }
 
 #[test]
@@ -176,7 +248,7 @@ fn a_ball_that_lies_at_the_wall_does_not_multiply() {
         game.bounce = 0.0;
         game.min_impact_speed = 0.0;
         game.ball_cooldown = 0.05;
-        game.blade_count = 0;
+        game.arms.set("count", 0u32);
         game.time_limit = 40.0;
     }));
     // The first fall counts, and a few hops because the children have a different speed.
@@ -206,7 +278,7 @@ fn slow_hits_do_not_multiply() {
 fn a_ball_multiplies_once_per_cooldown() {
     // Without arms, one ball falls and its children do the same at almost the same time.
     let record = play(&change(4, |game| {
-        game.blade_count = 0;
+        game.arms.set("count", 0u32);
         game.ball_cooldown = 2.0;
         game.max_speed = 2500.0;
         game.gravity = 3000.0;
@@ -241,22 +313,31 @@ fn a_hit_adds_as_many_balls_as_the_rule_says() {
 
 #[test]
 fn doubling_waits_for_its_cooldown() {
-    for motion in BladeMotion::ALL {
+    for motion in motions() {
         for seed in 1..=3 {
             let record = play(&change(seed, |game| {
-                game.blade_motion = motion;
+                game.arms = motion.clone();
                 game.spawn_rule = SpawnRule::DoubleTotal;
                 game.goal = 512;
                 game.ball_cooldown = 0.05;
-                // Balls between the arms would add to the doubled number.
-                game.squeeze_duration = 10.0;
-                game.blade_length = 60.0;
+                // Late, so that there is something to see before.
+                for (setting, _) in motion.iter() {
+                    match setting.id {
+                        "duration" => game.arms.set("duration", 10.0),
+                        "length" => game.arms.set("length", 60.0),
+                        _ => {}
+                    }
+                }
             }));
             // The balls of one doubling follow each other quickly.
             let mut starts = Vec::new();
             let mut sizes: Vec<usize> = Vec::new();
             let mut last = f64::MIN;
-            for time in record.times(EventKind::Spawn) {
+            // Squeezed balls multiply on their own, and children wait for them.
+            let squeeze = record.times(EventKind::Squeeze).first().copied();
+            let mut times = record.times(EventKind::Spawn);
+            times.retain(|&time| squeeze.is_none_or(|squeeze| time < squeeze));
+            for time in times {
                 if time - last > 0.3 {
                     starts.push(time);
                     sizes.push(0);
@@ -264,8 +345,11 @@ fn doubling_waits_for_its_cooldown() {
                 *sizes.last_mut().unwrap() += 1;
                 last = time;
             }
-            assert!(starts.windows(2).all(|pair| pair[1] - pair[0] >= 0.99));
-            if motion == BladeMotion::Spin {
+            assert!(
+                starts.windows(2).all(|pair| pair[1] - pair[0] >= 0.99),
+                "{motion:?}, {seed}: {starts:?}, {sizes:?}"
+            );
+            if motion.style().id == "spin" {
                 assert_eq!(sizes, [1, 2, 4, 8, 16, 32, 64, 128, 256]);
             }
         }
@@ -334,13 +418,14 @@ fn colors_follow_the_generations() {
 
 #[test]
 fn a_minute_with_every_motion() {
-    for motion in BladeMotion::ALL {
+    for motion in motions() {
         let record = play(&change(3, |game| {
-            game.blade_motion = motion;
+            game.arms = motion.clone();
             // Never reached, so the balls are watched for the whole time.
             game.ball_radius = 8.0;
-            game.max_balls = 1375;
-            game.goal = 1375;
+            game.arms.renew(styles::BALL_RADIUS, 8.0);
+            game.max_balls = game.ball_capacity();
+            game.goal = game.max_balls;
             game.ball_cooldown = 2.0;
             game.time_limit = 60.0;
         }));

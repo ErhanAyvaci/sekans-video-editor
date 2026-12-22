@@ -21,6 +21,7 @@ sekans-config.workspace = true
 sekans-export.workspace = true
 sekans-render.workspace = true
 sekans-sim.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 winresource = { version = "0.1.34", default-features = false }

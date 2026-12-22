@@ -18,7 +18,7 @@ use std::{
 
 use sekans_config::{APP_VERSION, ConfigError, ProjectConfig};
 
-use super::draft;
+use super::{draft, old};
 
 const SETTINGS_FILE: &str = "ayarlar.json";
 const DRAFT_FILE: &str = "ayarlar-taslak.txt";
@@ -44,8 +44,12 @@ pub struct Loaded {
 /// Reads the settings, or starts with `fresh` ones. Never fails and never deletes anything.
 pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
     let path = folder.join(SETTINGS_FILE);
+    let mut old_change = None;
     let stored = match fs::read(&path) {
-        Ok(bytes) => parse(&bytes).map(Some),
+        Ok(bytes) => parse(&bytes).map(|(config, change)| {
+            old_change = change;
+            Some(config)
+        }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => {
             return Loaded {
@@ -67,7 +71,8 @@ pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
         _ => "varsayılan ayarlarla",
     };
     let (mut notice, mut writable) = match stored {
-        Ok(_) => (None, true),
+        // The draft has its own values.
+        Ok(_) => (old_change.filter(|_| draft.is_none()), true),
         Err(reason) => match put_aside(&path) {
             Ok(backup) => (
                 Some(format!(
@@ -103,14 +108,14 @@ pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
     }
 }
 
-/// Why the draft was not used.
+/// Why the draft was not used, or not all of it.
 struct DraftProblem {
     notice: String,
     /// Not when the next writing would destroy the file.
     writable: bool,
 }
 
-/// Reads the unfinished changes, if there are any. The first writing deletes or replaces the
+/// Reads the unfinished changes, if there are any. Both when only a part of them could be used. The first writing deletes or replaces the
 /// file, so one that cannot be used is put aside first.
 fn load_draft(
     folder: &Path,
@@ -131,14 +136,23 @@ fn load_draft(
         }
     };
     let text = String::from_utf8_lossy(&bytes);
-    if let Some(config) = draft::decode(&text, base) {
-        return (Some(config), None);
+    let draft = draft::decode(&text, base);
+    if let Some(draft) = &draft
+        && !draft.is_damaged
+    {
+        return (Some(draft.config.clone()), None);
     }
-    let reason = if draft::is_newer(&text) {
+    let reason = if draft.is_some() {
+        "Yarım kalan değişikliklerin bir kısmı okunamadı; o ayarlar önceki değerlerinde kaldı."
+    } else if draft::is_newer(&text) {
         "Yarım kalan değişiklikler Sekans'ın daha yeni bir sürümüyle kaydedilmiş, bu yüzden \
          kullanılamadı."
     } else {
         "Yarım kalan değişikliklerin dosyası bozulmuş, bu yüzden kullanılamadı."
+    };
+    let problem = |notice, writable| {
+        let draft = draft.map(|draft| draft.config);
+        (draft, Some(DraftProblem { notice, writable }))
     };
     match put_aside(&path) {
         Ok(backup) => {
@@ -156,18 +170,20 @@ fn load_draft(
     }
 }
 
-/// The error is a Turkish sentence.
-fn parse(bytes: &[u8]) -> Result<ProjectConfig, String> {
+/// The settings and what had to change in them. That and the error are Turkish sentences.
+fn parse(bytes: &[u8]) -> Result<(ProjectConfig, Option<String>), String> {
     let text = str::from_utf8(bytes).map_err(|_| "Ayar dosyası bozulmuş.".to_owned())?;
     // Notepad may put a byte order mark in front.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    ProjectConfig::from_json(text).map_err(|error| match error {
+    let config = ProjectConfig::from_json(text).map_err(|error| match error {
         ConfigError::NewerSchema { .. } => {
             "Ayar dosyası Sekans'ın daha yeni bir sürümüyle kaydedilmiş.".to_owned()
         }
         ConfigError::Invalid(_) => "Ayar dosyasında kullanılamayan değerler var.".to_owned(),
         _ => "Ayar dosyası bozulmuş.".to_owned(),
-    })
+    })?;
+    let change = old::changes(text, &config);
+    Ok((config, change))
 }
 
 /// Renames the file to a free backup name and returns that name.
@@ -370,7 +386,7 @@ pub mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
-    use crate::settings::{ball, ball_mut};
+    use crate::settings::{ball, ball_mut, old::tests::old_press};
 
     const PAUSE: Duration = Duration::from_millis(30);
 
@@ -511,7 +527,7 @@ pub mod tests {
 
     #[test]
     fn unusable_files_are_put_aside_and_explained() {
-        let newer = r#"{"schema_version": 2, "yeni": true}"#.as_bytes();
+        let newer = r#"{"schema_version": 3, "yeni": true}"#.as_bytes();
         let cases: [(&[u8], &str); 6] = [
             (b"{\"schema_version\": 1, \"se", "bozulmuş"),
             (b"", "bozulmuş"),
@@ -564,7 +580,7 @@ pub mod tests {
     fn a_draft_that_cannot_be_used_is_put_aside_and_explained() {
         let folder = TestFolder::new();
         folder.write(SETTINGS_FILE, changed(7).to_json().unwrap());
-        let newer = "sekans-taslak 2\nseed=4\n".as_bytes();
+        let newer = "sekans-taslak 3\nseed=4\n".as_bytes();
         let cases: [(&[u8], &str); 4] = [
             (newer, "daha yeni bir sürümüyle"),
             (b"\xff\xfe", "bozulmuş"),
@@ -588,10 +604,44 @@ pub mod tests {
     }
 
     #[test]
+    fn a_draft_that_is_partly_damaged_is_used_kept_and_explained() {
+        let folder = TestFolder::new();
+        folder.write(SETTINGS_FILE, changed(7).to_json().unwrap());
+        let text = draft::encode(&unfinished(8)) + "yarım satır\n";
+        folder.write(DRAFT_FILE, &text);
+        let loaded = folder.load();
+        assert_eq!(loaded.config, unfinished(8));
+        let notice = loaded.notice.as_ref().unwrap();
+        for part in ["bir kısmı", "silinmedi", "ayarlar-taslak-yedek-1.txt"] {
+            assert!(notice.contains(part), "{notice}");
+        }
+        save_if_allowed(&folder, &loaded);
+        assert_eq!(folder.read("ayarlar-taslak-yedek-1.txt"), text);
+        let again = folder.load();
+        assert_eq!((again.config, again.notice), (unfinished(8), None));
+    }
+
+    #[test]
+    fn settings_of_the_version_before_say_what_had_to_shrink() {
+        let folder = TestFolder::new();
+        folder.write(SETTINGS_FILE, old_press(280.0));
+        let loaded = folder.load();
+        assert_eq!(loaded.notice, None);
+        assert_eq!(ball(&loaded.config).arms.number("length"), 280.0);
+
+        folder.write(SETTINGS_FILE, old_press(600.0));
+        let loaded = folder.load();
+        assert_eq!(ball(&loaded.config).arms.style().id, "press");
+        assert!(loaded.notice.as_ref().unwrap().contains("Kol uzunluğu"));
+        save_if_allowed(&folder, &loaded);
+        assert_eq!(folder.load().notice, None, "said only once");
+    }
+
+    #[test]
     fn two_unusable_files_are_both_kept_and_explained() {
         let folder = TestFolder::new();
         folder.write(SETTINGS_FILE, "{");
-        folder.write(DRAFT_FILE, "sekans-taslak 2\nseed=4\n");
+        folder.write(DRAFT_FILE, "sekans-taslak 3\nseed=4\n");
         let loaded = folder.load();
         assert_eq!(loaded.config, fresh());
         let backups = ["ayarlar-taslak-yedek-1.txt", "ayarlar-yedek-1.json"];

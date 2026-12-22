@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sekans_config::{BladeMotion, GameConfig, Look, ProjectConfig};
+use sekans_config::{GameConfig, Look, ProjectConfig, styles, styles::Value};
 use sekans_render::{Effects, FrameReader, FrameRenderer, Gpu, wgpu};
 use sekans_sim::{FRAMES_PER_SECOND, Simulation, Snapshot};
 
@@ -28,18 +28,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let gpu = Gpu::headless()?;
     println!("Adapter: {}", gpu.description());
     let mut renderer = FrameRenderer::new(gpu.device.clone(), gpu.queue)?;
-    for motion in BladeMotion::ALL {
+    for style in styles::ALL {
         let mut config = ProjectConfig::default();
         let GameConfig::BallMultiplier(game) = &mut config.mode;
-        game.blade_motion = motion;
-        let closing = (motion != BladeMotion::Spin).then_some(game.squeeze_duration);
+        game.arms.change_style(style, game.ball_radius);
+        let closing = game.arms.get("duration").and_then(|value| match value {
+            Value::Number(seconds) => Some(seconds),
+            _ => None,
+        });
         renderer.set_texts(&config.texts);
         save_frames(
             &mut renderer,
             &config,
             closing,
             &folder,
-            &format!("{motion:?}"),
+            &format!("{style:?}"),
         )?;
         for look in Look::ALL {
             measure(

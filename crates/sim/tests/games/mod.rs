@@ -2,8 +2,8 @@
 //! Not every test file uses all of it.
 #![allow(dead_code)]
 
-use sekans_config::{BallMultiplierConfig, BladeMotion, GameConfig, ProjectConfig};
-use sekans_sim::{Arena, EventKind, Outcome, Simulation, Snapshot, TimedEvent};
+use sekans_config::{ArmConfig, BallMultiplierConfig, GameConfig, ProjectConfig, styles};
+use sekans_sim::{Arena, EventKind, Material, Outcome, Shape, Simulation, Snapshot, TimedEvent};
 
 /// What is left of a game.
 #[derive(Debug, PartialEq)]
@@ -43,6 +43,12 @@ impl Record {
 pub fn game(config: &mut ProjectConfig) -> &mut BallMultiplierConfig {
     let GameConfig::BallMultiplier(game) = &mut config.mode;
     game
+}
+
+/// Every way in which the arms can move, with their usual sizes. A new style is part of all tests.
+pub fn motions() -> impl Iterator<Item = ArmConfig> {
+    let styles = styles::ALL.iter();
+    styles.flat_map(|style| ArmConfig::variants(style, 9.0))
 }
 
 /// Defaults with some changes.
@@ -108,10 +114,13 @@ fn check(now: &Snapshot, before: &Snapshot, game: &BallMultiplierConfig) {
     assert_eq!((now.count, now.goal), (now.balls.len() as u32, game.goal));
     assert!(now.count >= before.count && now.count <= game.max_balls);
 
-    let is_spin = game.blade_motion == BladeMotion::Spin;
-    let arms = if is_spin { game.blade_count } else { 2 };
-    assert_eq!(now.arms.len(), arms as usize);
-    assert_eq!(now.blades.count, if is_spin { arms } else { 0 });
+    let motion = game.arms.motion(radius);
+    let mut arms = Vec::new();
+    motion.place(now.sim_time, &mut arms);
+    assert_eq!(now.arms, arms);
+    assert_eq!(now.hub_radius, motion.hub_radius());
+    let table = motion.floor();
+    let filling = motion.filling(&arms);
     let mut arm_way = 0f32;
     for (arm, old) in now.arms.iter().zip(&before.arms) {
         for (end, old) in arm.ends.iter().zip(&old.ends) {
@@ -133,26 +142,73 @@ fn check(now: &Snapshot, before: &Snapshot, game: &BallMultiplierConfig) {
         if now.hub_radius > 0.0 {
             assert!(distance >= now.hub_radius + radius - 0.02);
         }
+        if let Some(table) = table {
+            assert!(
+                place[1] <= table + 0.02,
+                "ball {ball} is in the table, {tick}"
+            );
+        }
+        let is_free = now.balls[ball].scale > 0.0 && now.balls[ball].squash == 0.0;
+        if let Some([a, b, c]) = filling
+            && is_free
+        {
+            let side = |[ax, ay]: [f32; 2], [bx, by]: [f32; 2]| {
+                (bx - ax) * (place[1] - ay) - (by - ay) * (place[0] - ax)
+            };
+            let sides = [side(a, b), side(b, c), side(c, a)];
+            let is_inside =
+                sides.iter().all(|&side| side > 0.0) || sides.iter().all(|&side| side < 0.0);
+            assert!(!is_inside, "ball {ball} is in the solid middle, {tick}");
+        }
         let Some(old) = before.balls.get(ball) else {
             continue;
         };
+        let scale = now.balls[ball].scale;
+        if old.scale == 0.0 || scale == 0.0 {
+            // Nobody sees where a crushed ball is. It comes back small, wherever there is room.
+            assert!(
+                old.scale > 0.0 || scale < 0.5,
+                "ball {ball} popped up, {tick}"
+            );
+            continue;
+        }
         // Squeezed balls may be pushed, but nobody is shot away.
         let way = (place[0] - old.center[0]).hypot(place[1] - old.center[1]);
         let longest = game.max_speed / 60.0 + 2.0 * arm_way + 3.0 * radius;
         assert!(
             way <= longest,
-            "ball {ball} jumped by {way} px before step {tick}, {longest} is allowed"
+            "ball {ball} jumped by {way} px before step {tick}, {longest} is allowed\n{old:?}\n{:?}",
+            now.balls[ball]
         );
     }
 }
 
 fn fold(digest: u64, snapshot: &Snapshot) -> u64 {
-    let balls = snapshot.balls.iter();
-    let arms = snapshot.arms.iter().flat_map(|arm| arm.ends);
+    let balls = snapshot.balls.iter().flat_map(|ball| {
+        let look = [ball.scale, ball.squash, ball.squash_direction, ball.glow];
+        ball.center.into_iter().chain(look)
+    });
+    let arms = snapshot.arms.iter().flat_map(|arm| {
+        let ends = arm.ends.into_iter().flatten();
+        ends.chain([arm.thickness])
+    });
+    // How far a press is closed, and its table.
+    let part = |material| {
+        let mut parts = snapshot.parts.iter();
+        parts.find(move |part| part.material == material)
+    };
+    let table = part(Material::Table).map(|part| match part.shape {
+        Shape::Below(height) => height,
+        _ => panic!("the table has no other shape"),
+    });
+    let press =
+        part(Material::Face).map_or([-1.0; 2], |face| [face.pressure, table.unwrap_or(-1.0)]);
     balls
-        .flat_map(|ball| ball.center)
-        .chain(arms.flatten())
+        .chain(arms)
+        .chain(press)
+        .chain([snapshot.hub_radius])
         .map(|number| u64::from(number.to_bits()))
+        .chain(snapshot.balls.iter().map(|ball| u64::from(ball.generation)))
         .chain([snapshot.tick, u64::from(snapshot.count)])
         .fold(digest, |hash, bits| {
             (hash ^ bits).wrapping_mul(0x0100_0000_01b3)

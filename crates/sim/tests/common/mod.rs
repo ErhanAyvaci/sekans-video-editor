@@ -16,6 +16,7 @@ pub const NORMAL: WorldSettings = WorldSettings {
     max_balls: 1000,
     ball_radius: 9.0,
     hub_radius: 36.0,
+    floor: None,
 };
 
 /// Every setting at its wildest.

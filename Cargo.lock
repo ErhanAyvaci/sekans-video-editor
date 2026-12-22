@@ -3135,6 +3135,7 @@ dependencies = [
  "sekans-export",
  "sekans-render",
  "sekans-sim",
+ "serde_json",
  "winresource",
 ]
 
@@ -3160,6 +3161,7 @@ dependencies = [
 name = "sekans-config"
 version = "0.1.0"
 dependencies = [
+ "sekans-styles",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -3197,7 +3199,12 @@ version = "0.1.0"
 dependencies = [
  "rand_chacha",
  "sekans-config",
+ "sekans-styles",
 ]
+
+[[package]]
+name = "sekans-styles"
+version = "0.1.0"
 
 [[package]]
 name = "self_cell"

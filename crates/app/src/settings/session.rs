@@ -90,13 +90,13 @@ fn problems(config: &ProjectConfig) -> Vec<FieldError> {
 mod tests {
     use super::*;
     use crate::settings::{
-        ball, ball_mut,
+        ball, ball_mut, fit,
         random::{Rng, shuffled},
     };
 
     fn with_radius(session: &Session, radius: f32) -> ProjectConfig {
         let mut config = session.config().clone();
-        ball_mut(&mut config).ball_radius = radius;
+        fit::resize(ball_mut(&mut config), radius);
         config
     }
 
