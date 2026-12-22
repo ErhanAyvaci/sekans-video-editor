@@ -1,6 +1,6 @@
 //! Decides when changed settings reach the preview.
 
-use sekans_config::{Look, ProjectConfig, TextConfig};
+use sekans_config::{Look, ProjectConfig, SoundConfig, TextConfig};
 
 use crate::settings::session::Session;
 
@@ -83,6 +83,11 @@ impl Follow {
     /// Costs nothing, so it follows at once.
     pub fn look(&self) -> Look {
         self.wanted.look
+    }
+
+    /// Follows at once too. Changing it does not disturb the notes.
+    pub fn sound(&self) -> &SoundConfig {
+        &self.wanted.sound
     }
 
     /// Whether problems keep the settings from being played.
@@ -182,6 +187,7 @@ mod tests {
         });
         follow.observe(&session, 1.0);
         assert_eq!(follow.look(), Look::Normal);
+        assert_eq!(follow.sound().volume, 0.5);
         assert!(!follow.take_texts(1.0));
         assert_ne!(follow.texts().title, "Yeni");
         assert!(follow.take_texts(1.0 + PAUSE));

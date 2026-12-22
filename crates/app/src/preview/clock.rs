@@ -51,6 +51,11 @@ impl Clock {
         self.missed += f64::from(frames);
     }
 
+    /// Seconds of video from the frame of this moment to this very moment.
+    pub fn rest(&self) -> f64 {
+        (self.owed - 0.5) / f64::from(FRAMES_PER_SECOND)
+    }
+
     /// Whether the preview is clearly slower than the video will be.
     pub fn is_behind(&self) -> bool {
         self.is_behind

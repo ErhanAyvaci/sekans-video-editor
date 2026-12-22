@@ -14,8 +14,8 @@ name = "sekans"
 path = "src/main.rs"
 
 [dependencies]
+cpal = { version = "0.18.2", features = ["realtime"] }
 eframe.workspace = true
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 sekans-audio.workspace = true
 sekans-config.workspace = true
 sekans-export.workspace = true

@@ -3,14 +3,19 @@
 // Release builds must not open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(test)]
+mod allocations;
 mod app;
 mod brand;
 mod error_report;
+mod fonts;
 mod panel;
 mod preview;
 #[cfg(test)]
 mod screen;
 mod settings;
+mod sound;
+mod templates;
 mod theme;
 
 use std::{error::Error, process::ExitCode};

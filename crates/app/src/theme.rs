@@ -1,10 +1,23 @@
 //! Brand colors and the dark egui theme built from them.
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle, style::WidgetVisuals};
+use eframe::egui::{
+    self, Button, Color32, CornerRadius, FontId, Response, RichText, Stroke, TextStyle, Ui,
+    style::ScrollFadeStyle, style::WidgetVisuals, widget_style::WidgetState,
+};
 
+use crate::fonts;
+
+/// Means: active, selected, or the main action. Nothing else is blue.
 const BLUE: Color32 = Color32::from_rgb(0x3d, 0x7b, 0xff);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0x6a, 0x3d);
 const YELLOW: Color32 = Color32::from_rgb(0xff, 0xc5, 0x31);
+/// `BLUE` darkened until white text is readable on it: the main button.
+const PRIMARY: Color32 = Color32::from_rgb(0x2f, 0x6b, 0xf0);
+const PRIMARY_HOVERED: Color32 = Color32::from_rgb(0x2a, 0x60, 0xd8);
+const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x24, 0x53, 0xbc);
+/// The main button while it cannot be used, and its text.
+const PRIMARY_DISABLED: Color32 = Color32::from_rgb(0x1f, 0x3a, 0x78);
+const ON_PRIMARY_DISABLED: Color32 = Color32::from_rgb(0xb4, 0xc2, 0xe2);
 /// Brand ground color: cards and dialogs.
 pub const GROUND: Color32 = Color32::from_rgb(0x1b, 0x21, 0x30);
 
@@ -17,35 +30,155 @@ const CONTROL_HOVERED: Color32 = Color32::from_rgb(0x2e, 0x38, 0x50);
 /// Blue-tinted fill for selected items. White text is hard to read on `BLUE` itself.
 const SELECTED: Color32 = Color32::from_rgb(0x22, 0x30, 0x4f);
 const OUTLINE: Color32 = Color32::from_rgb(0x38, 0x43, 0x5e);
+const OUTLINE_HOVERED: Color32 = Color32::from_rgb(0x5c, 0x6a, 0x8c);
+/// Outline of a box that is not ticked and a circle that is not chosen. Nothing else shows where
+/// they are, so it is clearer than other outlines.
+const BOX_OUTLINE: Color32 = Color32::from_rgb(0x75, 0x83, 0xa6);
+const BOX_OUTLINE_HOVERED: Color32 = Color32::from_rgb(0x82, 0x90, 0xb3);
 const TEXT: Color32 = Color32::from_rgb(0xd7, 0xdc, 0xea);
 const TEXT_WEAK: Color32 = Color32::from_rgb(0x9d, 0xa9, 0xc4);
+/// `ORANGE` lightened until it is readable on a button that is pointed at or pressed.
+const PROBLEM_RAISED: Color32 = Color32::from_rgb(0xff, 0x7f, 0x59);
 /// `BLUE` lightened until it is readable as text.
 const LINK: Color32 = Color32::from_rgb(0x6f, 0x9d, 0xff);
 
 /// Space between and inside the cards, in points.
-pub const GAP: i8 = 20;
+pub const GAP: i8 = 16;
 pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);
 /// Height of buttons, sliders and text fields, in points.
-pub const CONTROL_HEIGHT: f32 = 26.0;
+pub const CONTROL_HEIGHT: f32 = 28.0;
+/// How visible controls are that cannot be used right now. Their text stays readable.
+const DISABLED_OPACITY: f32 = 0.6;
 
 /// Makes the brand theme the only one, whatever the system theme is.
 pub fn apply(ctx: &egui::Context) {
+    fonts::install(ctx);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals());
     ctx.all_styles_mut(|style| {
         for (text, size) in [
             (TextStyle::Small, 12.5),
-            (TextStyle::Body, 14.5),
-            (TextStyle::Button, 14.5),
+            (TextStyle::Body, 14.0),
+            (TextStyle::Button, 14.0),
         ] {
             style.text_styles.insert(text, FontId::proportional(size));
         }
+        let title = FontId::new(17.0, fonts::semibold());
+        style.text_styles.insert(TextStyle::Heading, title);
         style.spacing.interact_size.y = CONTROL_HEIGHT;
         style.spacing.button_padding = egui::vec2(10.0, 4.0);
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.icon_spacing = 7.0;
         // Text next to a control should not start a selection when it is dragged.
         style.interaction.selectable_labels = false;
     });
+}
+
+/// Name of a part of the settings: as large as the other text, but heavier.
+pub fn section(name: impl Into<String>) -> RichText {
+    RichText::new(name).font(FontId::new(14.0, fonts::semibold()))
+}
+
+/// The one filled button of the window. Only its style sets it apart, not its size.
+pub fn primary_button(ui: &mut Ui, enabled: bool, name: &str) -> Response {
+    ui.scope(|ui| {
+        if enabled {
+            fill_blue(ui);
+        } else {
+            let widgets = &mut ui.visuals_mut().widgets;
+            let fill = PRIMARY_DISABLED;
+            paint(&mut widgets.inactive, fill, fill, ON_PRIMARY_DISABLED);
+            // Has colors of its own instead of fading, which would make it hard to read.
+            let opacity = ui.opacity();
+            ui.disable();
+            ui.set_opacity(opacity);
+        }
+        ui.add(Button::new(name))
+    })
+    .inner
+}
+
+/// A button without a frame, for something that is rarely needed.
+pub fn quiet_button(name: &str) -> Button<'_> {
+    Button::new(name).frame_when_inactive(false)
+}
+
+/// Makes the filled part of sliders stand out from the rail.
+pub fn fill_sliders(ui: &mut Ui) {
+    ui.visuals_mut().selection.bg_fill = BLUE;
+}
+
+/// Height of the part at the edge of a list that fades out when there is more.
+pub const FADE: f32 = 28.0;
+
+/// The only sign that a list goes on, so it has to be clear.
+pub fn fade_edges(ui: &mut Ui) {
+    ui.spacing_mut().scroll.fade = ScrollFadeStyle {
+        strength: 1.0,
+        size: FADE,
+    };
+}
+
+/// Blue controls: the main button, and the circle or box of a chosen option.
+pub fn fill_blue(ui: &mut Ui) {
+    let widgets = &mut ui.visuals_mut().widgets;
+    paint(&mut widgets.inactive, PRIMARY, PRIMARY, Color32::WHITE);
+    let hovered = PRIMARY_HOVERED;
+    paint(&mut widgets.hovered, hovered, hovered, Color32::WHITE);
+    // The outline shows where the keyboard is.
+    let pressed = PRIMARY_PRESSED;
+    paint(&mut widgets.active, pressed, Color32::WHITE, Color32::WHITE);
+}
+
+/// The look of a box or circle, for the part of the interface that contains only it.
+pub fn mark_choice(ui: &mut Ui, is_chosen: bool) {
+    if is_chosen {
+        fill_blue(ui);
+    } else {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_stroke.color = BOX_OUTLINE;
+        widgets.hovered.bg_stroke.color = BOX_OUTLINE_HOVERED;
+    }
+}
+
+/// A box to tick; blue once it is.
+pub fn switch(ui: &mut Ui, is_on: &mut bool, name: &str) -> Response {
+    ui.scope(|ui| {
+        mark_choice(ui, *is_on);
+        ui.checkbox(is_on, name)
+    })
+    .inner
+}
+
+/// The frame of a dialog, with as much room inside as the cards have.
+pub fn dialog(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::popup(&ctx.global_style())
+        .inner_margin(GAP)
+        .corner_radius(CARD_RADIUS)
+}
+
+/// How the title of a part of the settings looks: plain text until it is pointed at or has the
+/// keyboard.
+pub fn title_visuals(ui: &Ui, title: &Response) -> WidgetVisuals {
+    let mut visuals = *ui.style().interact(title);
+    if title.widget_state() == WidgetState::Inactive {
+        paint(
+            &mut visuals,
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
+            TEXT,
+        );
+    }
+    visuals
+}
+
+/// Color of a title that says that something is wrong, on the frame of [`title_visuals`].
+pub fn problem_color(title: &Response) -> Color32 {
+    if title.widget_state() == WidgetState::Inactive {
+        ORANGE
+    } else {
+        PROBLEM_RAISED
+    }
 }
 
 fn visuals() -> egui::Visuals {
@@ -60,6 +193,7 @@ fn visuals() -> egui::Visuals {
     visuals.code.bg_color = CONTROL;
 
     visuals.weak_text_color = Some(TEXT_WEAK);
+    visuals.disabled_alpha = DISABLED_OPACITY;
     visuals.hyperlink_color = LINK;
     visuals.warn_fg_color = YELLOW;
     visuals.error_fg_color = ORANGE;
@@ -69,7 +203,12 @@ fn visuals() -> egui::Visuals {
     let widgets = &mut visuals.widgets;
     paint(&mut widgets.noninteractive, GROUND, OUTLINE, TEXT);
     paint(&mut widgets.inactive, CONTROL, OUTLINE, TEXT);
-    paint(&mut widgets.hovered, CONTROL_HOVERED, BLUE, Color32::WHITE);
+    paint(
+        &mut widgets.hovered,
+        CONTROL_HOVERED,
+        OUTLINE_HOVERED,
+        Color32::WHITE,
+    );
     paint(&mut widgets.active, SELECTED, BLUE, Color32::WHITE);
     paint(&mut widgets.open, SELECTED, BLUE, Color32::WHITE);
     visuals
@@ -84,19 +223,28 @@ fn paint(widget: &mut WidgetVisuals, fill: Color32, outline: Color32, text: Colo
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use crate::screen::Screen;
 
     /// Lowest contrast that WCAG AA accepts for normal text.
-    const READABLE: f32 = 4.5;
+    pub const READABLE: f32 = 4.5;
+
+    /// Lowest contrast that WCAG accepts for the parts of a control.
+    pub const VISIBLE: f32 = 3.0;
 
     fn luminance(color: Color32) -> f32 {
         let linear = egui::Rgba::from(color);
         0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
     }
 
+    pub fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     fn assert_readable(name: &str, text: Color32, fill: Color32) {
-        let contrast = (luminance(text) + 0.05) / (luminance(fill) + 0.05);
+        let contrast = contrast(text, fill);
         assert!(contrast >= READABLE, "{name} on {fill:?}: {contrast:.2}");
     }
 
@@ -123,6 +271,61 @@ mod tests {
             assert_readable("widget", widget.text_color(), widget.bg_fill);
             assert_readable("widget", widget.text_color(), widget.weak_bg_fill);
             assert_readable("weak text", visuals.weak_text_color(), widget.bg_fill);
+        }
+    }
+
+    #[test]
+    fn the_main_button_is_readable_in_every_state() {
+        for fill in [PRIMARY, PRIMARY_HOVERED, PRIMARY_PRESSED] {
+            assert_readable("main button", Color32::WHITE, fill);
+        }
+        assert_readable("main button", ON_PRIMARY_DISABLED, PRIMARY_DISABLED);
+    }
+
+    #[test]
+    fn controls_that_cannot_be_used_are_still_readable() {
+        for ground in [BACKDROP, GROUND, STAGE] {
+            // The way the graphics card mixes them.
+            let fill = ground.blend(CONTROL.gamma_multiply(DISABLED_OPACITY));
+            let text = fill.blend(TEXT.gamma_multiply(DISABLED_OPACITY));
+            assert_readable("disabled", text, fill);
+        }
+    }
+
+    #[test]
+    fn a_box_that_is_not_ticked_is_visible() {
+        let mut screen = Screen::new(false, |is_on, ui| {
+            switch(ui, is_on, "Kutu");
+        });
+        let place = screen.bounds("Kutu");
+        for is_hovered in [false, true] {
+            if is_hovered {
+                screen.frame(vec![egui::Event::PointerMoved(place.center())]);
+                screen.frame(vec![]);
+            }
+            let shapes = screen.shapes().iter().map(|shape| &shape.shape);
+            let boxes: Vec<_> = shapes
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => Some(rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(boxes.len(), 1);
+            for behind in [STAGE, boxes[0].fill] {
+                let contrast = contrast(boxes[0].stroke.color, behind);
+                assert!(
+                    contrast >= VISIBLE,
+                    "{is_hovered} {behind:?}: {contrast:.2}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_filled_part_of_a_slider_is_visible() {
+        for behind in [CONTROL, GROUND] {
+            let contrast = contrast(BLUE, behind);
+            assert!(contrast >= VISIBLE, "{behind:?}: {contrast:.2}");
         }
     }
 }

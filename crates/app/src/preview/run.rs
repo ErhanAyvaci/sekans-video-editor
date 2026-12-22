@@ -9,7 +9,7 @@ use std::{
 use sekans_config::ProjectConfig;
 use sekans_sim::{Simulation, Snapshot, TimedEvent};
 
-/// Frames that wait to be shown. Evens out single slow frames.
+/// Frames that wait to be taken. Evens out single slow frames.
 const LEAD: usize = 6;
 
 /// One frame of the video.

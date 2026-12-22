@@ -1,7 +1,8 @@
 //! A part of the interface without a window, for tests.
 
 use eframe::egui::{
-    self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Ui, accesskit, pos2, vec2,
+    self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Ui, Vec2, accesskit,
+    epaint::ClippedShape, pos2, vec2,
 };
 
 use crate::theme;
@@ -10,21 +11,32 @@ use crate::theme;
 pub struct Screen<T> {
     pub state: T,
     draw: fn(&mut T, &mut Ui),
+    size: Vec2,
+    focus: Option<accesskit::NodeId>,
     ctx: egui::Context,
-    nodes: Vec<accesskit::Node>,
+    nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
+    shapes: Vec<ClippedShape>,
     time: f64,
 }
 
 impl<T> Screen<T> {
     pub fn new(state: T, draw: fn(&mut T, &mut Ui)) -> Self {
+        Self::with_width(360.0, state, draw)
+    }
+
+    pub fn with_width(width: f32, state: T, draw: fn(&mut T, &mut Ui)) -> Self {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         ctx.enable_accesskit();
         let mut screen = Self {
             state,
             draw,
+            // High enough to show all groups at once.
+            size: vec2(width, 6000.0),
+            focus: None,
             ctx,
             nodes: Vec::new(),
+            shapes: Vec::new(),
             time: 0.0,
         };
         screen.frame(vec![]);
@@ -32,12 +44,18 @@ impl<T> Screen<T> {
         screen
     }
 
+    /// Makes the screen smaller or larger, like a window.
+    pub fn set_height(&mut self, height: f32) {
+        self.size.y = height;
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
     pub fn frame(&mut self, events: Vec<Event>) {
         // Long enough for an animation, short enough for a click.
         self.time += 0.3;
         let input = egui::RawInput {
-            // High enough to show all groups at once.
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 6000.0))),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -45,13 +63,16 @@ impl<T> Screen<T> {
         let (state, draw) = (&mut self.state, self.draw);
         let mut output = self.ctx.run_ui(input, |ui| draw(state, ui));
         let update = output.platform_output.accesskit_update.take().unwrap();
-        self.nodes = update.nodes.into_iter().map(|(_, node)| node).collect();
+        self.focus = Some(update.focus);
+        self.nodes = update.nodes;
+        self.shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();
     }
 
     fn find(&self, text: &str) -> Option<&accesskit::Node> {
         self.nodes
             .iter()
+            .map(|(_, node)| node)
             .find(|node| node.label() == Some(text) || node.value() == Some(text))
     }
 
@@ -63,8 +84,33 @@ impl<T> Screen<T> {
         self.find(text).expect(text).is_disabled()
     }
 
+    /// Where the widget with the keyboard is.
+    pub fn focused(&self) -> Option<Rect> {
+        let mut nodes = self.nodes.iter();
+        let (_, node) = nodes.find(|(id, _)| Some(*id) == self.focus)?;
+        node.bounds().map(|_| bounds(node))
+    }
+
+    /// What was painted in the last frame.
+    pub fn shapes(&self) -> &[ClippedShape] {
+        &self.shapes
+    }
+
+    pub fn bounds(&self, text: &str) -> Rect {
+        bounds(self.find(text).expect(text))
+    }
+
+    /// Where all widgets of one kind are, from top to bottom.
+    pub fn all_bounds(&self, role: accesskit::Role) -> Vec<Rect> {
+        let nodes = self.nodes.iter().map(|(_, node)| node);
+        let nodes = nodes.filter(|node| node.role() == role);
+        let mut all: Vec<_> = nodes.map(bounds).collect();
+        all.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        all
+    }
+
     pub fn click(&mut self, text: &str) {
-        self.click_at(center(self.find(text).expect(text)));
+        self.click_at(self.bounds(text).center());
     }
 
     /// Middle of the only text field.
@@ -72,8 +118,9 @@ impl<T> Screen<T> {
         let field = self
             .nodes
             .iter()
+            .map(|(_, node)| node)
             .find(|node| node.role() == accesskit::Role::TextInput);
-        center(field.unwrap())
+        bounds(field.unwrap()).center()
     }
 
     pub fn click_at(&mut self, pos: Pos2) {
@@ -102,10 +149,10 @@ impl<T> Screen<T> {
     }
 }
 
-fn center(node: &accesskit::Node) -> Pos2 {
+fn bounds(node: &accesskit::Node) -> Rect {
     let bounds = node.bounds().unwrap();
-    pos2(
-        ((bounds.x0 + bounds.x1) / 2.0) as f32,
-        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    Rect::from_min_max(
+        pos2(bounds.x0 as f32, bounds.y0 as f32),
+        pos2(bounds.x1 as f32, bounds.y1 as f32),
     )
 }

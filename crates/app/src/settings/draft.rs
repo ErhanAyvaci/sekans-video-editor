@@ -10,6 +10,9 @@ use sekans_config::{BladeMotion, Field, Look, ProjectConfig, SpawnRule, Timbre};
 use super::{Slot, slot};
 
 const HEADER: &str = "sekans-taslak 1";
+/// What the headers of all versions begin with.
+const NAME: &str = "sekans-taslak ";
+const VERSION: u32 = 1;
 
 pub fn encode(config: &ProjectConfig) -> String {
     let mut config = config.clone();
@@ -29,6 +32,14 @@ pub fn encode(config: &ProjectConfig) -> String {
         text += &format!("{}={value}\n", field.path());
     }
     text
+}
+
+/// Whether a later version of the application wrote this draft.
+pub fn is_newer(text: &str) -> bool {
+    let version = text.lines().next().and_then(|line| line.strip_prefix(NAME));
+    version
+        .and_then(|version| version.trim().parse().ok())
+        .is_some_and(|version: u32| version > VERSION)
 }
 
 /// Puts the settings of the draft over `base`. `None` when the text is not a draft; single lines
@@ -108,8 +119,14 @@ mod tests {
         let mut expected = base.clone();
         ball_mut(&mut expected).max_balls = 20;
         assert_eq!(decode(&text, &base), Some(expected));
-        for other in ["", "{}", "sekans-taslak 2\nseed=4"] {
-            assert_eq!(decode(other, &base), None);
+        let others = [
+            ("", false),
+            ("{}", false),
+            ("sekans-taslak 2\nseed=4", true),
+        ];
+        for (other, newer) in others {
+            assert_eq!((decode(other, &base), is_newer(other)), (None, newer));
         }
+        assert!(!is_newer(&encode(&base)));
     }
 }

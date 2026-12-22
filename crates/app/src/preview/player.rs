@@ -1,7 +1,7 @@
 //! The game in the preview: what is shown now and what the user does with it. Knows nothing about
 //! windows and graphics.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 use sekans_render::Effects;
 use sekans_sim::Snapshot;
@@ -11,7 +11,14 @@ use super::{
     follow::Follow,
     run::{Frame, Next, Run},
 };
-use crate::settings::session::Session;
+use crate::{
+    settings::session::Session,
+    sound::{Mode, Sound},
+};
+
+/// Frames taken from the simulation before they are shown (133 ms). Their sounds need that time
+/// to get through the synthesizer and the sound card.
+const AHEAD: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -36,28 +43,33 @@ pub struct Player {
     clock: Clock,
     state: State,
     run: Option<Run>,
+    /// Frames that come next.
+    ahead: VecDeque<Box<Frame>>,
     /// Seed of a run whose first frame is not there yet. Until then the old frame stays.
     arriving: Option<u64>,
     shown: Option<Shown>,
     /// Particles of the shown frame.
     effects: Effects,
     redraw: bool,
+    sound: Sound,
     /// Wakes the interface from another thread.
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Player {
     /// Starts to play as soon as it gets valid settings.
-    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(sound: Sound, wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             follow: Follow::new(),
             clock: Clock::new(),
             state: State::Playing,
             run: None,
+            ahead: VecDeque::new(),
             arriving: None,
             shown: None,
             effects: Effects::new(0),
             redraw: false,
+            sound,
             wake: Arc::new(wake),
         }
     }
@@ -76,16 +88,22 @@ impl Player {
             self.start(config);
         }
 
-        let Some(run) = &self.run else {
+        self.advance(now);
+        self.look_ahead();
+    }
+
+    fn advance(&mut self, now: f64) {
+        if self.run.is_none() {
             return;
-        };
+        }
         if let Some(seed) = self.arriving {
-            match run.next() {
+            match self.next_frame() {
                 Next::Frame(frame) => {
                     self.arriving = None;
                     self.effects.reset(seed);
                     self.clock = Clock::new();
                     self.clock.tick(now);
+                    self.sound.begin();
                     self.show(*frame);
                 }
                 Next::NotYet => {}
@@ -98,10 +116,10 @@ impl Player {
         }
         let due = self.clock.tick(now);
         for done in 0..due {
-            let Some(run) = &self.run else {
+            if self.run.is_none() {
                 return;
-            };
-            match run.next() {
+            }
+            match self.next_frame() {
                 // Every frame is taken in turn, only the drawing is left out.
                 Next::Frame(frame) => self.show(*frame),
                 Next::NotYet => {
@@ -113,9 +131,48 @@ impl Player {
         }
     }
 
+    fn next_frame(&mut self) -> Next {
+        self.look_ahead();
+        if let Some(frame) = self.ahead.pop_front() {
+            return Next::Frame(frame);
+        }
+        self.run.as_ref().map_or(Next::Nothing, Run::next)
+    }
+
+    /// Takes frames that are ready, for their sounds.
+    fn look_ahead(&mut self) {
+        if self.arriving.is_some() {
+            return; // The sound of the old run is still there.
+        }
+        while self.ahead.len() < AHEAD
+            && let Some(Next::Frame(frame)) = self.run.as_ref().map(Run::next)
+        {
+            self.sound.hear(&frame.events);
+            self.ahead.push_back(frame);
+        }
+    }
+
+    /// Brings the sound in line with the picture. Call it last in every frame, when all buttons
+    /// had their effect.
+    pub fn speak(&mut self) {
+        let mode = match self.state {
+            State::Playing if self.arriving.is_none() && self.run.is_some() => Mode::Playing,
+            State::Finished => Mode::Ended,
+            _ => Mode::Held,
+        };
+        let time = self.shown.as_ref().map_or(0.0, |shown| shown.video_time);
+        let time = time + self.clock.rest();
+        self.sound.update(mode, time, self.follow.sound());
+    }
+
+    pub fn sound(&mut self) -> &mut Sound {
+        &mut self.sound
+    }
+
     fn start(&mut self, config: sekans_config::ProjectConfig) {
         let wake = self.wake.clone();
         self.arriving = Some(config.seed);
+        self.ahead.clear();
         match Run::start(config, move || wake()) {
             Ok(run) => self.run = Some(run),
             Err(_) => self.fail(),
@@ -125,6 +182,7 @@ impl Player {
     /// The simulation is gone. "Baştan" tries again.
     fn fail(&mut self) {
         self.run = None;
+        self.ahead.clear();
         self.arriving = None;
         self.state = State::Failed;
     }
@@ -245,7 +303,7 @@ mod tests {
 
     /// Plays to the end, drawing `hz` times per second, and returns the shown frames.
     fn watch(session: &Session, hz: f64) -> Vec<(Shown, Effects)> {
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         arrive(&mut player, session, 0.0);
         let mut now = 0.0;
         let mut drawn = Vec::new();
@@ -311,7 +369,7 @@ mod tests {
     #[test]
     fn pausing_stops_time_and_all_work() {
         let session = Session::new(short_game());
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         arrive(&mut player, &session, 0.0);
         assert_eq!(player.wait(0.0), Some(0.0));
         player.toggle();
@@ -332,7 +390,7 @@ mod tests {
     #[test]
     fn a_new_game_replaces_the_old_one_without_a_gap() {
         let mut session = Session::new(short_game());
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         arrive(&mut player, &session, 0.0);
         edit(&mut session, |c| ball_mut(c).initial_balls = 3);
         player.update(&session, 0.01);
@@ -347,7 +405,7 @@ mod tests {
     #[test]
     fn a_new_look_is_drawn_without_starting_over() {
         let mut session = Session::new(short_game());
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         arrive(&mut player, &session, 0.0);
         player.toggle();
         player.take_redraw();
@@ -360,7 +418,7 @@ mod tests {
     #[test]
     fn a_finished_video_stays_and_can_start_over() {
         let session = Session::new(short_game());
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         arrive(&mut player, &session, 0.0);
         let mut now = 0.0;
         while player.state() != State::Finished {
@@ -377,11 +435,46 @@ mod tests {
     }
 
     #[test]
+    fn nothing_but_the_user_pauses() {
+        let mut session = Session::new(short_game());
+        let mut player = Player::new(Sound::silent(), || {});
+        let mut now = 0.0;
+        for step in 0..1500_u32 {
+            // Smooth stretches, hiccups, and a window that was hidden for a while.
+            now += match step % 200 {
+                90 => 0.4,
+                150 => 60.0,
+                _ => 1.0 / 60.0,
+            };
+            match step % 350 {
+                60 => edit(&mut session, |c| c.seed += 1),
+                120 => edit(&mut session, |c| ball_mut(c).goal = 31),
+                180 => session.undo(),
+                240 => edit(&mut session, |c| c.sound.volume = 0.0),
+                300 => session.replace(short_game()),
+                _ => {}
+            }
+            player.update(&session, now);
+            player.speak();
+            assert_ne!(player.state(), State::Paused, "{step}");
+            assert_ne!(player.state(), State::Failed, "{step}");
+            // It goes on by itself, or tells that it waits for something.
+            assert!(
+                player.wait(now).is_some()
+                    || player.arriving.is_some()
+                    || player.state() == State::Finished,
+                "{step}"
+            );
+            thread::sleep(Duration::from_micros(500));
+        }
+    }
+
+    #[test]
     fn without_valid_settings_there_is_nothing_to_play() {
         let mut config = short_game();
         ball_mut(&mut config).goal = 31;
         let mut session = Session::new(config);
-        let mut player = Player::new(|| {});
+        let mut player = Player::new(Sound::silent(), || {});
         player.update(&session, 0.0);
         player.toggle();
         player.restart();

@@ -1,18 +1,18 @@
-//! The main window: settings on the left, preview on the right, buttons and status below.
+//! The main window: buttons above, settings on the left, preview on the right, status below.
 
 use std::{error::Error, time::Duration};
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Key, Modifiers, RichText};
 
 use crate::{
-    brand::Logo,
-    panel::Panel,
+    panel::{self, Panel},
     preview::Preview,
     settings::{
         random::{self, Rng},
         session::Session,
         store::{self, SaveState, Saver},
     },
+    templates::{Event, Templates},
     theme,
 };
 
@@ -22,13 +22,15 @@ pub const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(720.0, 430.0);
 /// Height of the title bar and the taskbar of Windows, in points.
 const SYSTEM_BARS: f32 = 84.0;
 
-const LOGO_WIDTH: f32 = 160.0;
 const PANEL_WIDTH: f32 = 400.0;
+/// Extra space between buttons that do not belong together.
+const BUTTON_GROUP_GAP: f32 = 12.0;
+/// Folder of the templates, inside the one of the settings.
+const TEMPLATES: &str = "sablonlar";
 /// Settings are written once nothing changed for this long.
 const SAVE_PAUSE: Duration = Duration::from_millis(500);
 
 pub struct StudioApp {
-    logo: Logo,
     preview: Preview,
     controls: Controls,
     /// `None` when the settings cannot be stored.
@@ -47,7 +49,11 @@ impl StudioApp {
 
         let mut rng = Rng::from_system();
         let fresh = random::fresh(&mut rng);
-        let (config, notice, saver) = match store::user_folder() {
+        let folder = store::user_folder();
+        let ctx = cc.egui_ctx.clone();
+        let library = folder.as_ref().map(|folder| folder.join(TEMPLATES));
+        let templates = Templates::new(library, move || ctx.request_repaint());
+        let (config, notice, saver) = match folder {
             Some(folder) => {
                 let loaded = store::load(&folder, fresh);
                 let ctx = cc.egui_ctx.clone();
@@ -64,9 +70,8 @@ impl StudioApp {
             }
         };
         let mut app = Self {
-            logo: Logo::new()?,
             preview: Preview::new(state, cc.egui_ctx.clone())?,
-            controls: Controls::new(config, rng, notice),
+            controls: Controls::new(config, rng, notice, templates),
             saver,
             saved_revision: 0,
             size_checked: false,
@@ -97,6 +102,11 @@ impl eframe::App for StudioApp {
             }
         }
 
+        // Before any button can take it for a click.
+        if take_space(ui) {
+            self.preview.toggle();
+        }
+
         let gap = theme::GAP;
         let card = egui::Frame::new()
             .corner_radius(theme::CARD_RADIUS)
@@ -107,27 +117,35 @@ impl eframe::App for StudioApp {
         egui::CentralPanel::default()
             .frame(backdrop)
             .show(ui, |ui| {
-                let mut footer = egui::Frame::new();
-                footer.inner_margin.top = gap / 2;
-                egui::Panel::bottom("actions")
+                let mut above = egui::Frame::new();
+                above.inner_margin.bottom = gap * 3 / 4;
+                egui::Panel::top("toolbar")
                     .resizable(false)
                     .show_separator_line(false)
-                    .frame(footer)
-                    .show(ui, |ui| self.controls.footer(ui, saving.as_ref()));
+                    .frame(above)
+                    .show(ui, |ui| self.controls.toolbar(ui));
 
+                let mut below = egui::Frame::new();
+                below.inner_margin.top = gap / 2;
+                egui::Panel::bottom("status")
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(below)
+                    .show(ui, |ui| self.controls.status_line(ui, saving.as_ref()));
+
+                // The list scrolls all the way to the lower edge.
+                let mut list = card.fill(theme::GROUND);
+                list.inner_margin.top = gap * 3 / 4;
+                list.inner_margin.bottom = 0;
+                list.inner_margin.left -= panel::TITLE_PADDING as i8;
+                list.inner_margin.right -= panel::TITLE_PADDING as i8;
                 egui::Panel::left("settings")
                     .resizable(false)
                     .show_separator_line(false)
                     .exact_size(PANEL_WIDTH)
-                    .frame(card.fill(theme::GROUND))
+                    .frame(list)
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink(false)
-                            .show(ui, |ui| {
-                                self.logo.show(ui, LOGO_WIDTH);
-                                ui.add_space(6.0);
-                                self.controls.panel(ui);
-                            });
+                        panel::scrolling(ui, |ui| self.controls.panel(ui));
                     });
 
                 let mut stage = card.fill(theme::STAGE).inner_margin(gap / 2);
@@ -136,6 +154,8 @@ impl eframe::App for StudioApp {
                     self.preview.show(ui, &self.controls.session);
                 });
             });
+
+        self.controls.dialogs(ui.ctx());
 
         if self.controls.session.revision() != self.saved_revision {
             self.save();
@@ -147,6 +167,72 @@ impl eframe::App for StudioApp {
             saver.finish();
         }
     }
+}
+
+/// Seconds after the window came to the front in which a pressed space bar may be one that was
+/// held down for another window. Windows repeats a held key after half a second at first.
+const HELD_FROM_BEFORE: f64 = 0.6;
+
+/// The space bar since the window came to the front.
+#[derive(Clone, Copy)]
+struct Front {
+    since: f64,
+    /// It went down, and what follows tells whether it was new: then it comes up again. One that
+    /// was held all the time repeats instead.
+    is_unclear: bool,
+}
+
+/// Whether the space bar was pressed to play or pause.
+///
+/// It always means that, whichever button was used last; Enter works on buttons. Only in a text
+/// it writes a space, and dialogs keep it for themselves.
+pub fn take_space(ui: &egui::Ui) -> bool {
+    let ctx = ui.ctx();
+    let id = egui::Id::unique("space bar since the window came to the front");
+    let now = ui.input(|input| input.time);
+    let mut front = ctx.data(|data| data.get_temp(id)).unwrap_or(Front {
+        since: f64::NEG_INFINITY,
+        is_unclear: false,
+    });
+    let is_taken =
+        ctx.text_edit_focused() || ctx.memory(|memory| !memory.allows_interaction(ui.layer_id()));
+    front.is_unclear &= !is_taken;
+    let mut pressed = false;
+    ui.input_mut(|input| {
+        input.events.retain(|event| match event {
+            egui::Event::WindowFocused(_) => {
+                front = Front {
+                    since: now,
+                    is_unclear: false,
+                };
+                true
+            }
+            egui::Event::Key {
+                key: Key::Space,
+                pressed: false,
+                ..
+            } => {
+                pressed |= std::mem::take(&mut front.is_unclear);
+                true
+            }
+            egui::Event::Key {
+                key: Key::Space,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } if *modifiers == Modifiers::NONE && !is_taken => {
+                // Holding it down does not count again.
+                let is_first = !repeat;
+                front.is_unclear = is_first && now - front.since < HELD_FROM_BEFORE;
+                pressed |= is_first && !front.is_unclear;
+                false
+            }
+            _ => true,
+        });
+    });
+    ctx.data_mut(|data| data.insert_temp(id, front));
+    pressed
 }
 
 /// Whether the window in its usual size leaves the bars of the system visible.
@@ -162,17 +248,24 @@ struct Controls {
     /// Stays until the user has read it.
     notice: Option<String>,
     /// Result of the last button, and the revision it belongs to.
-    message: Option<(u64, &'static str)>,
+    message: Option<(u64, String)>,
+    templates: Templates,
 }
 
 impl Controls {
-    fn new(config: sekans_config::ProjectConfig, rng: Rng, notice: Option<String>) -> Self {
+    fn new(
+        config: sekans_config::ProjectConfig,
+        rng: Rng,
+        notice: Option<String>,
+        templates: Templates,
+    ) -> Self {
         Self {
             session: Session::new(config),
             panel: Panel::new(),
             rng,
             notice,
             message: None,
+            templates,
         }
     }
 
@@ -196,50 +289,77 @@ impl Controls {
         self.panel.show(ui, &mut self.session, &mut self.rng);
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui, saving: Option<&SaveState>) {
-        ui.horizontal_wrapped(|ui| {
-            let shuffle = ui.button("Rastgele").on_hover_text(
-                "Yeni bir şans numarası ve güzel sonuç veren oyun ayarları seçer; yazılar, ses \
-                 ve görünüm değişmez.",
-            );
-            if shuffle.clicked() {
-                let config = random::shuffled(self.session.config(), &mut self.rng);
-                self.session.replace(config);
-                self.say("Rastgele ayarlar seçildi. “Geri al” öncekine döndürür.");
-            }
-            let undo = ui
-                .add_enabled(self.session.can_undo(), egui::Button::new("Geri al"))
-                .on_hover_text("Son değişikliği geri alır.")
-                .on_disabled_hover_text("Geri alınacak bir değişiklik yok.");
-            if undo.clicked() {
-                self.session.undo();
-                self.say("Son değişiklik geri alındı.");
-            }
-            let reset = ui
-                .button("Varsayılana dön")
-                .on_hover_text("Yazılar ve ses dahil bütün ayarları baştaki hâline getirir.");
-            if reset.clicked() {
-                self.session.replace(random::fresh(&mut self.rng));
-                self.say("Varsayılan ayarlara dönüldü. “Geri al” öncekine döndürür.");
-            }
-            not_ready(
-                ui,
-                "Şablon Kaydet",
-                "Henüz hazır değil: şablonlar sonraki sürümlerde.",
-            );
-            not_ready(
-                ui,
-                "VİDEO ÜRET",
-                "Henüz hazır değil: video üretimi sonraki sürümlerde.",
-            );
+    /// The main action is on the right, everything else on the left.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            let make = "Video üret";
+            let spacing = ui.spacing().item_spacing.x;
+            let others = ui.available_width() - button_width(ui, make) - spacing;
+            // A second row rather than running into the main button.
+            ui.allocate_ui(egui::vec2(others, theme::CONTROL_HEIGHT), |ui| {
+                ui.horizontal_wrapped(|ui| self.other_actions(ui));
+            });
+            let right = egui::Layout::right_to_left(egui::Align::Min);
+            ui.with_layout(right, |ui| {
+                theme::primary_button(ui, false, make)
+                    .on_disabled_hover_text("Henüz hazır değil: video üretimi sonraki sürümlerde.");
+            });
         });
+    }
+
+    fn other_actions(&mut self, ui: &mut egui::Ui) {
+        let shuffle = ui.button("Rastgele").on_hover_text(
+            "Yeni bir şans numarası ve güzel sonuç veren oyun ayarları seçer; yazılar, ses ve \
+             görünüm değişmez.",
+        );
+        if shuffle.clicked() {
+            let config = random::shuffled(self.session.config(), &mut self.rng);
+            self.session.replace(config);
+            self.say("Rastgele ayarlar seçildi. “Geri al” öncekine döndürür.");
+        }
+        let undo = ui
+            .add_enabled(self.session.can_undo(), egui::Button::new("Geri al"))
+            .on_hover_text("Son değişikliği geri alır.")
+            .on_disabled_hover_text("Geri alınacak bir değişiklik yok.");
+        if undo.clicked() {
+            self.session.undo();
+            self.say("Son değişiklik geri alındı.");
+        }
+        ui.add_space(BUTTON_GROUP_GAP);
+        self.templates.buttons(ui, &self.session);
+        ui.add_space(BUTTON_GROUP_GAP);
+        let reset = ui
+            .add(theme::quiet_button("Varsayılana dön"))
+            .on_hover_text("Yazılar ve ses dahil bütün ayarları baştaki hâline getirir.");
+        if reset.clicked() {
+            self.session.replace(random::fresh(&mut self.rng));
+            self.say("Varsayılan ayarlara dönüldü. “Geri al” öncekine döndürür.");
+        }
+    }
+
+    fn status_line(&self, ui: &mut egui::Ui, saving: Option<&SaveState>) {
         let (text, color) = self.status(ui.visuals(), saving);
         ui.label(RichText::new(text).color(color).small());
     }
 
+    /// Windows on top of everything else.
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        match self.templates.show(ctx) {
+            Some(Event::Saved(name)) => self.say(format!("“{name}” şablonu kaydedildi.")),
+            Some(Event::Load(name, config)) => {
+                self.session.replace(*config);
+                self.say(format!(
+                    "“{name}” yüklendi; şans numarası da şablondan geldi. Aynı ayarlarla başka \
+                     bir video için “Yeni numara”ya bas. “Geri al” öncekine döndürür."
+                ));
+            }
+            None => {}
+        }
+    }
+
     /// Remembers a message until the next change.
-    fn say(&mut self, message: &'static str) {
-        self.message = Some((self.session.revision(), message));
+    fn say(&mut self, message: impl Into<String>) {
+        self.message = Some((self.session.revision(), message.into()));
     }
 
     /// The most important thing to know right now.
@@ -260,14 +380,14 @@ impl Controls {
                 visuals.error_fg_color,
             ),
             (Some(_), 1..) => (
-                "Bazı ayarlar birbirine uymuyor; soldaki turuncu yazılara bak. Değişikliklerin \
-                 saklanıyor."
+                "Bazı ayarlar birbirine uymuyor; soldaki “düzeltilmeli” yazan bölüme bak. \
+                 Değişikliklerin saklanıyor."
                     .to_owned(),
                 visuals.error_fg_color,
             ),
-            (Some(state), 0) => match (self.message, state) {
-                (Some((revision, message)), _) if revision == self.session.revision() => {
-                    (message.to_owned(), calm)
+            (Some(state), 0) => match (&self.message, state) {
+                (Some((revision, message)), _) if *revision == self.session.revision() => {
+                    (message.clone(), calm)
                 }
                 (_, SaveState::Saving) => ("Ayarlar kaydediliyor...".to_owned(), calm),
                 _ => ("Ayarlar kaydedildi.".to_owned(), calm),
@@ -276,10 +396,13 @@ impl Controls {
     }
 }
 
-/// A button for something that does not exist yet.
-fn not_ready(ui: &mut egui::Ui, name: &str, reason: &str) {
-    ui.add_enabled(false, egui::Button::new(name))
-        .on_disabled_hover_text(reason);
+/// Width of a button with this name.
+fn button_width(ui: &egui::Ui, name: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font, egui::Color32::WHITE);
+    text.size().x + 2.0 * ui.spacing().button_padding.x
 }
 
 #[cfg(test)]
@@ -287,7 +410,10 @@ mod tests {
     use sekans_config::ProjectConfig;
 
     use super::*;
-    use crate::{screen::Screen, settings::ball_mut};
+    use crate::{
+        screen::Screen,
+        settings::{ball_mut, store::tests::TestFolder},
+    };
 
     #[test]
     fn small_screens_start_with_a_maximized_window() {
@@ -303,7 +429,7 @@ mod tests {
     fn the_status_tells_the_most_important_thing() {
         let visuals = egui::Visuals::dark();
         let mut config = ProjectConfig::default();
-        let new = |config| Controls::new(config, Rng::new(1), None);
+        let new = |config| Controls::new(config, Rng::new(1), None, Templates::new(None, || {}));
         let status = |controls: &Controls, saving| controls.status(&visuals, saving).0;
 
         let mut controls = new(config.clone());
@@ -326,13 +452,19 @@ mod tests {
     fn the_buttons_change_the_settings_and_undo_brings_them_back() {
         let mut start = ProjectConfig::default();
         start.texts.title = "Benim başlığım".to_owned();
-        let controls = Controls::new(start.clone(), Rng::new(1), Some("Bilgi".to_owned()));
+        let controls = Controls::new(
+            start.clone(),
+            Rng::new(1),
+            Some("Bilgi".to_owned()),
+            Templates::new(None, || {}),
+        );
         let mut screen = Screen::new(controls, |controls, ui| {
+            controls.toolbar(ui);
             controls.panel(ui);
-            controls.footer(ui, Some(&SaveState::Saved));
+            controls.status_line(ui, Some(&SaveState::Saved));
         });
         assert!(screen.is_disabled("Geri al"));
-        for name in ["Şablon Kaydet", "VİDEO ÜRET"] {
+        for name in ["Şablon kaydet", "Video üret"] {
             assert!(screen.is_disabled(name), "{name}");
             screen.click(name);
         }
@@ -354,5 +486,225 @@ mod tests {
         assert!(screen.shows("Bilgi"));
         screen.click("Tamam");
         assert!(!screen.shows("Bilgi"));
+    }
+
+    /// Everything but the preview; the space bar is only counted.
+    struct Desk {
+        controls: Controls,
+        toggles: u32,
+    }
+
+    fn desk(templates: Templates) -> Screen<Desk> {
+        let config = ProjectConfig::default();
+        let desk = Desk {
+            controls: Controls::new(config, Rng::new(1), None, templates),
+            toggles: 0,
+        };
+        Screen::with_width(MIN_WINDOW_SIZE.x, desk, |desk, ui| {
+            desk.toggles += u32::from(take_space(ui));
+            desk.controls.toolbar(ui);
+            desk.controls.panel(ui);
+            desk.controls.status_line(ui, Some(&SaveState::Saved));
+            desk.controls.dialogs(ui.ctx());
+        })
+    }
+
+    fn space(pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn the_space_bar_leaves_the_focused_button_alone() {
+        let mut screen = desk(Templates::new(None, || {}));
+        let button = screen.bounds("Yeni numara");
+        let mut steps = 0;
+        while screen.focused() != Some(button) {
+            screen.press(Key::Tab);
+            steps += 1;
+            assert!(steps < 200, "never gets there");
+        }
+        let seed = |screen: &Screen<Desk>| screen.state.controls.session.config().seed;
+        let start = seed(&screen);
+        for toggles in 1..=3 {
+            screen.press(Key::Space);
+            assert_eq!((seed(&screen), screen.state.toggles), (start, toggles));
+        }
+        assert_eq!(screen.focused(), Some(button));
+        screen.press(Key::Enter);
+        assert_ne!(seed(&screen), start);
+        assert_eq!(screen.state.toggles, 3);
+    }
+
+    #[test]
+    fn a_space_bar_held_for_another_window_does_not_pause() {
+        let mut screen = desk(Templates::new(None, || {}));
+        // Held down, it counts once.
+        for _ in 0..5 {
+            screen.frame(vec![space(true)]);
+        }
+        assert_eq!(screen.state.toggles, 1);
+        // egui forgets held keys when the window changes, so the next repetition looks new.
+        screen.frame(vec![egui::Event::WindowFocused(false)]);
+        screen.frame(vec![egui::Event::WindowFocused(true)]);
+        for _ in 0..5 {
+            screen.frame(vec![space(true)]);
+        }
+        assert_eq!(screen.state.toggles, 1);
+        screen.frame(vec![space(false)]);
+        screen.press(Key::Space);
+        assert_eq!(screen.state.toggles, 2);
+    }
+
+    #[test]
+    fn a_new_press_right_after_the_window_came_to_the_front_counts() {
+        let mut screen = desk(Templates::new(None, || {}));
+        for toggles in 1..=3 {
+            screen.frame(vec![egui::Event::WindowFocused(true)]);
+            screen.press(Key::Space);
+            assert_eq!(screen.state.toggles, toggles);
+        }
+        // All within one frame.
+        let focus = egui::Event::WindowFocused(true);
+        screen.frame(vec![focus.clone(), space(true), space(false)]);
+        assert_eq!(screen.state.toggles, 4);
+        // Held for another window and let go here, without a repetition in between.
+        screen.frame(vec![focus]);
+        screen.frame(vec![space(false)]);
+        assert_eq!(screen.state.toggles, 4);
+    }
+
+    /// Lets the disk work until this text is there, or gone.
+    fn wait(screen: &mut Screen<Desk>, text: &str, is_there: bool) {
+        for _ in 0..2000 {
+            if screen.shows(text) == is_there {
+                // A dialog needs a moment to find its place.
+                screen.frame(vec![]);
+                screen.frame(vec![]);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            screen.frame(vec![]);
+        }
+        panic!("{text}: {is_there}");
+    }
+
+    fn write(screen: &mut Screen<Desk>, text: &str) {
+        screen.frame(vec![egui::Event::Text(text.to_owned())]);
+    }
+
+    #[test]
+    fn templates_are_saved_loaded_and_deleted_in_their_dialogs() {
+        let folder = TestFolder::new();
+        let mut screen = desk(Templates::new(Some(folder.0.clone()), || {}));
+        let seed = |screen: &Screen<Desk>| screen.state.controls.session.config().seed;
+        assert!(screen.is_disabled("Şablonlar"), "there are none yet");
+
+        // The name can be typed at once, with a space in it, and Enter saves.
+        screen.click("Şablon kaydet");
+        wait(&mut screen, "Vazgeç", true);
+        assert!(screen.is_disabled("Kaydet"));
+        write(&mut screen, "Neon");
+        screen.press(Key::Space);
+        write(&mut screen, " gece");
+        assert_eq!(screen.state.toggles, 0);
+        let first = seed(&screen);
+        screen.press(Key::Enter);
+        wait(&mut screen, "Vazgeç", false);
+        assert!(screen.shows("“Neon gece” şablonu kaydedildi."));
+
+        // The same name again: Enter never overwrites, the button does.
+        screen.click("Yeni numara");
+        let second = seed(&screen);
+        assert_ne!(second, first);
+        screen.click("Şablon kaydet");
+        wait(&mut screen, "Vazgeç", true);
+        write(&mut screen, "neon GECE");
+        screen.press(Key::Enter);
+        wait(&mut screen, "Üzerine yaz", true);
+        let taken = "Bu adda bir şablon zaten var. Başka bir ad yaz ya da üzerine yaz.";
+        assert!(screen.shows(taken));
+        screen.press(Key::Enter);
+        assert!(screen.shows(taken));
+        screen.click("Vazgeç");
+        wait(&mut screen, "Vazgeç", false);
+
+        // Loading brings the first number, because nothing was overwritten.
+        screen.click("Şablonlar");
+        wait(&mut screen, "Yükle", true);
+        screen.click("Yükle");
+        wait(&mut screen, "Kapat", false);
+        assert_eq!(seed(&screen), first);
+        screen.click("Geri al");
+        assert_eq!(seed(&screen), second);
+
+        // Now it is overwritten.
+        screen.click("Şablon kaydet");
+        wait(&mut screen, "Vazgeç", true);
+        write(&mut screen, "Neon gece");
+        screen.press(Key::Enter);
+        wait(&mut screen, "Üzerine yaz", true);
+        screen.click("Üzerine yaz");
+        wait(&mut screen, "Vazgeç", false);
+        screen.click("Yeni numara");
+        screen.click("Şablonlar");
+        wait(&mut screen, "Yükle", true);
+        screen.click("Yükle");
+        wait(&mut screen, "Kapat", false);
+        assert_eq!(seed(&screen), second);
+
+        // Deleting asks first. With the last one the dialog closes.
+        let files = || std::fs::read_dir(&folder.0).unwrap().count();
+        screen.click("Şablonlar");
+        wait(&mut screen, "Sil", true);
+        screen.click("Sil");
+        wait(
+            &mut screen,
+            "“Neon gece” silinsin mi? Bu geri alınamaz.",
+            true,
+        );
+        screen.click("Hayır");
+        wait(&mut screen, "Sil", true);
+        assert_eq!(files(), 1);
+        screen.click("Sil");
+        wait(&mut screen, "Evet, sil", true);
+        screen.click("Evet, sil");
+        wait(&mut screen, "Kapat", false);
+        assert_eq!(files(), 0);
+        assert!(screen.is_disabled("Şablonlar"));
+        assert_eq!(seed(&screen), second, "the settings stay");
+    }
+
+    #[test]
+    fn the_toolbar_fits_into_the_smallest_window() {
+        let controls = Controls::new(
+            ProjectConfig::default(),
+            Rng::new(1),
+            None,
+            Templates::new(None, || {}),
+        );
+        let width = MIN_WINDOW_SIZE.x - 2.0 * f32::from(theme::GAP);
+        let screen = Screen::with_width(width, controls, |controls, ui| controls.toolbar(ui));
+        let names = [
+            "Rastgele",
+            "Geri al",
+            "Şablon kaydet",
+            "Şablonlar",
+            "Varsayılana dön",
+            "Video üret",
+        ];
+        let buttons = names.map(|name| screen.bounds(name));
+        for pair in buttons.windows(2) {
+            assert!(pair[0].right() + 7.0 <= pair[1].left(), "{pair:?}");
+            assert_eq!(pair[0].y_range(), pair[1].y_range());
+        }
+        assert_eq!(buttons[0].height(), theme::CONTROL_HEIGHT);
+        assert_eq!(buttons[0].left(), 0.0);
+        assert!((buttons[5].right() - width).abs() < 1.0, "{buttons:?}");
     }
 }

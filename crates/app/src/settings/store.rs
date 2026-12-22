@@ -4,7 +4,9 @@
 //! not, they are kept next to it as a draft.
 
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsStr,
+    fs, io,
     io::Write as _,
     mem,
     path::{Path, PathBuf},
@@ -59,14 +61,12 @@ pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
     };
 
     let base = stored.as_ref().ok().cloned().flatten();
-    let draft = fs::read_to_string(folder.join(DRAFT_FILE))
-        .ok()
-        .and_then(|text| draft::decode(&text, base.as_ref().unwrap_or(&fresh)));
+    let (draft, draft_problem) = load_draft(folder, base.as_ref().unwrap_or(&fresh));
     let start = match (&draft, &stored) {
         (Some(_), _) => "yarım kalan son değişikliklerle",
         _ => "varsayılan ayarlarla",
     };
-    let (notice, writable) = match stored {
+    let (mut notice, mut writable) = match stored {
         Ok(_) => (None, true),
         Err(reason) => match put_aside(&path) {
             Ok(backup) => (
@@ -87,6 +87,12 @@ pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
         },
     };
 
+    if let Some(problem) = draft_problem {
+        writable &= problem.writable;
+        let parts = notice.into_iter().chain([problem.notice]);
+        notice = Some(parts.collect::<Vec<_>>().join("\n\n"));
+    }
+
     let mut config = draft.or(base).unwrap_or(fresh);
     // These settings are for the next video, whatever version stored them.
     APP_VERSION.clone_into(&mut config.app_version);
@@ -94,6 +100,59 @@ pub fn load(folder: &Path, fresh: ProjectConfig) -> Loaded {
         config,
         notice,
         writable,
+    }
+}
+
+/// Why the draft was not used.
+struct DraftProblem {
+    notice: String,
+    /// Not when the next writing would destroy the file.
+    writable: bool,
+}
+
+/// Reads the unfinished changes, if there are any. The first writing deletes or replaces the
+/// file, so one that cannot be used is put aside first.
+fn load_draft(
+    folder: &Path,
+    base: &ProjectConfig,
+) -> (Option<ProjectConfig>, Option<DraftProblem>) {
+    let path = folder.join(DRAFT_FILE);
+    let problem = |notice, writable| (None, Some(DraftProblem { notice, writable }));
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return (None, None),
+        Err(error) => {
+            let notice = format!(
+                "Yarım kalan değişikliklerin dosyası açılamadı ({}). Dosyaya dokunulmadı; onu \
+                 korumak için bu oturumdaki değişiklikler kaydedilmeyecek.",
+                explain(&error)
+            );
+            return problem(notice, false);
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    if let Some(config) = draft::decode(&text, base) {
+        return (Some(config), None);
+    }
+    let reason = if draft::is_newer(&text) {
+        "Yarım kalan değişiklikler Sekans'ın daha yeni bir sürümüyle kaydedilmiş, bu yüzden \
+         kullanılamadı."
+    } else {
+        "Yarım kalan değişikliklerin dosyası bozulmuş, bu yüzden kullanılamadı."
+    };
+    match put_aside(&path) {
+        Ok(backup) => {
+            let notice = format!("{reason} Dosya silinmedi, “{backup}” adıyla saklandı.");
+            problem(notice, true)
+        }
+        Err(error) => {
+            let notice = format!(
+                "{reason} Dosya yedeklenemedi ({}); ona dokunmamak için bu oturumdaki \
+                 değişiklikler kaydedilmeyecek.",
+                explain(&error)
+            );
+            problem(notice, false)
+        }
     }
 }
 
@@ -113,8 +172,10 @@ fn parse(bytes: &[u8]) -> Result<ProjectConfig, String> {
 
 /// Renames the file to a free backup name and returns that name.
 fn put_aside(path: &Path) -> io::Result<String> {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(path.file_stem()), part(path.extension()));
     for number in 1..=MAX_BACKUPS {
-        let name = format!("ayarlar-yedek-{number}.json");
+        let name = format!("{stem}-yedek-{number}.{extension}");
         let backup = path.with_file_name(&name);
         if !backup.try_exists()? {
             fs::rename(path, backup)?;
@@ -124,7 +185,7 @@ fn put_aside(path: &Path) -> io::Result<String> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-fn explain(error: &io::Error) -> String {
+pub fn explain(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::PermissionDenied => "izin yok veya dosya kullanımda".to_owned(),
         io::ErrorKind::StorageFull => "diskte yer yok".to_owned(),
@@ -166,6 +227,10 @@ impl Saver {
                     // Nobody listens any more when the application closes.
                     let _ = outgoing.send(pending.write(&folder));
                     wake();
+                }
+                // The last chance before the application closes. Only one, because it waits.
+                if !pending.is_empty() {
+                    let _ = outgoing.send(pending.write(&folder));
                 }
             })?;
         Ok(Self {
@@ -236,6 +301,10 @@ impl Pending {
         true
     }
 
+    fn is_empty(&self) -> bool {
+        self.valid.is_none() && self.draft.is_none()
+    }
+
     fn add(&mut self, config: ProjectConfig) {
         if config.validate().is_ok() {
             self.valid = Some(config);
@@ -266,7 +335,7 @@ impl Pending {
 }
 
 /// Replaces the file in one step, so that it is never half written.
-fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
     // Two running copies of the application must not share this name.
     let temporary = path.with_extension(format!("{}.tmp", process::id()));
     let result = write_synced(&temporary, text).and_then(|()| rename_patiently(&temporary, path));
@@ -297,7 +366,7 @@ fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -306,10 +375,10 @@ mod tests {
     const PAUSE: Duration = Duration::from_millis(30);
 
     /// A folder of its own for each test, never the one of the user.
-    struct TestFolder(PathBuf);
+    pub struct TestFolder(pub PathBuf);
 
     impl TestFolder {
-        fn new() -> Self {
+        pub fn new() -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = env::temp_dir().join(format!("sekans-ayar-{}-{number}", process::id()));
@@ -479,11 +548,82 @@ mod tests {
         let loaded = folder.load();
         assert_eq!(loaded.config, unfinished(6));
         assert!(loaded.notice.unwrap().contains("yarım kalan"));
-        // A damaged draft is no reason to complain about good settings.
+    }
+
+    /// The first writing of a session, as the application does it.
+    fn save_if_allowed(folder: &TestFolder, loaded: &Loaded) {
+        if loaded.writable {
+            let mut saver = folder.saver();
+            saver.save(&loaded.config);
+            saver.finish();
+            assert_eq!(saver.state(), &SaveState::Saved);
+        }
+    }
+
+    #[test]
+    fn a_draft_that_cannot_be_used_is_put_aside_and_explained() {
+        let folder = TestFolder::new();
         folder.write(SETTINGS_FILE, changed(7).to_json().unwrap());
-        folder.write(DRAFT_FILE, b"\xff");
+        let newer = "sekans-taslak 2\nseed=4\n".as_bytes();
+        let cases: [(&[u8], &str); 4] = [
+            (newer, "daha yeni bir sürümüyle"),
+            (b"\xff\xfe", "bozulmuş"),
+            (b"", "bozulmuş"),
+            (b"baska bir sey", "bozulmuş"),
+        ];
+        for (index, (bytes, reason)) in cases.into_iter().enumerate() {
+            folder.write(DRAFT_FILE, bytes);
+            let loaded = folder.load();
+            assert_eq!(loaded.config, changed(7));
+            assert!(loaded.writable);
+            save_if_allowed(&folder, &loaded);
+            let backup = format!("ayarlar-taslak-yedek-{}.txt", index + 1);
+            let notice = loaded.notice.unwrap();
+            for part in [reason, "silinmedi", &backup] {
+                assert!(notice.contains(part), "{notice}");
+            }
+            assert_eq!(fs::read(folder.0.join(&backup)).unwrap(), bytes);
+            assert_eq!(folder.load().notice, None, "said only once");
+        }
+    }
+
+    #[test]
+    fn two_unusable_files_are_both_kept_and_explained() {
+        let folder = TestFolder::new();
+        folder.write(SETTINGS_FILE, "{");
+        folder.write(DRAFT_FILE, "sekans-taslak 2\nseed=4\n");
         let loaded = folder.load();
-        assert_eq!((loaded.config, loaded.notice), (changed(7), None));
+        assert_eq!(loaded.config, fresh());
+        let backups = ["ayarlar-taslak-yedek-1.txt", "ayarlar-yedek-1.json"];
+        assert_eq!(folder.names(), backups);
+        let notice = loaded.notice.unwrap();
+        assert!(backups.iter().all(|name| notice.contains(name)), "{notice}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_draft_is_never_touched() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let folder = TestFolder::new();
+        folder.write(SETTINGS_FILE, changed(7).to_json().unwrap());
+        let text = draft::encode(&unfinished(8));
+        folder.write(DRAFT_FILE, &text);
+        // Another program that shares the file with nobody.
+        let mut options = fs::OpenOptions::new();
+        let lock = options.read(true).share_mode(0);
+        let lock = lock.open(folder.0.join(DRAFT_FILE)).unwrap();
+        let loaded = folder.load();
+        drop(lock);
+        assert_eq!(loaded.config, changed(7));
+        assert!(!loaded.writable, "it may be free again when it is saved");
+        let notice = loaded.notice.as_ref().unwrap();
+        for part in ["Yarım kalan", "dokunulmadı", "kaydedilmeyecek"] {
+            assert!(notice.contains(part), "{notice}");
+        }
+        save_if_allowed(&folder, &loaded);
+        assert_eq!(folder.read(DRAFT_FILE), text);
+        assert_eq!(folder.load().config, unfinished(8), "next time it is back");
     }
 
     #[test]
@@ -520,6 +660,41 @@ mod tests {
         let kept = ProjectConfig::from_json(&folder.read(SETTINGS_FILE));
         assert_eq!(kept, Ok(changed(8)));
         assert_eq!(ball(&folder.load().config).ball_radius, 18.0);
+    }
+
+    /// A saver whose first writing failed because of `obstacle`.
+    fn failed_saver(folder: &TestFolder, obstacle: &Path) -> Saver {
+        fs::create_dir(obstacle).unwrap();
+        let mut saver = folder.saver();
+        saver.save(&changed(8));
+        let start = Instant::now();
+        while saver.state() == &SaveState::Saving && start.elapsed().as_secs() < 20 {
+            thread::sleep(PAUSE);
+        }
+        assert!(matches!(saver.state(), SaveState::Failed(_)));
+        saver
+    }
+
+    #[test]
+    fn closing_tries_a_failed_writing_once_more() {
+        let folder = TestFolder::new();
+        let obstacle = folder.0.join(SETTINGS_FILE);
+        let mut saver = failed_saver(&folder, &obstacle);
+        fs::remove_dir(&obstacle).unwrap();
+        saver.finish();
+        assert_eq!(saver.state(), &SaveState::Saved);
+        assert_eq!(folder.load().config, changed(8));
+    }
+
+    #[test]
+    fn closing_does_not_wait_long_for_a_hopeless_writing() {
+        let folder = TestFolder::new();
+        let mut saver = failed_saver(&folder, &folder.0.join(SETTINGS_FILE));
+        let start = Instant::now();
+        saver.finish();
+        assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+        assert!(matches!(saver.state(), SaveState::Failed(_)));
+        assert_eq!(folder.names(), [SETTINGS_FILE]);
     }
 
     #[test]
