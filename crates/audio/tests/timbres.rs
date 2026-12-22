@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use sekans_audio::{Frame, SAMPLE_RATE, Score, pentatonic_hz};
 use sekans_config::Timbre;
-use support::{db, demo_score, finale, hit, part, play, rms};
+use support::{click_level, db, demo_score, finale, hit, part, play, rms};
 
 const RATE: usize = SAMPLE_RATE as usize;
 
@@ -59,34 +59,6 @@ fn tone(sound: &[Frame], hz: f64) -> f64 {
         im += f64::from(frame[0]) * window * sin;
     }
     re.hypot(im) * 4.0 / sound.len() as f64
-}
-
-/// Largest value above 14 kHz. The notes hardly reach that high, but any jump does.
-fn click_level(sound: &[Frame]) -> f64 {
-    const TAPS: i32 = 64;
-    const CUTOFF: f64 = 14_000.0 / SAMPLE_RATE as f64;
-    let filter: Vec<f64> = (-TAPS..=TAPS)
-        .map(|n| {
-            let x = f64::from(n);
-            let low = if n == 0 {
-                2.0 * CUTOFF
-            } else {
-                (TAU * CUTOFF * x).sin() / (x * TAU / 2.0)
-            };
-            let window = 0.5 + 0.5 * (x * TAU / 2.0 / f64::from(TAPS + 1)).cos();
-            (f64::from(u8::from(n == 0)) - low) * window
-        })
-        .collect();
-    let left: Vec<f64> = sound.iter().map(|frame| frame[0].into()).collect();
-    left.windows(filter.len())
-        .map(|part| {
-            part.iter()
-                .zip(&filter)
-                .map(|(a, b)| a * b)
-                .sum::<f64>()
-                .abs()
-        })
-        .fold(0.0, f64::max)
 }
 
 #[test]

@@ -277,3 +277,31 @@ pub fn part(sound: &[Frame], from: f64, to: f64) -> &[Frame] {
     let index = |seconds: f64| (seconds * f64::from(SAMPLE_RATE)) as usize;
     &sound[index(from)..index(to)]
 }
+
+/// Largest value above 14 kHz. The notes hardly reach that high, but any jump does.
+pub fn click_level(sound: &[Frame]) -> f64 {
+    const TAPS: i32 = 64;
+    const CUTOFF: f64 = 14_000.0 / SAMPLE_RATE as f64;
+    let filter: Vec<f64> = (-TAPS..=TAPS)
+        .map(|n| {
+            let x = f64::from(n);
+            let low = if n == 0 {
+                2.0 * CUTOFF
+            } else {
+                (std::f64::consts::TAU * CUTOFF * x).sin() / (x * std::f64::consts::TAU / 2.0)
+            };
+            let window = 0.5 + 0.5 * (x * std::f64::consts::TAU / 2.0 / f64::from(TAPS + 1)).cos();
+            (f64::from(u8::from(n == 0)) - low) * window
+        })
+        .collect();
+    let left: Vec<f64> = sound.iter().map(|frame| frame[0].into()).collect();
+    left.windows(filter.len())
+        .map(|part| {
+            part.iter()
+                .zip(&filter)
+                .map(|(a, b)| a * b)
+                .sum::<f64>()
+                .abs()
+        })
+        .fold(0.0, f64::max)
+}

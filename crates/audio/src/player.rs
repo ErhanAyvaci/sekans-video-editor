@@ -2,10 +2,11 @@ use sekans_config::SoundConfig;
 use sekans_sim::{FINALE_DURATION, TimedEvent};
 
 use crate::crowd::Crowd;
+use crate::level::Level;
 use crate::limiter;
 use crate::synth::Synth;
 use crate::timeline::{MERGE_WINDOW, Moment, Timeline};
-use crate::{Cue, Frame, SAMPLE_RATE, samples, unit};
+use crate::{Cue, Frame, SAMPLE_RATE, samples};
 
 /// Turns events into sound, one sample at a time.
 ///
@@ -26,8 +27,7 @@ pub struct Player {
     end: Option<u64>,
     goal: bool,
     finale: bool,
-    volume: f32,
-    target_volume: f32,
+    volume: Level,
 }
 
 impl Player {
@@ -36,24 +36,23 @@ impl Player {
     pub const LATENCY: usize = (MERGE_WINDOW * SAMPLE_RATE as f64) as usize + limiter::LATENCY;
 
     pub fn new(config: &SoundConfig) -> Self {
-        let volume = unit(config.volume);
         Self {
             timeline: Timeline::new(),
             crowd: Crowd::new(),
-            synth: Synth::new(config.timbre),
+            synth: Synth::new(config),
             clock: 0,
             end: None,
             goal: false,
             finale: false,
-            volume,
-            target_volume: volume,
+            volume: Level::new(config.volume),
         }
     }
 
-    /// Changes timbre and volume while playing. Notes that already sound keep their timbre.
+    /// Changes timbre and volumes while playing. Notes that already sound keep their timbre and
+    /// move to the new volumes.
     pub fn set_sound(&mut self, config: &SoundConfig) {
-        self.synth.set_timbre(config.timbre);
-        self.target_volume = unit(config.volume);
+        self.synth.set_sound(config);
+        self.volume.set(config.volume);
     }
 
     /// Adds an event of the simulation. Events must come in order.
@@ -108,21 +107,16 @@ impl Player {
         }
         self.clock += 1;
 
-        // Moves to a new volume within a few hundredths of a second, without a step.
-        let missing = self.target_volume - self.volume;
-        self.volume = if missing.abs() < 1e-4 {
-            self.target_volume
-        } else {
-            self.volume + missing / 480.0
-        };
-        self.synth.next_frame().map(|sample| sample * self.volume)
+        let volume = self.volume.next();
+        self.synth.next_frame().map(|sample| sample * volume)
     }
 
     fn play(&mut self, moment: &Moment) {
         /// Hits must not cover the ending.
         const HIT_GAIN_IN_FINALE: f32 = 0.4;
         self.goal |= moment.goal;
-        // The first of these stands for the whole moment.
+        // The first of these stands for the whole moment, even if its volume is zero: no volume
+        // may change which notes the other sounds play.
         if moment.finale && !self.finale {
             self.finale = true;
             self.synth.finale(self.goal);
