@@ -2,10 +2,13 @@
 //! nothing here.
 
 use bytemuck::{Pod, Zeroable};
-use sekans_sim::{Arena, Material, Part, Shape as Form, Snapshot};
+use sekans_sim::{Arena, Ball, Material, Part, Shape as Form, Snapshot};
 
 use crate::{
-    scene::{ARMS, FACE, HOT_FACE, HUB, KIND_BASE, KIND_BODY, KIND_ROD, KIND_UNION, Shape, minus},
+    scene::{
+        ARMS, FACE, HOT_FACE, HUB, KIND_BASE, KIND_BODY, KIND_ELLIPSE, KIND_ROD, KIND_UNION, Shape,
+        minus,
+    },
     style::{BASE, BODY, HOUSING, ROD, Style},
 };
 
@@ -126,6 +129,14 @@ pub(crate) struct Machine {
     /// Below the ring.
     pub(crate) base: Vec<Shape>,
     pub(crate) front: Vec<Shape>,
+    faces: Vec<Face>,
+}
+
+/// Middle line of a hardened plate.
+struct Face {
+    ends: [[f32; 2]; 2],
+    thickness: f32,
+    pressure: f32,
 }
 
 impl Machine {
@@ -133,6 +144,7 @@ impl Machine {
         self.behind.clear();
         self.base.clear();
         self.front.clear();
+        self.faces.clear();
         pieces.clear();
         let parts = &snapshot.parts;
         let arena = &snapshot.arena;
@@ -153,6 +165,13 @@ impl Machine {
                 }
                 (Material::Hub, form) => self.front.extend(plain(form, HUB, pieces)),
                 (Material::Face, form) => {
+                    if let Form::Bar { ends, thickness } = form {
+                        self.faces.push(Face {
+                            ends,
+                            thickness,
+                            pressure: part.pressure,
+                        });
+                    }
                     let face = plain(form, FACE, pieces);
                     self.front.extend(face.map(|face| hot(face, part.pressure)));
                 }
@@ -169,6 +188,27 @@ impl Machine {
                 }
             }
         }
+    }
+
+    /// Light of a balloon that gets out between two faces although they hide the balloon itself.
+    /// `shape` is what the balloon looks like.
+    pub(crate) fn leak(&self, balloon: &Ball, shape: &Shape) -> Option<Shape> {
+        /// Pixels.
+        const HALF_WIDTH: f32 = 2.0;
+        let gap = |face: &Face| distance(balloon.center, face.ends) - face.thickness / 2.0;
+        let face = self.faces.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+        let closed = 1.0 - (gap(face) / HALF_WIDTH - 1.0).clamp(0.0, 1.0);
+        let strength = closed * heat(face.pressure);
+        let [x, y] = minus(face.ends[1], face.ends[0]);
+        (strength > 0.0).then(|| Shape {
+            // Its direction is that in which the balloon is pressed.
+            angle: x.atan2(-y),
+            radius: HALF_WIDTH.min(shape.half_width),
+            blur: 1.0,
+            opacity: strength,
+            kind: KIND_ELLIPSE,
+            ..*shape
+        })
     }
 
     /// The housing with a thicker rim at its mouth and a flange at the wall.
