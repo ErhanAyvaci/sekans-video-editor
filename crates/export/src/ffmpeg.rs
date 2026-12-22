@@ -1,6 +1,8 @@
 use std::io;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use crate::process::{Mode, Process};
@@ -34,9 +36,15 @@ impl FfmpegTools {
             ffprobe: ffprobe.into(),
             stall_limit: Self::STALL_LIMIT,
         };
-        for tool in [&tools.ffmpeg, &tools.ffprobe] {
-            tools.run(tool, &["-version".into()], &CancelToken::new())?;
-        }
+        // Starting one of them can take a second, so both are started at once.
+        let check = |tool| tools.run(tool, &["-version".into()], &CancelToken::new());
+        let (ffmpeg, ffprobe) = thread::scope(|scope| {
+            let ffprobe = scope.spawn(|| check(&tools.ffprobe));
+            let ffmpeg = check(&tools.ffmpeg);
+            (ffmpeg, ffprobe.join())
+        });
+        ffmpeg?;
+        ffprobe.unwrap_or_else(|panic| resume_unwind(panic))?;
         Ok(tools)
     }
 

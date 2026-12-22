@@ -1,0 +1,176 @@
+use std::any::Any;
+use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use sekans_audio::{Score, mix, write_wav};
+use sekans_config::{APP_VERSION, ProjectConfig};
+
+use crate::draw::{Rehearsal, draw_frames, mode_name, rehearse};
+use crate::stream::stream;
+use crate::{
+    CancelToken, EncoderChoice, ExportError, ExportedVideo, FfmpegTools, Mp4Writer, OutputDate,
+    OutputFiles, VideoSpec, select_encoder,
+};
+
+/// What to export and where to.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportJob<'a> {
+    /// The seed is used as it is. `app_version` is replaced with the running version.
+    pub config: &'a ProjectConfig,
+    /// Created if needed. See [`default_folder`].
+    pub folder: &'a Path,
+    /// Part of the file name.
+    pub date: OutputDate,
+}
+
+/// A finished export.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Export {
+    pub video: ExportedVideo,
+    /// Encoder in use and why others were not.
+    pub encoder: EncoderChoice,
+}
+
+/// How far an export has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub stage: Stage,
+    /// Finished frames in this stage.
+    pub frame: u64,
+    /// Number of frames in the video. Unknown until the end of [`Stage::Simulation`].
+    pub total: Option<u64>,
+}
+
+/// Steps of an export in their order. `Display` gives the Turkish name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// The game is played without pictures to find its events and its length.
+    Simulation,
+    Sound,
+    /// Frames are drawn and encoded. Takes almost all of the time.
+    Video,
+    /// FFmpeg completes the file, which is then verified.
+    Finishing,
+}
+
+impl fmt::Display for Stage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Simulation => "Oyun hesaplanıyor",
+            Self::Sound => "Ses hazırlanıyor",
+            Self::Video => "Video üretiliyor",
+            Self::Finishing => "Dosya tamamlanıyor",
+        })
+    }
+}
+
+/// `Sekans` in the user's video folder, or `None` if the system has no such folder.
+pub fn default_folder() -> Option<PathBuf> {
+    dirs::video_dir().map(|folder| folder.join("Sekans"))
+}
+
+/// Produces the MP4, JSON and script file of a config.
+///
+/// Blocks until the video is ready, so the app calls it on a thread of its own. `progress` is
+/// called after every frame, partly from other threads, and should return quickly.
+///
+/// After an error or a cancelled export no files and no FFmpeg process are left. A crash of the
+/// graphics driver, which makes the graphics library panic, is an error as well.
+pub fn export_video(
+    tools: &FfmpegTools,
+    job: ExportJob,
+    cancel: &CancelToken,
+    progress: &mut (dyn FnMut(Progress) + Send),
+) -> Result<Export, ExportError> {
+    // Nothing that `run` changes is used again after a panic.
+    catch_unwind(AssertUnwindSafe(|| run(tools, job, cancel, progress)))
+        .unwrap_or_else(|panic| Err(ExportError::Crashed(panic_text(&*panic))))
+}
+
+fn run(
+    tools: &FfmpegTools,
+    job: ExportJob,
+    cancel: &CancelToken,
+    progress: &mut (dyn FnMut(Progress) + Send),
+) -> Result<Export, ExportError> {
+    let config = ProjectConfig {
+        app_version: APP_VERSION.to_owned(),
+        ..job.config.clone()
+    };
+    // Reports bad settings and an unusable folder before any work is done.
+    let json = config.to_json().map_err(ExportError::Config)?;
+    let output = OutputFiles::reserve(job.folder, mode_name(&config), job.date)?;
+
+    // The trial takes seconds, most of them waiting for the driver.
+    let (encoder, rehearsal) = thread::scope(|scope| {
+        let encoder = scope.spawn(|| select_encoder(tools, VideoSpec::SHORTS, cancel));
+        let rehearsal = prepare(&config, output.wav_path(), cancel, progress);
+        let encoder = encoder.join().unwrap_or_else(|panic| resume_unwind(panic));
+        Ok::<_, ExportError>((encoder?, rehearsal?))
+    })?;
+
+    let total = rehearsal.frames;
+    let mut report = |stage, frame| {
+        progress(Progress {
+            stage,
+            frame,
+            total: Some(total),
+        });
+    };
+    report(Stage::Video, 0);
+    let spec = VideoSpec::SHORTS;
+    let keys = &rehearsal.keyframes;
+    let writer =
+        Mp4Writer::start_with_keyframes(tools, encoder.encoder, spec, output, keys, cancel)?;
+    let (writer, drawn) = stream(
+        writer,
+        |frame| report(Stage::Video, frame),
+        |sink| draw_frames(&config, cancel, sink),
+    )?;
+    if drawn != total {
+        return Err(ExportError::FrameCount {
+            expected: total,
+            actual: drawn,
+        });
+    }
+    report(Stage::Finishing, total);
+    let video = writer.finish(&json, &rehearsal.texts)?;
+    Ok(Export { video, encoder })
+}
+
+/// Plays the game once without pictures and writes its sound.
+fn prepare(
+    config: &ProjectConfig,
+    wav: &Path,
+    cancel: &CancelToken,
+    progress: &mut (dyn FnMut(Progress) + Send),
+) -> Result<Rehearsal, ExportError> {
+    let rehearsal = rehearse(config, cancel, |frame| {
+        progress(Progress {
+            stage: Stage::Simulation,
+            frame,
+            total: None,
+        });
+    })?;
+    progress(Progress {
+        stage: Stage::Sound,
+        frame: 0,
+        total: Some(rehearsal.frames),
+    });
+    let score = Score::from_events(&rehearsal.events, rehearsal.duration);
+    let sound = mix(&config.sound, &score).map_err(ExportError::Sound)?;
+    write_wav(wav, &sound).map_err(|source| ExportError::Output {
+        path: wav.to_path_buf(),
+        source,
+    })?;
+    Ok(rehearsal)
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> String {
+    let text = panic.downcast_ref::<String>().map(String::as_str);
+    text.or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic")
+        .to_owned()
+}

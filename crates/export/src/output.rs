@@ -5,14 +5,29 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use chrono::{Datelike, Local};
+
 use crate::ExportError;
 
-/// Date in the file name. The caller reads the clock.
+/// Date in the file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputDate {
     pub year: u16,
     pub month: u8,
     pub day: u8,
+}
+
+impl OutputDate {
+    /// Today in the time zone of the computer.
+    pub fn today() -> Self {
+        let today = Local::now().date_naive();
+        Self {
+            // Neither can fail for a real date.
+            year: u16::try_from(today.year()).unwrap_or(0),
+            month: today.month() as u8,
+            day: today.day() as u8,
+        }
+    }
 }
 
 impl fmt::Display for OutputDate {

@@ -44,12 +44,26 @@ impl Mp4Writer {
         output: OutputFiles,
         cancel: &CancelToken,
     ) -> Result<Self, ExportError> {
+        Self::start_with_keyframes(tools, encoder, spec, output, &[], cancel)
+    }
+
+    /// `keyframes` are seconds of the video at which the picture is encoded afresh, in addition
+    /// to the regular key frames every few seconds.
+    pub(crate) fn start_with_keyframes(
+        tools: &FfmpegTools,
+        encoder: Encoder,
+        spec: VideoSpec,
+        output: OutputFiles,
+        keyframes: &[f64],
+        cancel: &CancelToken,
+    ) -> Result<Self, ExportError> {
         // Checked here because FFmpeg would only report it in English after the first frames.
         File::open(output.wav_path()).map_err(|source| ExportError::Audio {
             path: output.wav_path().to_path_buf(),
             source,
         })?;
-        let args = encode_args(encoder, spec, output.wav_path(), output.video_path());
+        let (wav, mp4) = (output.wav_path(), output.video_path());
+        let args = encode_args(encoder, spec, keyframes, wav, mp4);
         Ok(Self {
             tools: tools.clone(),
             spec,
@@ -111,7 +125,13 @@ impl Mp4Writer {
     }
 }
 
-fn encode_args(encoder: Encoder, spec: VideoSpec, audio_wav: &Path, output: &Path) -> Vec<PathBuf> {
+fn encode_args(
+    encoder: Encoder,
+    spec: VideoSpec,
+    keyframes: &[f64],
+    audio_wav: &Path,
+    output: &Path,
+) -> Vec<PathBuf> {
     let size = format!("{}x{}", spec.width, spec.height);
     let fps = spec.fps.to_string();
     let mut args: Vec<PathBuf> = Vec::new();
@@ -125,6 +145,10 @@ fn encode_args(encoder: Encoder, spec: VideoSpec, audio_wav: &Path, output: &Pat
     args.push(audio_wav.to_path_buf());
     args.extend(["-map", "0:v:0", "-map", "1:a:0"].map(PathBuf::from));
     args.extend(encoder.video_args().into_iter().map(PathBuf::from));
+    if !keyframes.is_empty() {
+        let times: Vec<String> = keyframes.iter().map(|time| format!("{time:.6}")).collect();
+        args.extend(["-force_key_frames".into(), times.join(",").into()]);
+    }
     args.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"].map(PathBuf::from));
     args.push(output.to_path_buf());
     args
@@ -135,12 +159,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths_with_spaces_stay_single_arguments() {
+    fn paths_with_spaces_and_times_stay_single_arguments() {
         let wav = Path::new("C:/Geçici Ses/ses dosyası.wav");
         let mp4 = Path::new("C:/Çıktı Klasörü/ilk video.partial.mp4");
-        let args = encode_args(Encoder::H264Amf, VideoSpec::SHORTS, wav, mp4);
+        let args = encode_args(Encoder::H264Amf, VideoSpec::SHORTS, &[1.0, 2.5], wav, mp4);
         assert!(args.iter().any(|arg| arg == wav));
         assert_eq!(args.last().unwrap(), mp4);
-        assert!(args.iter().any(|arg| arg == Path::new("1080x1920")));
+        for text in ["1080x1920", "1.000000,2.500000"] {
+            assert!(args.iter().any(|arg| arg == Path::new(text)));
+        }
     }
 }

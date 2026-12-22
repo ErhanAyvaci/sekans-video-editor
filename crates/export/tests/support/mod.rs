@@ -1,4 +1,5 @@
 //! Synthetic picture and sound shared by the tests and the `encode_trial` example.
+#![allow(dead_code, reason = "not every test uses all of it")]
 
 use std::fs;
 use std::path::Path;

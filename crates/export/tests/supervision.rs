@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sekans_export::{
-    CancelToken, Encoder, ExportError, FfmpegTools, Mp4Writer, OutputDate, OutputFiles, VideoSpec,
-    select_encoder,
+    CancelToken, Encoder, ExportError, ExportJob, FfmpegFailure, FfmpegTools, Mp4Writer,
+    OutputDate, OutputFiles, VideoSpec, export_video, select_encoder,
 };
 
 const SPEC: VideoSpec = VideoSpec {
@@ -68,6 +68,12 @@ fn fake_ffmpeg(args: &[String]) {
             println!("frame={frame}\nprogress=continue");
             thread::sleep(Duration::from_millis(300));
         }
+    } else if output.contains("top-katlama") {
+        // The disk fills up while a whole export is running.
+        let mut start = vec![0; 20 * VideoSpec::SHORTS.frame_len()];
+        stdin.read_exact(&mut start).unwrap();
+        eprintln!("Error writing trailer: No space left on device");
+        std::process::exit(1);
     } else {
         panic!("unknown role: {output}");
     }
@@ -94,13 +100,14 @@ fn fake_ffprobe() {
 }
 
 fn run_tests() {
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         ("stall_while_writing", stall_while_writing),
         ("stall_while_finishing", stall_while_finishing),
         ("slow_is_not_stuck", slow_is_not_stuck),
         ("cancel_while_writing", cancel_while_writing),
         ("cancel_while_finishing", cancel_while_finishing),
         ("stuck_encoder_is_rejected", stuck_encoder_is_rejected),
+        ("full_disk_ends_the_export", full_disk_ends_the_export),
     ];
     let failed = thread::scope(|scope| {
         let running = tests.map(|(name, test)| (name, scope.spawn(test)));
@@ -126,15 +133,20 @@ struct Export {
     cancel: CancelToken,
 }
 
+const DATE: OutputDate = OutputDate {
+    year: 2026,
+    month: 12,
+    day: 22,
+};
+
+fn folder(role: &str) -> PathBuf {
+    let name = format!("Gözetim ğış {role} {}", std::process::id());
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
 fn export(role: &str) -> Export {
-    let folder = format!("Gözetim ğış {role} {}", std::process::id());
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
-    let date = OutputDate {
-        year: 2026,
-        month: 12,
-        day: 22,
-    };
-    let output = OutputFiles::reserve(&folder, role, date).unwrap();
+    let folder = folder(role);
+    let output = OutputFiles::reserve(&folder, role, DATE).unwrap();
     let cancel = CancelToken::new();
     let writer = Mp4Writer::start(&tools(), Encoder::Libx264, SPEC, output, &cancel).unwrap();
     Export {
@@ -228,4 +240,25 @@ fn stuck_encoder_is_rejected() {
     assert_eq!(choice.encoder, Encoder::Libx264);
     assert_eq!(choice.rejected.len(), 1);
     assert_eq!(choice.rejected[0].encoder, Encoder::H264Amf);
+}
+
+/// The writer fails on its own thread while the frames are still being drawn.
+fn full_disk_ends_the_export() {
+    let folder = folder("disk dolu");
+    let job = ExportJob {
+        config: &Default::default(),
+        folder: &folder,
+        date: DATE,
+    };
+    let error = export_video(&tools(), job, &CancelToken::new(), &mut |_| {}).unwrap_err();
+    if let ExportError::Render(error) = error {
+        eprintln!("ATLANDI: ekran kartı gerekli: {error}");
+    } else {
+        let cause = FfmpegFailure::DiskFull;
+        assert!(
+            matches!(&error, ExportError::Ffmpeg { cause: c, .. } if *c == cause),
+            "{error}"
+        );
+    }
+    assert_nothing_left(&folder);
 }

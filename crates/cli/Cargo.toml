@@ -14,6 +14,7 @@ name = "cli"
 path = "src/main.rs"
 
 [dependencies]
+ctrlc = "3.5.4"
 sekans-config.workspace = true
 sekans-export.workspace = true
 sekans-sim.workspace = true

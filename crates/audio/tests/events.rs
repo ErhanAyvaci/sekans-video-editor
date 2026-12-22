@@ -192,6 +192,36 @@ fn the_wav_file_is_exactly_as_long_as_the_video() {
     fs::remove_dir_all(&folder).unwrap();
 }
 
+#[test]
+fn the_wav_file_holds_48_khz_stereo_with_left_first() {
+    let folder = std::env::temp_dir().join(format!("sekans-wav-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("test.wav");
+    write_wav(&path, &[[0.5, -0.25], [1.0, 0.0], [7.0, -7.0]]).unwrap();
+    let wav = fs::read(&path).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+
+    let u16_at = |at: usize| u16::from_le_bytes([wav[at], wav[at + 1]]);
+    let u32_at = |at: usize| u32::from(u16_at(at)) | u32::from(u16_at(at + 2)) << 16;
+    assert_eq!((&wav[..4], &wav[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+    assert_eq!(u32_at(4) as usize, wav.len() - 8);
+    assert_eq!(u32_at(16), 16, "length of the format");
+    assert_eq!(u16_at(20), 1, "PCM");
+    assert_eq!(u16_at(22), 2, "channels");
+    assert_eq!(u32_at(24), 48_000, "samples per second");
+    assert_eq!(u32_at(28), 48_000 * 4, "bytes per second");
+    assert_eq!(u16_at(32), 4, "bytes per frame");
+    assert_eq!(u16_at(34), 16, "bits per sample");
+    assert_eq!(&wav[36..40], b"data");
+    assert_eq!(u32_at(40), 12);
+    let samples: Vec<i16> = (44..wav.len())
+        .step_by(2)
+        .map(|at| u16_at(at) as i16)
+        .collect();
+    // Too loud is cut off instead of wrapping around.
+    assert_eq!(samples, [16384, -8192, 32767, 0, 32767, -32767]);
+}
+
 /// Plays a run the way the preview does: one video frame of events, then its sound.
 fn play_live(config: &SoundConfig, mode: Rehearsal) -> Vec<Frame> {
     let mut simulation = Simulation::new(Box::new(mode));
@@ -227,6 +257,32 @@ fn the_preview_sounds_exactly_like_the_video() {
         let difference = live.iter().zip(&video).position(|(a, b)| a != b);
         assert_eq!(difference, None, "{timbre:?}");
         assert!(rms(&video) > 0.01);
+    }
+}
+
+#[test]
+fn a_milestone_is_heard_over_the_hit_that_reaches_it() {
+    let event = |kind| TimedEvent {
+        video_time: 0.5,
+        event: SimEvent {
+            tick: 120,
+            kind,
+            position: [540.0, 1200.0],
+            intensity: 0.5,
+            count: 10,
+        },
+    };
+    let hit = [EventKind::WallHit, EventKind::Spawn].map(event);
+    let milestone = [hit.as_slice(), &[event(EventKind::Milestone(10))]].concat();
+    for timbre in Timbre::ALL {
+        let [plain, marked] =
+            [&hit[..], &milestone[..]].map(|e| play(timbre, &Score::from_events(e, 3.0)));
+        assert!(rms(&plain) > 0.0);
+        // Up to the hit nothing changes; then three notes sound instead of one.
+        assert!(part(&plain, 0.0, 0.49) == part(&marked, 0.0, 0.49));
+        let [one, three] = [&plain, &marked].map(|sound| rms(part(sound, 0.6, 1.5)));
+        println!("{timbre:?}: {:.1} dB louder", db(three / one));
+        assert!(three > one * 1.4, "{timbre:?}: {one} {three}");
     }
 }
 

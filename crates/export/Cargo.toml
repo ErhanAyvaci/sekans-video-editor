@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+dirs = "7.0.0"
 sekans-audio.workspace = true
 sekans-config.workspace = true
 sekans-render.workspace = true

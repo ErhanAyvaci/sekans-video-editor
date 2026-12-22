@@ -3,6 +3,10 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use sekans_audio::AudioError;
+use sekans_config::ConfigError;
+use sekans_render::RenderError;
+
 use crate::encoder::Rejected;
 
 /// Export failure.
@@ -11,6 +15,17 @@ use crate::encoder::Rejected;
 /// raw text of the system or FFmpeg, which belongs in a log or behind a "details" button.
 #[derive(Debug)]
 pub enum ExportError {
+    /// The settings are not usable.
+    Config(ConfigError),
+    /// The sound could not be computed.
+    Sound(AudioError),
+    /// The graphics device is missing or failed.
+    Render(RenderError),
+    /// The two passes of the simulation did not have the same length.
+    FrameCount { expected: u64, actual: u64 },
+    /// Something panicked, most likely the graphics library after a driver crash. Holds the
+    /// panic message.
+    Crashed(String),
     /// `ffmpeg` or `ffprobe` could not be found.
     ToolNotFound(PathBuf),
     /// The tool exists but could not be started.
@@ -63,6 +78,9 @@ impl ExportError {
     /// Raw technical text behind the message, if there is any.
     pub fn detail(&self) -> Option<String> {
         match self {
+            Self::Config(error) => error.detail().map(str::to_owned),
+            Self::Render(error) => Some(error.to_string()),
+            Self::Crashed(message) => Some(message.clone()),
             Self::Ffmpeg { stderr, .. } | Self::Stalled { stderr, .. } if !stderr.is_empty() => {
                 Some(stderr.clone())
             }
@@ -84,6 +102,28 @@ impl ExportError {
 impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Config(error) => error.fmt(f),
+            Self::Sound(error) => error.fmt(f),
+            Self::Render(
+                RenderError::NoAdapter(_)
+                | RenderError::Device(_)
+                | RenderError::UnsupportedBackend(_),
+            ) => f.write_str(
+                "Uygun bir ekran kartı bulunamadı veya açılamadı. Ekran kartı sürücüsünü \
+                 güncelleyip yeniden deneyin.",
+            ),
+            Self::Render(_) => f.write_str(
+                "Ekran kartı çizim sırasında yanıt vermedi. Yeniden deneyin; sorun sürerse \
+                 bilgisayarı yeniden başlatın.",
+            ),
+            Self::FrameCount { expected, actual } => write!(
+                f,
+                "Video üretilemedi: {expected} kare bekleniyordu, {actual} kare çizildi."
+            ),
+            Self::Crashed(_) => f.write_str(
+                "Video üretimi beklenmedik biçimde durdu, ekran kartı sürücüsü çökmüş olabilir. \
+                 Yeniden deneyin.",
+            ),
             Self::ToolNotFound(tool) => write!(
                 f,
                 "FFmpeg bulunamadı ({}). PowerShell'de \"winget install Gyan.FFmpeg\" \
@@ -151,11 +191,20 @@ impl fmt::Display for ExportError {
 impl std::error::Error for ExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Config(error) => Some(error),
+            Self::Sound(error) => Some(error),
+            Self::Render(error) => Some(error),
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
             | Self::Output { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+impl From<RenderError> for ExportError {
+    fn from(error: RenderError) -> Self {
+        Self::Render(error)
     }
 }
 
