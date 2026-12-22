@@ -7,22 +7,16 @@
 
 **Sekans**, fizik simülasyonlarından paylaşıma hazır dikey video (Shorts, Reels, TikTok) üreten Windows masaüstü uygulaması. Rust ile yazılıyor, internet gerektirmeden bilgisayarında çalışıyor.
 
-Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. Hedef bu.
+Oyun modunu seç, ayarları değiştir, canlı önizle, **Video üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. Nasıl kullanılacağı [KULLANIM.md](KULLANIM.md) dosyasında.
 
 > [!IMPORTANT]
-> **Proje geliştirmenin başında (Aşama 0 tamamlandı, ilk oyun yapılıyor).** Oyun ve video üretimi henüz uygulamada yok, şimdiye kadar temel parçalar kuruldu ve denendi. Güncel durum için [yol haritasına](#yol-haritası) bak.
-
-<p align="center">
-  <img src="assets/readme/taslak-arayuz.svg" alt="Uygulama arayüzünün tasarım taslağı: solda ayarlar, sağda dikey önizleme, altta Video Üret düğmesi" width="860">
-  <br>
-  <em>Hedeflenen arayüz. Tasarım taslağıdır, ekran görüntüsü değildir.</em>
-</p>
+> **İlk oyun, Top Katlama, çalışıyor ve video üretiyor (Aşama 1, son kontroller).** Video düzenleyici ve öbür oyunlar henüz yok. Güncel durum için [yol haritasına](#yol-haritası) bak.
 
 ## İçindekiler
 
 - [Yol haritası](#yol-haritası)
 - [Top Katlama: ilk oyun](#top-katlama-ilk-oyun)
-- [Planlanan özellikler](#planlanan-özellikler)
+- [Özellikler](#özellikler)
 - [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
 - [Nasıl çalışıyor?](#nasıl-çalışıyor)
 - [Proje yapısı](#proje-yapısı)
@@ -34,7 +28,7 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 | Aşama | İçerik | Durum |
 |---|---|---|
 | 0 | İskelet ve risk denemeleri | ✅ Tamamlandı |
-| 1 | Top Katlama ve ilk MP4 | 🔨 Yapılıyor |
+| 1 | Top Katlama ve ilk MP4 | 🔨 Son kontroller |
 | 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | Planlandı |
 | 3 | Üretim araçları: sonuç avcısı, özel toplar, temalar, toplu üretim | Planlandı |
 | 4 | Bölge savaşı, silahlı toplar, taş-kağıt-makas, bayrak yarışı, sarkaçlar | Planlandı |
@@ -44,9 +38,9 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video Üret**'e bas ve
 **Şu anki hali**
 
 <p align="center">
-  <img src="assets/readme/uygulama-penceresi.png" alt="Sekans penceresi: solda logo, sağda dikey önizlemede renkli dairelerden oluşan test karesi" width="720">
+  <img src="assets/readme/uygulama-penceresi.png" alt="Sekans penceresi: solda ayarlar, sağda dönen kolların arasında çoğalan topların dikey önizlemesi, üstte hazır video" width="720">
   <br>
-  <em>Gerçek ekran görüntüsü. Önizlemede şimdilik ekran kartında çizilen bir test karesi var.</em>
+  <em>Gerçek ekran görüntüsü: Klasik 6 Kol şablonundan 42 saniyelik bir video üretildi.</em>
 </p>
 
 **Aşama 0 ayrıntısı**
@@ -72,21 +66,21 @@ Beyaz bir çemberin içinde kollar döner. Oyun tek topla başlar ve dış duvar
 - **Neon görünüm:** çember, kollar ve toplar yanan neon tüpler gibi parlar
 - **Ses:** çarpmalar uyumlu notalar çalar, top sayısı arttıkça nota yükselir
 
-Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir olacak.
+Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, dönüş hızı ve süre gibi değerlerin hepsi ayarlanabilir.
 
 *Yandaki görsel tasarım taslağıdır.*
 
 <br clear="both">
 
-## Planlanan özellikler
+## Özellikler
 
-| Konu | Hedef |
+| Konu | Ayrıntı |
 |---|---|
 | Çıktı | 1080x1920, 60 FPS, H.264 + AAC, MP4 |
 | Önizleme | Videoyla aynı çizim kodunu kullanır, sonuç birebir aynıdır |
 | Tekrarlanabilirlik | Aynı sürüm + aynı ayar + aynı seed = aynı video |
 | Kodlama | AMD ekran kartıyla hızlı kodlama, çalışmazsa otomatik olarak işlemciyle |
-| Şablonlar | Klasik 6 Kol, Hızlı Kaos, Sakin Neon, Kanatsız, 1000 Top |
+| Şablonlar | Klasik 6 Kol, Hızlı Kaos, Sakin Neon, Kolsuz, 1000 Top |
 | Güvenli alan | Uygulama düğmelerinin kapatacağı bölgeleri önizlemede gösterir |
 | Replik dosyası | Her videonun yanına ekran yazılarını ve zamanlarını listeleyen metin dosyası |
 | Gizlilik | Hesap, bulut ve telemetri yok, her şey yerel |
@@ -95,7 +89,7 @@ Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, 
 
 Henüz hazır bir `.exe` yayımlanmadı. Denemek için kaynaktan derlemek gerekiyor.
 
-**Gerekenler:** Windows 10/11 (64 bit), Rust 1.100 veya üstü, Visual Studio Build Tools ve FFmpeg. FFmpeg, video üretimi eklendiğinde gerekecek.
+**Gerekenler:** Windows 10/11 (64 bit), Rust 1.100 veya üstü, Visual Studio Build Tools ve FFmpeg.
 
 1. Araçları PowerShell'de kur:
 

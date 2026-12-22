@@ -1,0 +1,69 @@
+# Sekans kullanım kılavuzu
+
+Sekans, topların çoğaldığı bir fizik oyunundan sesli ve dikey video (1080x1920, 60 FPS, MP4) üretir. İnternet gerekmez.
+
+## İlk açılış
+
+1. **FFmpeg'i kur.** Videoyu dosyaya bu ücretsiz program yazar, bir kez kurman yeterli. PowerShell'i aç, şunu yaz ve Enter'a bas:
+
+   ```powershell
+   winget install Gyan.FFmpeg
+   ```
+
+2. `sekans.exe` dosyasına çift tıkla. Kurulum yok, dosyayı istediğin klasöre koyabilirsin.
+3. Windows "Bilgisayarınızı koruduk" derse **Ek bilgi**, sonra **Yine de çalıştır** seç. Program imzalı olmadığı için sorar.
+
+Gerekenler: 64 bit Windows 10 veya 11 ve güncel sürücülü bir ekran kartı.
+
+## İlk videon
+
+1. **Şablonlar**'a bas ve birini **Yükle**.
+2. Sağdaki önizlemeyi izle. Boşluk tuşu durdurur ve sürdürür, **Baştan** en başa döner. Sesi duymak için **Önizleme sesi**'ni işaretle.
+3. Her video için bir kez **Yeni numara**'ya bas, yoksa aynı şablon hep aynı videoyu verir. Beğenmediğinde yine bas: ayarlar aynı kalır, oyun başka türlü gelişir.
+4. **Video üret**'e bas. Bitince **Videoyu aç** veya **Klasörü göster**.
+
+Videolar, Windows'un **Videolar\Sekans** klasörüne kaydedilir. Her videonun yanında iki dosya daha olur:
+
+- `.json`: o videonun bütün ayarları.
+- `_replikler.txt`: ekrandaki yazılar ve zamanları.
+
+## Hazır şablonlar
+
+Hepsi yaklaşık 40 saniye sürer ve patlamayla biter.
+
+| Şablon | Ne olur? |
+|---|---|
+| Klasik 6 Kol | Altı kol döner, her çarpma bir top ekler |
+| Hızlı Kaos | Sekiz hızlı kol, küçük ve çok sayıda top |
+| Sakin Neon | Üç yavaş kol, düşük yerçekimi |
+| Kolsuz | Yalnız çember ve zıplayan toplar |
+| 1000 Top | Pres topları ezip çoğaltır |
+
+Kendi ayarını saklamak için **Şablon kaydet**'e bas. Kendi şablonların listenin başında durur.
+
+## Ayarlar
+
+- **Rastgele**, oyunu değiştirir ve patlamayla biten bir ayar seçer. Videoların çoğu 30-45 saniye sürer.
+- **Geri al** son değişikliği geri alır, **Varsayılana dön** her şeyi ilk hâline getirir.
+- Kırmızı bir uyarı görürsen yanındaki düğme sorunu tek tıkla düzeltir.
+- Kol tarzını değiştirince kolların ayarları o tarza uygun değerlerle gelir.
+
+**Video çok kısa veya çok uzunsa:**
+
+| İstediğin | Yapılacak |
+|---|---|
+| Daha uzun video | Top bekleme süresini artır, hedefi yükselt ya da çoğalma kuralını +1 yap |
+| Daha kısa video | Top bekleme süresini azalt ya da hedefi düşür |
+| Sonda patlama | Hedefi, çemberi dolduracak kadar yüksek tut. Uygulama yetmediğinde uyarır |
+
+Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman süre sınırını artır.
+
+## Sorun olursa
+
+| Sorun | Çözüm |
+|---|---|
+| "FFmpeg bulunamadı" | Yukarıdaki komutla kur, sonra Sekans'ı kapatıp yeniden aç |
+| Önizleme takılıyor | Çok fazla top var. Videoyu etkilemez, o yine akıcı olur |
+| Video üretilemedi | Ekrandaki açıklamayı oku. **Ayrıntıyı kopyala** ile hatayı saklayabilirsin |
+
+Ayarların ve şablonların `%APPDATA%\Sekans` klasöründe durur. Bilgisayar değiştirirken bu klasörü de kopyala.
