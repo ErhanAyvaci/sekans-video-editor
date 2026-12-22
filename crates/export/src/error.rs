@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sekans_audio::AudioError;
 use sekans_config::ConfigError;
+use sekans_project::ProjectError;
 use sekans_render::RenderError;
 
 use crate::encoder::Rejected;
@@ -17,6 +18,14 @@ use crate::encoder::Rejected;
 pub enum ExportError {
     /// The settings are not usable.
     Config(ConfigError),
+    /// The project of the editor is not usable.
+    Project(ProjectError),
+    /// The project has no clips.
+    EmptyProject,
+    /// The project is longer than a video can be.
+    TooLong { hours: u64 },
+    /// The game of a clip ends before the clip does, as it is played now.
+    ShortGame { clip: u64, end: u32, frames: u64 },
     /// The sound could not be computed.
     Sound(AudioError),
     /// The graphics device is missing or failed.
@@ -95,6 +104,7 @@ impl ExportError {
     pub fn detail(&self) -> Option<String> {
         match self {
             Self::Config(error) => error.detail().map(str::to_owned),
+            Self::Project(error) => error.detail().map(str::to_owned),
             Self::Render(error) => Some(error.to_string()),
             Self::Crashed(message) => Some(message.clone()),
             Self::Ffmpeg { stderr, .. } | Self::Stalled { stderr, .. } if !stderr.is_empty() => {
@@ -122,6 +132,19 @@ impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Config(error) => error.fmt(f),
+            Self::Project(error) => error.fmt(f),
+            Self::EmptyProject => {
+                f.write_str("Projede hiç klip yok. Önce bir video veya simülasyon ekleyin.")
+            }
+            Self::TooLong { hours } => write!(
+                f,
+                "Proje çok uzun: bir video en çok {hours} saat sürebilir."
+            ),
+            Self::ShortGame { clip, end, frames } => write!(
+                f,
+                "Klip {clip} oyunun {end}. karesine kadar sürüyor, ama oyun artık {frames} karede \
+                 bitiyor. Klibi silip oyunu yeniden ekleyin."
+            ),
             Self::Sound(error) => error.fmt(f),
             Self::Render(
                 RenderError::NoAdapter(_)
@@ -259,6 +282,7 @@ impl std::error::Error for ExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Config(error) => Some(error),
+            Self::Project(error) => Some(error),
             Self::Sound(error) => Some(error),
             Self::Render(error) => Some(error),
             Self::ToolStart { source, .. }

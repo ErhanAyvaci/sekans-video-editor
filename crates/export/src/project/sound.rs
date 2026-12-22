@@ -108,7 +108,7 @@ fn play(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use sekans_audio::{Score, mix};
     use sekans_config::{
         ArmConfig, BallMultiplierConfig, BurstCondition, GameConfig, SpawnRule, styles,
@@ -118,7 +118,7 @@ mod tests {
     use crate::draw::rehearse;
 
     /// Bursts after a few seconds.
-    fn config() -> ProjectConfig {
+    pub fn config() -> ProjectConfig {
         ProjectConfig {
             seed: 5,
             mode: GameConfig::BallMultiplier(BallMultiplierConfig {

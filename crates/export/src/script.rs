@@ -14,23 +14,52 @@ pub struct ScreenText {
 /// Texts are sorted by start time and cut at the end of the video. Empty texts are left out and
 /// the lines of one text are joined, so that every text is one line.
 pub fn script_text(texts: &[ScreenText], duration: f64) -> String {
-    let mut shown: Vec<(f64, f64, String)> = texts
-        .iter()
-        .map(|item| {
+    let texts = texts.iter().map(|text| (Line::Shown, text));
+    write_script(texts, false, duration)
+}
+
+/// How a line of the script reaches the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Line {
+    Shown,
+    Spoken,
+}
+
+/// [`script_text`] for a video that may have voices. `has_voice` tells whether someone speaks,
+/// also if nobody has written down what is said.
+pub(crate) fn write_script<'a>(
+    lines: impl Iterator<Item = (Line, &'a ScreenText)>,
+    has_voice: bool,
+    duration: f64,
+) -> String {
+    let mut lines: Vec<(f64, f64, Line, String)> = lines
+        .map(|(line, item)| {
             let [start, end] = [item.start, item.end].map(|time| time.max(0.0).min(duration));
-            (start, end, single_line(&item.text))
+            (start, end, line, single_line(&item.text))
         })
-        .filter(|(start, end, text)| start < end && !text.is_empty())
+        .filter(|(start, end, _, text)| start < end && !text.is_empty())
         .collect();
-    shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut script = format!("Video süresi: {}\n", timestamp(duration));
-    for (start, end, text) in shown {
+    let mut is_silent = true;
+    for (start, end, line, text) in lines {
         let (start, end) = (timestamp(start), timestamp(end));
+        let kind = match line {
+            Line::Shown => "(Ekran yazısı)",
+            Line::Spoken => "Konuşma:",
+        };
+        is_silent &= line == Line::Shown;
         // Writing to a string cannot fail.
-        let _ = writeln!(script, "[{start} - {end}] (Ekran yazısı) {text}");
+        let _ = writeln!(script, "[{start} - {end}] {kind} {text}");
     }
-    script.push_str("Konuşma: Yok\n");
+    if is_silent {
+        script.push_str(if has_voice {
+            "Konuşma: Metni girilmemiş\n"
+        } else {
+            "Konuşma: Yok\n"
+        });
+    }
     script
 }
 
@@ -107,6 +136,20 @@ Video süresi: 00:05.0
 Konuşma: Yok
 ";
         assert_eq!(script_text(&texts, 5.0), expected);
+    }
+
+    #[test]
+    fn spoken_lines_are_told_apart_from_shown_ones() {
+        let (shown, said) = (text("Yazı", 1.0, 2.0), text("Merhaba\nmillet", 0.5, 3.0));
+        let lines = [(Line::Shown, &shown), (Line::Spoken, &said)];
+        let expected = "\
+Video süresi: 00:05.0
+[00:00.5 - 00:03.0] Konuşma: Merhaba millet
+[00:01.0 - 00:02.0] (Ekran yazısı) Yazı
+";
+        assert_eq!(write_script(lines.into_iter(), true, 5.0), expected);
+        let script = write_script(lines.into_iter().take(1), true, 5.0);
+        assert!(script.ends_with("Konuşma: Metni girilmemiş\n"));
     }
 
     #[test]

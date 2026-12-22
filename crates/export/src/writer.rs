@@ -97,15 +97,20 @@ impl Mp4Writer {
 
     /// Ends the video, verifies it with `ffprobe` and publishes it together with `json`, the
     /// settings that reproduce it, and the script made from `texts`.
-    pub fn finish(
+    pub fn finish(self, json: &str, texts: &[ScreenText]) -> Result<ExportedVideo, ExportError> {
+        self.finish_with(json, |duration| script_text(texts, duration))
+    }
+
+    /// `script` gets the length of the video in seconds.
+    pub(crate) fn finish_with(
         mut self,
         json: &str,
-        texts: &[ScreenText],
+        script: impl FnOnce(f64) -> String,
     ) -> Result<ExportedVideo, ExportError> {
         self.process.wait(self.rewrite_time())?;
         let info = probe(&self.tools, self.output.video_path(), &self.cancel)?;
         info.check(self.spec, self.frames)?;
-        let script = script_text(texts, self.frames as f64 / f64::from(self.spec.fps));
+        let script = script(self.frames as f64 / f64::from(self.spec.fps));
         if self.cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }

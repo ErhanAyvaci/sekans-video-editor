@@ -28,6 +28,8 @@ pub struct SoundSpan<'a> {
 pub struct ScriptLine<'a> {
     pub frames: Range<u64>,
     pub text: &'a str,
+    /// Said by a voice, not shown.
+    pub spoken: bool,
 }
 
 impl Clip {
@@ -119,17 +121,21 @@ impl Project {
         let texts = self
             .texts
             .iter()
-            .map(|text| (text.frames(), text.text.as_str()));
+            .map(|text| (text.frames(), text.text.as_str(), false));
         let voices = self
             .sounds
             .iter()
             .filter(|sound| sound.kind == SoundKind::Voice && !sound.transcript.trim().is_empty())
-            .map(|sound| (sound.frames(), sound.transcript.as_str()));
+            .map(|sound| (sound.frames(), sound.transcript.as_str(), true));
         let mut lines: Vec<_> = texts
             .chain(voices)
-            .filter_map(|(frames, text)| {
+            .filter_map(|(frames, text, spoken)| {
                 let frames = cut(frames, duration)?;
-                Some(ScriptLine { frames, text })
+                Some(ScriptLine {
+                    frames,
+                    text,
+                    spoken,
+                })
             })
             .collect();
         lines.sort_by_key(|line| (line.frames.start, line.frames.end));
@@ -308,8 +314,15 @@ mod tests {
         let lines: Vec<_> = project
             .script_lines()
             .into_iter()
-            .map(|line| (line.frames, line.text))
+            .map(|line| (line.frames, line.text, line.spoken))
             .collect();
-        assert_eq!(lines, [(0..5, "ilk"), (3..11, "Merhaba"), (30..35, "son")]);
+        assert_eq!(
+            lines,
+            [
+                (0..5, "ilk", false),
+                (3..11, "Merhaba", true),
+                (30..35, "son", false)
+            ]
+        );
     }
 }
