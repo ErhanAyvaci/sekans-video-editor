@@ -1,5 +1,7 @@
 //! Whole exports with the real graphics device and FFmpeg. Skipped with a message without them.
 
+#[path = "support/compare.rs"]
+mod compare;
 #[path = "support/folder.rs"]
 mod folder;
 mod support;
@@ -7,14 +9,12 @@ mod support;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc;
-use std::thread;
 
+use compare::{Difference, draw_both};
 use sekans_audio::{Frame, SAMPLE_RATE, Score, mix};
 use sekans_config::{APP_VERSION, BallMultiplierConfig, GameConfig, ProjectConfig, SpawnRule};
 use sekans_export::{
-    CancelToken, ExportError, ExportJob, FfmpegTools, OutputFiles, Progress, Stage, draw_frames,
-    export_video,
+    CancelToken, ExportError, ExportJob, FfmpegTools, OutputFiles, Progress, Stage, export_video,
 };
 use sekans_render::Gpu;
 use sekans_sim::{FRAMES_PER_SECOND, Simulation, Snapshot, TimedEvent};
@@ -77,27 +77,25 @@ fn difference(a: &[u8], b: &[u8]) -> f64 {
 
 /// Draws two videos side by side and compares them byte for byte. Returns samples of the frames.
 fn draw_equal(config: &ProjectConfig, other: &ProjectConfig) -> Vec<Vec<u8>> {
-    let cancel = CancelToken::new();
     let mut samples = Vec::new();
-    thread::scope(|scope| {
-        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(1);
-        let cancel = &cancel;
-        let drawing = scope.spawn(move || {
-            draw_frames(other, cancel, |rgba| {
-                // Fails when the comparison below has failed.
-                sender
-                    .send(rgba.to_vec())
-                    .map_err(|_| ExportError::Cancelled)
-            })
-        });
-        let frames = draw_frames(config, cancel, |rgba| {
-            let same = receiver.recv().is_ok_and(|frame| frame == rgba);
-            assert!(same, "kare {} farklı", samples.len());
-            samples.push(sample(rgba));
-            Ok(())
-        });
-        assert_eq!(frames.unwrap(), drawing.join().unwrap().unwrap());
+    let mut differences = Vec::new();
+    draw_both(config, other, |frame, a, b| {
+        differences.extend(Difference::of(frame, a, b));
+        samples.push(sample(a));
     });
+    // All of them count, but the first few tell enough.
+    let first: Vec<_> = differences
+        .iter()
+        .take(5)
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "{} / {} kare farklı\n{}",
+        differences.len(),
+        samples.len(),
+        first.join("\n")
+    );
     samples
 }
 

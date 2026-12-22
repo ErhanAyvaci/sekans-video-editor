@@ -114,6 +114,25 @@ fn linear(value: u8) -> f32 {
     (f32::from(value) / 255.0).powf(2.2)
 }
 
+/// Opening several devices at once makes the Vulkan loader fail now and then. Pictures from another
+/// backend are not equal byte for byte, so this must not change the choice.
+#[test]
+fn devices_opened_at_the_same_time_use_the_same_backend() {
+    let Some(first) = gpu("devices_opened_at_the_same_time_use_the_same_backend") else {
+        return;
+    };
+    let first = &first.description();
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(move || {
+                for _ in 0..10 {
+                    assert_eq!(&Gpu::headless().unwrap().description(), first);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn ring_arms_and_hub_are_in_place() {
     let Some(mut canvas) = Canvas::new("ring_arms_and_hub_are_in_place") else {
