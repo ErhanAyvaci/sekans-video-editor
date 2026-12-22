@@ -10,7 +10,7 @@ use crate::color::Srgb;
 /// Number of ball colors; the generation of a ball picks one.
 pub(crate) const BALL_COLORS: usize = 4;
 /// Number of particle colors, see [`Tint`](crate::effects::Tint).
-pub(crate) const TINTS: usize = 3;
+pub(crate) const TINTS: usize = 4;
 
 /// How one look draws the scene.
 pub(crate) struct Style {
@@ -22,7 +22,10 @@ pub(crate) struct Style {
     pub(crate) ring_width: f32,
     pub(crate) arms: Material,
     pub(crate) hub: Material,
+    pub(crate) machine: Machine,
     pub(crate) balls: [Material; BALL_COLORS],
+    /// What a ball turns into while it is squeezed.
+    pub(crate) lit_ball: Material,
     pub(crate) sparks: [Material; TINTS],
     /// Opacity of a particle at birth.
     pub(crate) spark_opacity: f32,
@@ -119,6 +122,46 @@ impl Material {
     }
 }
 
+/// Everything that is made of metal.
+pub(crate) struct Machine {
+    /// By [`BODY`], [`ROD`], [`HOUSING`] and [`BASE`].
+    pub(crate) surfaces: [Surface; SURFACES],
+    /// Glowing tube along the outline of a body.
+    pub(crate) line: Line,
+    /// The hardened plate that touches the balls, and what it turns into under full pressure.
+    pub(crate) face: Material,
+    pub(crate) hot_face: Material,
+    /// Light that a hot face throws on the metal behind it.
+    pub(crate) warmth: [f32; 3],
+    /// How much brighter and darker the slanted edges are than the surface.
+    pub(crate) bevel: f32,
+    /// Strength of the fine lines that brushing has left.
+    pub(crate) brush: f32,
+    /// Strength of the scratches next to a face.
+    pub(crate) wear: f32,
+}
+
+/// Colors of a metal where most and least light falls on it, in linear light.
+#[derive(Clone, Copy)]
+pub(crate) struct Surface {
+    pub(crate) light: [f32; 3],
+    pub(crate) dark: [f32; 3],
+}
+
+pub(crate) const BODY: u32 = 0;
+pub(crate) const ROD: u32 = 1;
+pub(crate) const HOUSING: u32 = 2;
+pub(crate) const BASE: u32 = 3;
+pub(crate) const SURFACES: usize = 4;
+
+pub(crate) struct Line {
+    pub(crate) core: [f32; 3],
+    pub(crate) body: [f32; 3],
+    pub(crate) halo: [f32; 3],
+    /// Pixels, 0 for no line. Thinner on thin bodies.
+    pub(crate) half_width: f32,
+}
+
 /// Soft shadow that every solid shape throws on the floor.
 pub(crate) struct Shadow {
     pub(crate) color: Srgb,
@@ -168,6 +211,8 @@ fn neon() -> Style {
     // Deeper than the brand colors, because the light around them makes them paler again.
     const DEEP_ORANGE: Srgb = Srgb([0xFF, 0x58, 0x1C]);
     const DEEP_RED: Srgb = Srgb([0xFF, 0x1C, 0x3C]);
+    /// Glowing metal; its light has to stay orange on the blue of the room.
+    const HOT: Srgb = Srgb([0xFF, 0x82, 0x0A]);
     const DEEP_BALLS: [Srgb; BALL_COLORS] = [YELLOW, DEEP_ORANGE, DEEP_RED, GREEN];
 
     let tube = |core: Srgb, core_power, body: Srgb, body_power, halo_power| Material {
@@ -190,6 +235,14 @@ fn neon() -> Style {
         halo: color.times(1.5),
         ..Material::flat(color.times(1.6))
     };
+    let metal = |light, dark| Surface {
+        light: Srgb(light).to_linear(),
+        dark: Srgb(dark).to_linear(),
+    };
+    let arms = Material {
+        core_edge: [0.0, 0.62],
+        ..tube(Srgb([0xC4, 0xD8, 0xFF]), 1.3, BLUE, 1.2, 1.8)
+    };
     Style {
         background: Background {
             center: Srgb([0x0B, 0x12, 0x28]),
@@ -206,9 +259,32 @@ fn neon() -> Style {
             2.4,
         ),
         ring_width: 14.0,
-        arms: Material {
-            core_edge: [0.0, 0.62],
-            ..tube(Srgb([0xC4, 0xD8, 0xFF]), 1.3, BLUE, 1.2, 1.8)
+        arms,
+        machine: Machine {
+            surfaces: [
+                metal([0x4A, 0x58, 0x7E], [0x18, 0x20, 0x36]),
+                metal([0x6A, 0x82, 0xB8], [0x10, 0x17, 0x2A]),
+                metal([0x34, 0x42, 0x66], [0x0C, 0x12, 0x20]),
+                metal([0x3C, 0x4B, 0x72], [0x10, 0x16, 0x28]),
+            ],
+            line: Line {
+                core: arms.core,
+                body: arms.body,
+                halo: arms.halo,
+                half_width: 5.0,
+            },
+            face: tube(
+                Srgb([0xD8, 0xE4, 0xFF]),
+                0.9,
+                Srgb([0x8F, 0xB2, 0xFF]),
+                0.6,
+                0.5,
+            ),
+            hot_face: tube(Srgb([0xFF, 0xC8, 0x78]), 1.7, HOT, 1.6, 2.2),
+            warmth: HOT.times(0.45),
+            bevel: 0.5,
+            brush: 0.16,
+            wear: 0.1,
         },
         hub: tube(
             Srgb([0xFF, 0xEE, 0xDC]),
@@ -227,10 +303,19 @@ fn neon() -> Style {
                 ..tube(core, 1.7, color, 0.85, 2.4)
             }
         }),
+        // Hot rather than white, so that many of them do not dazzle.
+        lit_ball: tube(
+            Srgb([0xFF, 0xE6, 0xB4]),
+            1.5,
+            Srgb([0xFF, 0xD0, 0x90]),
+            0.8,
+            2.4,
+        ),
         sparks: [
             spark(Srgb([0x9C, 0xBC, 0xFF])),
             spark(BLUE),
             spark(Srgb([0xFF, 0xD2, 0x6A])),
+            spark(Srgb([0xFF, 0x9A, 0x3C])),
         ],
         spark_opacity: 0.7,
         shadow: None,
@@ -268,6 +353,10 @@ fn normal() -> Style {
         halo: cover(NIGHT, 0.6),
         halo_drop: 0.05,
     };
+    let metal = |light, dark| Surface {
+        light: Srgb(light).to_linear(),
+        dark: Srgb(dark).to_linear(),
+    };
     Style {
         background: Background {
             center: DARK,
@@ -280,16 +369,42 @@ fn normal() -> Style {
         ring_width: 14.0,
         arms: solid(BLUE, 0.2),
         hub: solid(ORANGE, 0.2),
+        machine: Machine {
+            surfaces: [
+                metal([0xC6, 0xCF, 0xDD], [0x72, 0x7E, 0x95]),
+                metal([0x93, 0xA0, 0xB8], [0x3C, 0x47, 0x5E]),
+                metal([0x6C, 0x79, 0x94], [0x36, 0x40, 0x56]),
+                metal([0x9A, 0xA6, 0xBC], [0x40, 0x4A, 0x60]),
+            ],
+            line: Line {
+                core: [0.0; 3],
+                body: [0.0; 3],
+                halo: [0.0; 3],
+                half_width: 0.0,
+            },
+            face: solid(Srgb([0xEC, 0xF0, 0xF8]), 0.15),
+            hot_face: Material {
+                core: Srgb([0xFF, 0xB0, 0x70]).to_linear(),
+                core_edge: [0.0, 0.8],
+                ..solid(ORANGE, 0.0)
+            },
+            warmth: Srgb([0xFF, 0x86, 0x3A]).times(0.3),
+            bevel: 0.45,
+            brush: 0.12,
+            wear: 0.3,
+        },
         balls: BALLS.map(|color| Material {
             // Separates touching balls of the same color.
             rim: 0.72,
             rim_from: 0.7,
             ..solid(color, 0.25)
         }),
+        lit_ball: solid(WHITE, 0.1),
         sparks: [
             solid(Srgb([0xEC, 0xF0, 0xF8]), 0.0),
             solid(Srgb([0x8F, 0xB2, 0xFF]), 0.0),
             solid(Srgb([0xFF, 0xDD, 0x85]), 0.0),
+            solid(Srgb([0xFF, 0xA6, 0x5C]), 0.0),
         ],
         spark_opacity: 0.65,
         shadow: Some(Shadow {

@@ -12,9 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sekans_config::{Look, TextConfig};
+use sekans_config::{ArmConfig, Look, TextConfig, styles};
 use sekans_render::{Effects, FrameReader, FrameRenderer, wgpu};
-use sekans_sim::{EventKind, TimedEvent};
+use sekans_sim::{EventKind, Snapshot, TimedEvent};
 
 const FRAMES: usize = 300;
 
@@ -43,8 +43,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    for (count, radius) in [(1000, 9.4), (5000, 4.2)] {
-        let mut snapshot = samples::arena(count, radius, 6);
+    // The graphics device needs some work before it runs at full speed.
+    for _ in 0..3 * FRAMES {
+        renderer.render(&samples::arena(100, 9.4, 6), &Effects::new(1), Look::Neon);
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+    }
+
+    let press = |direction| press(1000, 9.4, direction);
+    for (name, mut snapshot) in [
+        ("1000 balls", samples::arena(1000, 9.4, 6)),
+        ("1000 squeezed balls, press from top", press("from_top")),
+        ("1000 squeezed balls, press from sides", press("from_sides")),
+        ("5000 balls", samples::arena(5000, 4.2, 6)),
+    ] {
         // A frame with 400 collisions, so that the particles are at their limit.
         let events: Vec<TimedEvent> = (0..400)
             .map(|index| {
@@ -78,7 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             device.poll(wgpu::PollType::wait_indefinitely())?;
             let throughput = start.elapsed() / FRAMES as u32;
             println!(
-                "{count} balls, {look:?}: particles {}, CPU {}, GPU {}, back to back {:.3} ms",
+                "{name}, {look:?}: particles {}, CPU {}, GPU {}, back to back {:.3} ms",
                 summary(advance),
                 summary(render),
                 summary(gpu),
@@ -110,6 +121,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+/// The same balls with a closed press, all of them pressed flat and glowing.
+fn press(count: usize, radius: f32, direction: &'static str) -> Snapshot {
+    let mut snapshot = samples::arena(count, radius, 6);
+    let press = styles::find("press").expect("the press exists");
+    let mut arms = ArmConfig::new(press, radius);
+    arms.change("direction", direction, radius);
+    let motion = arms.motion(radius);
+    let closed = 0.49 * f64::from(arms.number("duration"));
+    motion.place(closed, &mut snapshot.arms);
+    snapshot.parts.clear();
+    motion.parts(closed, &snapshot.arms, &mut snapshot.parts);
+    snapshot.hub_radius = 0.0;
+    for ball in &mut snapshot.balls {
+        (ball.squash, ball.glow) = (0.5, 1.0);
+    }
+    snapshot
 }
 
 fn summary(mut times: Vec<Duration>) -> String {

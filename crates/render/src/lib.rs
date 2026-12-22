@@ -23,6 +23,7 @@ mod effects;
 mod error;
 mod finale;
 mod gpu;
+mod machine;
 mod overlay;
 mod post;
 mod readback;

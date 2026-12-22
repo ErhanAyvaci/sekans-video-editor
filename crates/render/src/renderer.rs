@@ -3,11 +3,7 @@ use sekans_sim::Snapshot;
 
 use crate::{
     Effects, FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT, RenderError, STORAGE_FORMAT, finale,
-    overlay::Overlay,
-    post::PostPass,
-    readback::ReadBuffer,
-    scene::{self, Shape},
-    scene_pass::ScenePass,
+    overlay::Overlay, post::PostPass, readback::ReadBuffer, scene::Scene, scene_pass::ScenePass,
     style::Style,
 };
 
@@ -30,7 +26,7 @@ pub struct FrameRenderer {
     post_pass: PostPass,
     readback: ReadBuffer,
     /// Kept only for its memory.
-    shapes: Vec<Shape>,
+    scene: Scene,
 }
 
 impl FrameRenderer {
@@ -68,7 +64,7 @@ impl FrameRenderer {
             picture,
             glow,
             overlay_view,
-            shapes: Vec::new(),
+            scene: Scene::default(),
             device,
             queue,
         })
@@ -87,12 +83,12 @@ impl FrameRenderer {
         let flash = finale::flash(snapshot.finale);
         let center = snapshot.arena.center;
 
-        scene::build(snapshot, effects, &style, &mut self.shapes);
+        self.scene.build(snapshot, effects, &style);
         self.scene_pass.upload(
             &self.device,
             &self.queue,
             &style,
-            &self.shapes,
+            &self.scene,
             snapshot,
             shake,
         );
@@ -105,8 +101,12 @@ impl FrameRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        self.scene_pass
-            .draw(&mut encoder, &self.picture, &self.glow, self.shapes.len());
+        self.scene_pass.draw(
+            &mut encoder,
+            &self.picture,
+            &self.glow,
+            self.scene.shapes.len(),
+        );
         self.overlay.draw(&mut encoder, &self.overlay_view);
         self.post_pass
             .draw(&mut encoder, &style, &self.display_view);

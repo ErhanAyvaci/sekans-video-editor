@@ -14,7 +14,7 @@ use sekans_render::{
     Effects, FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameReader, FrameRenderer, Gpu, RenderError,
     SafeArea, wgpu,
 };
-use sekans_sim::{Arena, Arm, Ball, Simulation, Snapshot};
+use sekans_sim::{Arena, Arm, Ball, Material, Part, Shape, Simulation, Snapshot};
 
 /// Colors of the Normal look, which shows them unchanged.
 const FLOOR: [u8; 3] = [0x28, 0x31, 0x47];
@@ -117,7 +117,7 @@ fn ring_arms_and_hub_are_in_place() {
         return;
     };
     let mut snapshot = samples::arena(0, 18.0, 3);
-    snapshot.arms = samples::star(3, 0.0);
+    samples::set_arms(&mut snapshot, samples::star(3, 0.0));
     let frame = canvas.draw(&snapshot, Look::Normal);
 
     // The ring starts at the arena radius of 400 and is 14 pixels wide.
@@ -363,6 +363,7 @@ fn the_arena_vanishes_when_the_balls_burst() {
             nothing.arena.radius = 5000.0;
             nothing.arms.clear();
             nothing.hub_radius = 0.0;
+            nothing.parts.clear();
             assert!(gone == canvas.draw(&nothing, look), "{look:?}, {frames}");
             assert!(ring(&gone) < 45.0, "{look:?}: {}", ring(&gone));
         }
@@ -533,7 +534,7 @@ fn a_single_arm_points_where_its_angle_says() {
     let mut snapshot = samples::arena(0, 18.0, 1);
     snapshot.goal = 0;
     for angle in [0.6_f32, 2.0, 3.7, 5.9] {
-        snapshot.arms = samples::star(1, angle);
+        samples::set_arms(&mut snapshot, samples::star(1, angle));
         let frame = canvas.draw(&snapshot, Look::Normal);
         let at = |angle: f32| {
             let [x, y] = [540.0 + 200.0 * angle.cos(), 800.0 + 200.0 * angle.sin()];
@@ -800,59 +801,309 @@ fn outside(arms: &[Arm], point: [f32; 2]) -> f32 {
         let [[ax, ay], [bx, by]] = arm.ends;
         let [wx, wy] = [bx - ax, by - ay];
         let [px, py] = [point[0] - ax, point[1] - ay];
-        let share = ((px * wx + py * wy) / (wx * wx + wy * wy)).clamp(0.0, 1.0);
+        // The shortest arms are discs.
+        let share = ((px * wx + py * wy) / (wx * wx + wy * wy).max(1e-3)).clamp(0.0, 1.0);
         (px - share * wx).hypot(py - share * wy) - arm.thickness / 2.0
     };
     arms.iter().map(one).fold(f32::INFINITY, f32::min)
 }
 
+/// How far `point` lies outside of a triangle; negative inside.
+fn outside_triangle(corners: [[f32; 2]; 3], point: [f32; 2]) -> f32 {
+    let sides = [0, 1, 2].map(|side| [corners[side], corners[(side + 1) % 3]]);
+    let turns = sides.map(|[[ax, ay], [bx, by]]| {
+        let turn = (bx - ax) * (point[1] - ay) - (by - ay) * (point[0] - ax);
+        // 0 for a triangle without an area.
+        turn.partial_cmp(&0.0).unwrap() as i32
+    });
+    let sides = sides.map(|ends| Arm {
+        ends,
+        thickness: 0.0,
+    });
+    let distance = outside(&sides, point);
+    if turns[0] != 0 && turns == [turns[0]; 3] {
+        -distance
+    } else {
+        distance
+    }
+}
+
+/// Every style with each of its choices.
+fn arm_configs() -> Vec<ArmConfig> {
+    let mut found = Vec::new();
+    for style in styles::ALL {
+        let ball_radius = game(&ProjectConfig::default()).ball_radius;
+        let arms = ArmConfig::new(style, ball_radius);
+        let choices = style.settings.iter().filter_map(|setting| {
+            let styles::Kind::Choice(choices) = &setting.kind else {
+                return None;
+            };
+            Some(choices.iter().map(|choice| (setting.id, choice.id)))
+        });
+        let before = found.len();
+        for (setting, choice) in choices.flatten() {
+            let mut arms = arms.clone();
+            arms.change(setting, styles::Value::Choice(choice), ball_radius);
+            found.push(arms);
+        }
+        if found.len() == before {
+            found.push(arms);
+        }
+    }
+    found
+}
+
+fn game(config: &ProjectConfig) -> &sekans_config::BallMultiplierConfig {
+    let GameConfig::BallMultiplier(game) = &config.mode;
+    game
+}
+
 /// Checks every pixel in the arena against the geometry that the physics uses.
+fn check_arms(canvas: &mut Canvas, arms: &ArmConfig, frames: &[u64]) {
+    let mut config = ProjectConfig::default();
+    let GameConfig::BallMultiplier(game) = &mut config.mode;
+    game.arms = arms.clone();
+    let (length, thickness) = (arms.number("length"), arms.number("thickness"));
+    let mut simulation = Simulation::from_config(&config).unwrap();
+    let mut snapshot = Snapshot::default();
+    for &wanted in frames {
+        while simulation.frame() < wanted {
+            simulation.advance_frame(&mut Vec::new());
+        }
+        simulation.snapshot(&mut snapshot);
+        snapshot.balls.clear();
+        let name = format!("{arms:?}, frame {wanted}");
+        let frame = canvas.draw(&snapshot, Look::Normal);
+
+        // The same picture without what the balls bounce off, apart from the table.
+        let mut bare = snapshot.clone();
+        let solid = [Material::Neon, Material::Steel, Material::Face];
+        bare.parts.retain(|part| !solid.contains(&part.material));
+        let bare = canvas.draw(&bare, Look::Normal);
+
+        let shapes = || snapshot.parts.iter().map(|part| part.shape);
+        let is_steel = |part: &Part| part.material == Material::Steel;
+        let is_metal = snapshot.parts.iter().any(is_steel);
+        let table = shapes().find_map(|shape| match shape {
+            Shape::Below(height) => Some(height),
+            _ => None,
+        });
+        let filling = shapes().find_map(|shape| match shape {
+            Shape::Triangle(corners) => Some(corners),
+            _ => None,
+        });
+        // As wide as what holds them.
+        let pistons: Vec<Arm> = snapshot
+            .parts
+            .iter()
+            .filter(|part| part.material == Material::Piston)
+            .filter_map(|part| match part.shape {
+                Shape::Bar { ends, thickness } => Some(Arm {
+                    ends,
+                    thickness: 3.7 * thickness,
+                }),
+                _ => None,
+            })
+            .collect();
+        let mut covered = 0;
+        // Dark ones in the sockets of the bolts, and bright ones.
+        let mut table_pixels = [0, 0];
+        for (x, y) in pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 390.0) {
+            let center = distance(x, y, [540.0, 800.0]);
+            if snapshot.hub_radius > 0.0 && center < snapshot.hub_radius + 20.0 {
+                continue;
+            }
+            let point = [x as f32 + 0.5, y as f32 + 0.5];
+            let arms = outside(&snapshot.arms, point);
+            let gap = filling.map_or(arms, |corners| arms.min(outside_triangle(corners, point)));
+            let color = frame.at(x, y);
+            let [red, _, blue] = color;
+            let before = bare.at(x, y);
+            if let Some(height) = table.filter(|height| point[1] > height - 1.0) {
+                // All of the table is metal, and closed plates do not reach into it.
+                if point[1] > height + 1.0 {
+                    assert!(color != FLOOR, "{name}: no table at ({x}, {y})");
+                    table_pixels[usize::from(red > FLOOR[0] + 8)] += 1;
+                }
+                continue;
+            }
+            // The first pixel outside belongs to the soft edge.
+            if gap < -1.0 {
+                // Floor and shadows are darker than even the grooves in the metal.
+                let is_there = if is_metal {
+                    red > FLOOR[0] + 8
+                } else {
+                    blue > 150 && red < 120
+                };
+                assert!(is_there, "{name}: no arm at ({x}, {y}): {color:?}");
+                covered += 1;
+            } else if gap > 1.0 {
+                // Only a shadow, which never makes anything brighter.
+                let mut channels = color.iter().zip(before);
+                let is_free = channels.all(|(&a, b)| a <= b.saturating_add(1))
+                    // Or the bracket between piston and plate, which is dark because balls pass in
+                    // front of it.
+                    || (outside(&pistons, point) < 0.0 && luminance(color) < 140.0);
+                assert!(is_free, "{name}: arm at ({x}, {y}): {color:?}, {before:?}");
+            }
+        }
+        let [dark, bright] = table_pixels;
+        assert!(dark * 50 <= bright, "{name}: table {table_pixels:?}");
+        assert_eq!(table.is_some(), bright > 20_000, "{name}: {bright}");
+        // Even the shortest and thinnest ones are there.
+        let hub = snapshot.hub_radius + 20.0;
+        let least = 0.9 * (length - thickness - hub) * (thickness - 4.0).max(0.0);
+        assert!(covered as f32 > least.max(10.0), "{name}: {covered}");
+    }
+}
+
 #[test]
 fn arms_of_every_motion_cover_the_right_pixels() {
     let Some(mut canvas) = Canvas::new("arms_of_every_motion_cover_the_right_pixels") else {
         return;
     };
-    for style in styles::ALL {
+    let configs = arm_configs();
+    // The press comes from the top and from the sides.
+    assert_eq!(configs.len(), styles::ALL.len() + 1);
+    for mut arms in configs {
         for (length, thickness) in [(280.0, 16.0), (180.0, 40.0)] {
-            let mut config = ProjectConfig::default();
-            let GameConfig::BallMultiplier(game) = &mut config.mode;
-            game.arms = ArmConfig::new(style, game.ball_radius);
-            game.arms.set("length", length);
-            game.arms.set("thickness", thickness);
-            let mut simulation = Simulation::from_config(&config).unwrap();
-            let mut snapshot = Snapshot::default();
+            arms.set("length", length);
+            arms.set("thickness", thickness);
             // Open, on the way, closed and opening again.
-            for wanted in [0, 25, 60, 80] {
-                while simulation.frame() < wanted {
-                    simulation.advance_frame(&mut Vec::new());
-                }
-                simulation.snapshot(&mut snapshot);
-                snapshot.balls.clear();
-                let name = format!("{style:?}, {length}, {thickness}, frame {wanted}");
-                let frame = canvas.draw(&snapshot, Look::Normal);
-                let mut covered = 0;
-                for (x, y) in pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 390.0) {
-                    let center = distance(x, y, [540.0, 800.0]);
-                    if snapshot.hub_radius > 0.0 && center < snapshot.hub_radius + 20.0 {
-                        continue;
-                    }
-                    let gap = outside(&snapshot.arms, [x as f32 + 0.5, y as f32 + 0.5]);
-                    // The first pixel outside belongs to the soft edge.
-                    let [red, _, blue] = frame.at(x, y);
-                    let is_arm = blue > 150 && red < 120;
-                    if gap < -1.0 {
-                        assert!(is_arm, "{name}: no arm at ({x}, {y})");
-                        covered += 1;
-                    } else if gap > 1.0 {
-                        assert!(!is_arm, "{name}: arm at ({x}, {y})");
-                    }
-                }
-                assert!(
-                    covered as f32 > 1.2 * length * (thickness - 4.0),
-                    "{name}: {covered}"
-                );
+            check_arms(&mut canvas, &arms, &[0, 25, 60, 80]);
+        }
+    }
+}
+
+#[test]
+fn the_smallest_and_largest_arms_are_drawn_whole() {
+    let Some(mut canvas) = Canvas::new("the_smallest_and_largest_arms_are_drawn_whole") else {
+        return;
+    };
+    let ball_radius = game(&ProjectConfig::default()).ball_radius;
+    for mut arms in arm_configs() {
+        let range = |arms: &ArmConfig, id: &str| {
+            let mut settings = arms.style().settings.iter();
+            let setting = settings.find(|setting| setting.id == id).unwrap();
+            let range = arms.number_range(setting, ball_radius).unwrap();
+            [*range.start(), *range.end()]
+        };
+        for thickness in range(&arms, "thickness") {
+            arms.set("thickness", thickness);
+            for length in range(&arms, "length") {
+                arms.set("length", length);
+                check_arms(&mut canvas, &arms, &[0, 57]);
             }
         }
+    }
+}
+
+#[test]
+fn squeezed_balls_have_the_right_shape() {
+    let Some(mut canvas) = Canvas::new("squeezed_balls_have_the_right_shape") else {
+        return;
+    };
+    let empty = canvas.draw(&balls_only(20.0, Vec::new()), Look::Normal);
+    // Size of the ball along and across the direction in which it is pressed.
+    let mut measure = |scale: f32, squash: f32, direction: f32| {
+        let mut one = ball(540.5, 700.5, 0);
+        (one.scale, one.squash, one.squash_direction) = (scale, squash, direction);
+        let frame = canvas.draw(&balls_only(20.0, vec![one]), Look::Normal);
+        let (sin, cos) = direction.sin_cos();
+        let mut reach = [0.0_f32; 2];
+        for (x, y) in pixels().filter(|&(x, y)| distance(x, y, [540.5, 700.5]) < 60.0) {
+            if luminance(frame.at(x, y)) > luminance(empty.at(x, y)) + 40.0 {
+                let [dx, dy] = [x as f32 - 540.0, y as f32 - 700.0];
+                reach[0] = reach[0].max((dx * cos + dy * sin).abs());
+                reach[1] = reach[1].max((dy * cos - dx * sin).abs());
+            }
+        }
+        reach
+    };
+    for direction in [0.0, 1.571, 0.7] {
+        for (scale, squash) in [(1.0, 0.0), (0.4, 0.0), (1.8, 0.0), (1.0, 0.5), (1.0, 0.8)] {
+            let [along, across] = measure(scale, squash, direction);
+            let wanted = [1.0 - squash, 1.0 + 0.5 * squash].map(|part| 20.0 * scale * part);
+            let near = |a: f32, b: f32| (a - b).abs() < 1.5;
+            assert!(
+                near(along, wanted[0]) && near(across, wanted[1]),
+                "{scale}, {squash}, {direction}: {along} and {across}, not {wanted:?}"
+            );
+        }
+    }
+    // Still a line when it is pressed completely flat, and gone at size 0.
+    assert!(measure(1.0, 1.0, 0.0)[1] > 25.0);
+    assert_eq!(measure(0.0, 0.0, 0.0), [0.0; 2]);
+}
+
+#[test]
+fn a_crowded_neon_press_stays_readable_and_repeats_itself() {
+    let Some(mut canvas) = Canvas::new("a_crowded_neon_press_stays_readable_and_repeats_itself")
+    else {
+        return;
+    };
+    let mut other = Canvas::new("a_crowded_neon_press_stays_readable_and_repeats_itself").unwrap();
+    let radius = 9.0;
+    for mut arms in arm_configs() {
+        if arms.style().id != "press" {
+            continue;
+        }
+        arms.renew(styles::BALL_RADIUS, radius);
+        // Closed, with all of 1000 balls squeezed: more light than any game gives.
+        let motion = arms.motion(radius);
+        let closed = 0.49 * f64::from(arms.number("duration"));
+        let mut snapshot = samples::arena(1000, radius, 6);
+        motion.place(closed, &mut snapshot.arms);
+        snapshot.parts.clear();
+        motion.parts(closed, &snapshot.arms, &mut snapshot.parts);
+        assert!(snapshot.parts.iter().any(|part| part.pressure == 1.0));
+        for ball in &mut snapshot.balls {
+            (ball.squash, ball.glow) = (0.5, 1.0);
+        }
+        let frame = canvas.draw(&snapshot, Look::Neon);
+        let inside = pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 395.0);
+        let (mut white, mut all) = (0, 0);
+        for (x, y) in inside {
+            white += u32::from(frame.at(x, y).iter().all(|&channel| channel >= 245));
+            all += 1;
+        }
+        println!("{white} of {all} pixels are white");
+        assert!(white * 33 < all, "{white} of {all} pixels are white");
+
+        canvas.draw(&samples::arena(34, 18.0, 6), Look::Normal);
+        assert!(canvas.draw(&snapshot, Look::Neon) == frame);
+        assert!(other.draw(&snapshot, Look::Neon) == frame);
+    }
+}
+
+#[test]
+fn a_press_glows_only_under_pressure() {
+    let Some(mut canvas) = Canvas::new("a_press_glows_only_under_pressure") else {
+        return;
+    };
+    let ends = [[340.0, 1000.0], [740.0, 1000.0]];
+    let mut at = |pressure: f32, look| {
+        let mut parts = vec![
+            Part::bar(ends, 44.0, Material::Steel),
+            Part::bar(ends.map(|[x, _]| [x, 1019.0]), 6.0, Material::Face),
+        ];
+        for part in &mut parts {
+            part.pressure = pressure;
+        }
+        let snapshot = Snapshot {
+            parts,
+            ..Snapshot::default()
+        };
+        let [red, _, blue] = canvas.draw(&snapshot, look).at(500, 1019);
+        i32::from(red) - i32::from(blue)
+    };
+    for look in Look::ALL {
+        assert!(at(0.0, look) < 10 && at(0.6, look) < 10, "{look:?}: cold");
+        assert!(
+            at(1.0, look) > 80,
+            "{look:?}: {} is not orange",
+            at(1.0, look)
+        );
     }
 }
 
@@ -864,15 +1115,12 @@ fn meeting_arms_have_no_seams() {
     // Two almost closed arms: along the middle of each one the color never changes, although the
     // edge of the other one runs through it.
     let end = |angle: f32| [540.0 + 300.0 * angle.cos(), 800.0 + 300.0 * angle.sin()];
-    let snapshot = Snapshot {
-        arms: [1.4, 1.6]
-            .map(|angle| Arm {
-                ends: [[540.0, 800.0], end(angle)],
-                thickness: 40.0,
-            })
-            .to_vec(),
-        ..Snapshot::default()
-    };
+    let mut snapshot = Snapshot::default();
+    let arms = [1.4, 1.6].map(|angle| Arm {
+        ends: [[540.0, 800.0], end(angle)],
+        thickness: 40.0,
+    });
+    samples::set_arms(&mut snapshot, arms.to_vec());
     let frame = canvas.draw(&snapshot, Look::Normal);
     for angle in [1.4_f32, 1.6] {
         for along in 10..290 {
