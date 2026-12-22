@@ -116,9 +116,15 @@ impl Workshop {
                 }
             }
             Source::Video { path } => {
-                let file = self.inspect(Path::new(path), cancel)?;
-                let source = ProxySource::Media(&file);
-                Proxy::create(&self.tools()?, source, folder, cancel, report)?
+                let path = Path::new(path);
+                match Proxy::find_file(path, folder)? {
+                    Some(proxy) => proxy,
+                    None => {
+                        let file = self.inspect(path, cancel)?;
+                        let source = ProxySource::Media(&file);
+                        Proxy::create(&self.tools()?, source, folder, cancel, report)?
+                    }
+                }
             }
         };
         Ok(SmallCopy {

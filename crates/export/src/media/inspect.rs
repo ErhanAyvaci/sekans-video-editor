@@ -69,7 +69,7 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
-    fn of(path: &Path) -> Result<Self, ExportError> {
+    pub fn of(path: &Path) -> Result<Self, ExportError> {
         let open_error = |source| ExportError::MediaOpen {
             path: path.to_path_buf(),
             source,

@@ -134,7 +134,7 @@ impl fmt::Display for ExportError {
             Self::Config(error) => error.fmt(f),
             Self::Project(error) => error.fmt(f),
             Self::EmptyProject => {
-                f.write_str("Projede hiç klip yok. Önce bir video veya simülasyon ekleyin.")
+                f.write_str("Projede hiç klip yok. Önce bir video veya simülasyon ekle.")
             }
             Self::TooLong { hours } => write!(
                 f,
@@ -143,7 +143,7 @@ impl fmt::Display for ExportError {
             Self::ShortGame { clip, end, frames } => write!(
                 f,
                 "Klip {clip} oyunun {end}. karesine kadar sürüyor, ama oyun artık {frames} karede \
-                 bitiyor. Klibi silip oyunu yeniden ekleyin."
+                 bitiyor. Klibi silip oyunu yeniden ekle."
             ),
             Self::Sound(error) => error.fmt(f),
             Self::Render(
@@ -152,11 +152,11 @@ impl fmt::Display for ExportError {
                 | RenderError::UnsupportedBackend(_),
             ) => f.write_str(
                 "Uygun bir ekran kartı bulunamadı veya açılamadı. Ekran kartı sürücüsünü \
-                 güncelleyip yeniden deneyin.",
+                 güncelleyip yeniden dene.",
             ),
             Self::Render(_) => f.write_str(
-                "Ekran kartı çizim sırasında yanıt vermedi. Yeniden deneyin; sorun sürerse \
-                 bilgisayarı yeniden başlatın.",
+                "Ekran kartı çizim sırasında yanıt vermedi. Yeniden dene; sorun sürerse \
+                 bilgisayarı yeniden başlat.",
             ),
             Self::FrameCount { expected, actual } => write!(
                 f,
@@ -164,12 +164,12 @@ impl fmt::Display for ExportError {
             ),
             Self::Crashed(_) => f.write_str(
                 "Video üretimi beklenmedik biçimde durdu, ekran kartı sürücüsü çökmüş olabilir. \
-                 Yeniden deneyin.",
+                 Yeniden dene.",
             ),
             Self::ToolNotFound(tool) => write!(
                 f,
                 "FFmpeg bulunamadı ({}). PowerShell'de \"winget install Gyan.FFmpeg\" \
-                 komutunu çalıştırıp uygulamayı yeniden açın.",
+                 komutunu çalıştırıp uygulamayı yeniden aç.",
                 tool.display()
             ),
             Self::ToolStart { tool, source } => {
@@ -181,16 +181,16 @@ impl fmt::Display for ExportError {
                 )
             }
             Self::Ffmpeg { cause, .. } => f.write_str(match cause {
-                FfmpegFailure::DiskFull => "Disk dolu, video yazılamadı. Yer açıp yeniden deneyin.",
+                FfmpegFailure::DiskFull => "Disk dolu, video yazılamadı. Yer açıp yeniden dene.",
                 FfmpegFailure::AccessDenied => {
-                    "FFmpeg bir dosyaya erişemedi: erişim izni yok. Başka bir klasör seçin."
+                    "FFmpeg bir dosyaya erişemedi: erişim izni yok. Başka bir klasör seç."
                 }
                 FfmpegFailure::Unexpected => "FFmpeg beklenmedik biçimde kapandı.",
             }),
             Self::Stalled { waited, .. } => write!(
                 f,
-                "FFmpeg {} saniye boyunca ilerlemedi ve kapatıldı. Yeniden deneyin; sorun \
-                 sürerse bilgisayarı yeniden başlatın.",
+                "FFmpeg {} saniye boyunca ilerlemedi ve kapatıldı. Yeniden dene; sorun \
+                 sürerse bilgisayarı yeniden başlat.",
                 waited.as_secs()
             ),
             Self::Cancelled => f.write_str("Video üretimi iptal edildi."),
@@ -256,7 +256,7 @@ impl fmt::Display for ExportError {
             ),
             Self::MediaChanged(path) => write!(
                 f,
-                "Dosya eklendikten sonra değişmiş, yeniden ekleyin: {}",
+                "Dosya eklendikten sonra değişmiş, yeniden ekle: {}",
                 path.display()
             ),
             Self::Speed(percent) => write!(

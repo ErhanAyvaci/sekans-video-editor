@@ -13,8 +13,9 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use super::cache::{ProxySource, file_path, partial_path};
+use super::cache::{ProxySource, file_path, media_key, partial_path};
 use super::frames::{JPEG_COLORS, Packing, Reader, jpeg_args};
+use super::inspect::Stamp;
 use super::jpeg::next_jpeg;
 use super::{FPS, MediaFile, SAMPLES_PER_FRAME, SoundSource, args};
 use crate::draw::{DrawnSound, draw_with_sound};
@@ -91,20 +92,38 @@ impl Proxy {
     /// Opens the proxy of `source` if `folder` has it, and marks it as used for
     /// [`prune_proxies`](super::prune_proxies).
     pub fn find(source: ProxySource, folder: &Path) -> Result<Option<Self>, ExportError> {
-        let key = source.key()?;
-        let path = file_path(folder, &key);
+        Ok(Self::find_key(&source.key()?, folder))
+    }
+
+    /// [`find`](Self::find) for a video or sound file that was not inspected, which takes seconds.
+    /// Fails if the file is not there.
+    pub fn find_file(path: &Path, folder: &Path) -> Result<Option<Self>, ExportError> {
+        let path = std::path::absolute(path).map_err(|source| ExportError::MediaOpen {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let stamp = Stamp::of(&path)?;
+        // Only an inspection tells which of them it would be. The better one comes first.
+        let mut keys = [true, false]
+            .map(|mapped| media_key(&path, &stamp, mapped))
+            .into_iter();
+        Ok(keys.find_map(|key| Self::find_key(&key, folder)))
+    }
+
+    fn find_key(key: &str, folder: &Path) -> Option<Self> {
+        let path = file_path(folder, key);
         let Ok(mut proxy) = Self::open(&path) else {
-            return Ok(None);
+            return None;
         };
         if proxy.read_key().ok().as_deref() != Some(key.as_bytes()) {
-            return Ok(None);
+            return None;
         }
         // Only the order of deletion depends on this.
         let _ = File::options()
             .write(true)
             .open(&path)
             .and_then(|file| file.set_modified(SystemTime::now()));
-        Ok(Some(proxy))
+        Some(proxy)
     }
 
     pub fn open(path: &Path) -> Result<Self, ExportError> {

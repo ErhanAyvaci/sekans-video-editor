@@ -96,6 +96,8 @@ fn frames_and_sound_are_those_of_the_video() {
     .unwrap();
     assert!(!reported);
     assert!(Proxy::find(source, &cache).unwrap().is_some());
+    let found = Proxy::find_file(&path, &cache).unwrap();
+    assert_eq!(found.unwrap().path(), first);
     let file = File::options().write(true).open(&path).unwrap();
     file.set_modified(SystemTime::now() + Duration::from_secs(5))
         .unwrap();
@@ -105,6 +107,9 @@ fn frames_and_sound_are_those_of_the_video() {
             .unwrap()
             .is_none()
     );
+    assert!(Proxy::find_file(&path, &cache).unwrap().is_none());
+    let missing = Proxy::find_file(&path.with_extension("yok"), &cache);
+    assert!(matches!(missing, Err(ExportError::MediaOpen { .. })));
 
     // Only complete files are proxies.
     let bytes = fs::read(&first).unwrap();

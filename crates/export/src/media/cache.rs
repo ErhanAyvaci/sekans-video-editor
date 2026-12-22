@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use sekans_config::{APP_VERSION, ProjectConfig};
 
 use super::MediaFile;
+use super::inspect::Stamp;
 use crate::ExportError;
 
 /// Changes whenever the same source would give a different proxy file.
@@ -28,13 +29,10 @@ impl ProxySource<'_> {
     /// source is never taken for this one.
     pub(super) fn key(&self) -> Result<String, ExportError> {
         Ok(match self {
-            Self::Media(media) => format!(
-                "{FORMAT}|media|{}|{}|{}|{}",
-                media.path.display(),
-                media.stamp.bytes,
-                media.stamp.modified,
-                media.video.as_ref().is_some_and(|video| video.tone_mapped),
-            ),
+            Self::Media(media) => {
+                let tone_mapped = media.video.as_ref().is_some_and(|video| video.tone_mapped);
+                media_key(&media.path, &media.stamp, tone_mapped)
+            }
             Self::Simulation(config) => {
                 // As in the export: the picture depends on the running version.
                 let config = ProjectConfig {
@@ -46,6 +44,16 @@ impl ProxySource<'_> {
             }
         })
     }
+}
+
+/// The key of a file that need not have been inspected.
+pub(super) fn media_key(path: &Path, stamp: &Stamp, tone_mapped: bool) -> String {
+    format!(
+        "{FORMAT}|media|{}|{}|{}|{tone_mapped}",
+        path.display(),
+        stamp.bytes,
+        stamp.modified,
+    )
 }
 
 pub(super) fn file_path(folder: &Path, key: &str) -> PathBuf {

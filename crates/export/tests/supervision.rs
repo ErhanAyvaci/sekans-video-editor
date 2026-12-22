@@ -320,7 +320,9 @@ fn stall_while_reading() {
     let started = Instant::now();
     let error = source.read(&mut rgba).unwrap_err();
     assert!(matches!(error, ExportError::Stalled { .. }), "{error}");
-    assert!((STALL_LIMIT..PROMPT).contains(&started.elapsed()));
+    // The time counts from the last look of the watcher, shortly before the call.
+    let least = STALL_LIMIT - Duration::from_millis(100);
+    assert!((least..PROMPT).contains(&started.elapsed()));
     fs::remove_file(file).unwrap();
     assert_nothing_left(&folder);
 }

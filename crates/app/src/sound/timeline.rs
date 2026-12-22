@@ -131,12 +131,19 @@ impl TimelineSound {
 
     fn update_at(&mut self, now: f64, playback: &mut Playback) {
         if self.outlet.refresh() {
-            self.begun = None;
+            self.lose();
         }
         self.outlet.want(playback.is_playing());
         if self.speak(now, playback).is_err() {
             self.outlet.disconnect();
-            self.begun = None;
+            self.lose();
+        }
+    }
+
+    /// Nobody listens any more, so the mixing thread has nothing to do until it plays again.
+    fn lose(&mut self) {
+        if self.begun.take().is_some() {
+            self.tell(Order::Rest);
         }
     }
 
@@ -173,7 +180,7 @@ impl TimelineSound {
             }
             if lead < -TOO_LATE {
                 // The next picture starts it again.
-                self.begun = None;
+                self.lose();
             } else if lead != 0.0 {
                 playback.shift(lead);
             }
@@ -393,6 +400,25 @@ pub mod tests {
         room.engine = None;
         room.run(2.0);
         assert!(room.playback.frame().abs_diff(420) <= 5);
+    }
+
+    #[test]
+    fn the_mixer_rests_when_the_speakers_are_pulled_out() {
+        for is_paused in [false, true] {
+            let mut room = Room::new();
+            room.plug_in();
+            room.playback.toggle(DURATION);
+            room.run(1.0);
+            room.engine = None;
+            if is_paused {
+                room.playback.pause();
+            } else {
+                room.playback.seek(600);
+            }
+            room.sound.update_at(room.now, &mut room.playback);
+            let orders: Vec<_> = room.orders.try_iter().collect();
+            assert!(matches!(orders[..], [Order::Rest]), "{is_paused}");
+        }
     }
 
     #[test]
