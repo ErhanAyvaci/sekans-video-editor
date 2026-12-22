@@ -11,6 +11,7 @@ use sekans_render::SafeArea;
 
 use super::{
     desk::Desk,
+    shelf::NAME_CHARS,
     time,
     timeline::{clip_name, file_name},
 };
@@ -44,10 +45,16 @@ pub struct Inspector {
     draft: String,
 }
 
+/// The text field with the name of the project.
+pub fn name_field() -> Id {
+    Id::unique("project name")
+}
+
 impl Inspector {
-    pub fn show(&mut self, ui: &mut egui::Ui, desk: &mut Desk) {
+    /// `saved_name` is the name of the project in the list of all projects, once it is there.
+    pub fn show(&mut self, ui: &mut egui::Ui, desk: &mut Desk, saved_name: Option<&str>) {
         match desk.selected() {
-            Item::Project => self.project(ui, desk),
+            Item::Project => self.project(ui, desk, saved_name),
             Item::Clip(id) => {
                 if let Some(clip) = desk.project().clip(id).cloned() {
                     clip_settings(ui, desk, &clip);
@@ -66,20 +73,26 @@ impl Inspector {
         }
     }
 
-    fn project(&mut self, ui: &mut egui::Ui, desk: &mut Desk) {
+    fn project(&mut self, ui: &mut egui::Ui, desk: &mut Desk, saved_name: Option<&str>) {
         ui.heading("Proje");
         let label = Label {
             name: "Projenin adı",
             help: "Yalnızca sen görürsün; videoda yazmaz.",
         };
         let stored = desk.project().name.clone();
-        let id = Id::unique("project name");
-        if self.write(ui, desk, id, label, &stored, 100, false) {
+        let id = name_field();
+        if self.write(ui, desk, id, label, &stored, NAME_CHARS, false) {
             let name = self.draft.clone();
             desk.drag("project name", |project| {
                 project.name = name;
                 Ok(())
             });
+        }
+        // The file has another name if this one is empty or taken.
+        if let Some(saved) = saved_name.filter(|saved| *saved != stored.trim())
+            && !ui.memory(|memory| memory.has_focus(id))
+        {
+            note(ui, format!("“{saved}” adıyla kaydedildi."));
         }
         part(ui, "Kısa yollar");
         egui::Grid::new("shortcuts")

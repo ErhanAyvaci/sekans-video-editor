@@ -2,7 +2,12 @@
 
 mod desk;
 mod inspector;
+mod missing;
 mod playback;
+#[cfg(test)]
+pub mod project_tests;
+mod projects;
+mod shelf;
 mod sources;
 mod stage;
 #[cfg(test)]
@@ -10,7 +15,7 @@ pub mod tests;
 mod time;
 mod timeline;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers, RichText};
 use sekans_config::ProjectConfig;
@@ -23,8 +28,10 @@ use crate::{
 };
 use desk::Desk;
 use inspector::Inspector;
+use missing::Watch;
+use projects::Projects;
 pub use sources::SystemFiles;
-use sources::{FileKind, Files, Search};
+use sources::{FileKind, Files, Found, Search};
 use stage::{Placeholder, Stage};
 use timeline::Timeline;
 
@@ -94,10 +101,13 @@ pub struct Editor {
     files: Arc<dyn Files>,
     /// Finds out how long the next clip or sound is.
     search: Option<Search>,
+    projects: Projects,
+    watch: Watch,
 }
 
 impl Editor {
-    pub fn new(files: Arc<dyn Files>) -> Self {
+    /// The projects are kept in `folder`. It is not touched before the editor is shown.
+    pub fn new(files: Arc<dyn Files>, folder: Option<PathBuf>) -> Self {
         Self {
             desk: Desk::new(Project::new("")),
             timeline: Timeline::new(),
@@ -105,12 +115,36 @@ impl Editor {
             stage: Box::new(Placeholder),
             files,
             search: None,
+            projects: Projects::new(folder),
+            watch: Watch::default(),
         }
     }
 
     /// Plays or pauses.
     pub fn toggle(&mut self) {
-        self.desk.toggle();
+        if !self.projects.is_waiting() {
+            self.desk.toggle();
+        }
+    }
+
+    /// The other screen comes.
+    pub fn leave(&mut self) {
+        self.pause();
+        // Much may have happened to the files before the user is back.
+        self.watch.look();
+    }
+
+    /// Call it before the application closes. Waits until everything is saved.
+    pub fn finish(&mut self) {
+        self.projects.finish(&self.desk);
+    }
+
+    fn open(&mut self, project: Project) {
+        self.desk = Desk::new(project);
+        self.timeline = Timeline::new();
+        self.inspector = Inspector::default();
+        self.search = None;
+        self.watch = Watch::default();
     }
 
     pub fn pause(&mut self) {
@@ -119,17 +153,28 @@ impl Editor {
 
     /// Call it before drawing.
     pub fn update(&mut self, ui: &egui::Ui) {
+        if let Some(project) = self.projects.update(ui.ctx()) {
+            self.open(project);
+        }
+        if self.projects.is_waiting() {
+            // The project may be replaced, so nothing changes it any more.
+            return;
+        }
         if let Some(outcome) = self.search.as_ref().and_then(Search::outcome) {
             self.search = None;
             match outcome {
                 Ok(Some(found)) => {
+                    let is_new = !matches!(found, Found::Links(_));
                     self.desk.add(found);
-                    self.timeline.fit();
+                    if is_new {
+                        self.timeline.fit();
+                    }
                 }
                 Ok(None) => {}
                 Err(problem) => self.desk.complain(problem),
             }
         }
+        self.watch.update(ui, &mut self.desk, &self.files);
         self.shortcuts(ui);
         self.desk.update(ui.input(|input| input.time));
         if self.desk.playback.is_playing() {
@@ -184,6 +229,9 @@ impl Editor {
 
     /// `game` is what "Oyunu ekle" adds; `None` while its settings are wrong.
     pub fn toolbar(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
+        if self.projects.is_waiting() {
+            ui.disable();
+        }
         let spacing = ui.spacing().item_spacing.x;
         let width = |ui: &egui::Ui, names: &[&str]| -> f32 {
             let widths = names.iter().map(|name| theme::button_width(ui, name));
@@ -192,8 +240,13 @@ impl Editor {
         let main = theme::button_width(ui, EXPORT_NAME);
         let edits = width(ui, &["Böl", "Geri al", "Yinele"]) + 2.0 * GROUP_GAP;
         let additions = width(ui, &Addition::ALL.map(Addition::name));
-        let has_room = additions + edits + main <= ui.available_width();
+        let projects = width(ui, &[projects::NAME]) + GROUP_GAP;
+        let has_room = projects + additions + edits + main <= ui.available_width();
         ui.horizontal_top(|ui| {
+            if self.projects.button(ui) {
+                self.pause();
+            }
+            ui.add_space(GROUP_GAP);
             if has_room {
                 for addition in Addition::ALL {
                     self.add_button(ui, addition, game);
@@ -269,24 +322,62 @@ impl Editor {
         }
     }
 
-    /// One line: the last problem, and what this screen cannot do yet.
+    /// One line: the last problem or whether everything is saved, and what this screen cannot do
+    /// yet.
     pub fn status_line(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 0.0;
-            if let Some(problem) = self.desk.problem() {
-                let color = ui.visuals().error_fg_color;
-                ui.label(RichText::new(problem).color(color).small());
-            }
+            let (text, color) = match self.desk.problem() {
+                // Work that may get lost is worse than anything else.
+                Some(problem) if !self.projects.has_failed() => {
+                    (problem.to_owned(), ui.visuals().error_fg_color)
+                }
+                _ => self.projects.status(ui.visuals()),
+            };
+            ui.add(egui::Label::new(RichText::new(text).color(color).small()).truncate());
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
-                let note = "Bu ekranda kaydetme ve video üretme henüz hazır değil.";
+                let note = "Bu ekranda video üretme henüz hazır değil.";
                 ui.add(egui::Label::new(RichText::new(note).weak().small()).truncate());
             });
         });
     }
 
+    /// Lets the user show where the file is now.
+    fn find_file(&mut self, path: &str) {
+        self.desk.forget_problem();
+        self.search = missing::find(&self.desk, path, Arc::clone(&self.files));
+    }
+
+    /// Above the settings: what the user has to know about the project or the selected item.
+    fn notices(&mut self, ui: &mut egui::Ui) {
+        if let Some(notice) = &self.projects.notice
+            && widgets::notice(ui, notice, Button::new("Tamam"))
+        {
+            self.projects.notice = None;
+        }
+        let selected = self.desk.selected();
+        let Some(path) = self.desk.missing_file(selected).map(str::to_owned) else {
+            return;
+        };
+        let text = format!(
+            "Dosya bulunamadı: {}\nTaşınmış, silinmiş veya adı değişmiş olabilir.",
+            timeline::file_name(&path)
+        );
+        let is_idle = self.search.is_none();
+        let clicked = ui
+            .add_enabled_ui(is_idle, |ui| widgets::notice(ui, &text, find_button()))
+            .inner;
+        if clicked {
+            self.find_file(&path);
+        }
+    }
+
     /// Everything between the toolbar and the status line.
     pub fn show(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
+        if self.projects.is_waiting() {
+            ui.disable();
+        }
         let gap = theme::GAP;
         let card = egui::Frame::new()
             .corner_radius(theme::CARD_RADIUS)
@@ -316,7 +407,11 @@ impl Editor {
             .show(ui, |ui| {
                 // Every item starts at its first setting.
                 ui.push_id(format!("{:?}", self.desk.selected()), |ui| {
-                    widgets::scrolling(ui, |ui| self.inspector.show(ui, &mut self.desk));
+                    widgets::scrolling(ui, |ui| {
+                        self.notices(ui);
+                        let saved_name = self.projects.saved_name();
+                        self.inspector.show(ui, &mut self.desk, saved_name);
+                    });
                 });
             });
 
@@ -341,6 +436,11 @@ impl Editor {
         if !is_changing {
             self.desk.end_drag();
         }
+        // Half a name would become the name of a file.
+        if !ui.memory(|memory| memory.has_focus(inspector::name_field())) {
+            self.projects.save(&self.desk);
+        }
+        self.projects.show(ui.ctx());
     }
 
     fn empty_stage(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
@@ -350,6 +450,10 @@ impl Editor {
         ui.add_space(((ui.available_height() - known) / 2.0).max(0.0));
         let shown = ui.vertical_centered(|ui| {
             ui.set_max_width(MESSAGE_WIDTH.min(ui.available_width()));
+            if self.projects.is_waiting() {
+                ui.heading("Proje açılıyor...");
+                return;
+            }
             ui.heading("Videonun ilk klibini ekle");
             let hint = "Klipler arka arkaya oynar. Üzerlerine yazı, müzik ve konuşma koyabilirsin.";
             ui.label(RichText::new(hint).weak());
@@ -402,6 +506,7 @@ impl Editor {
                     self.search = None;
                 }
             }
+            let lost = self.search.is_none().then(|| self.lost_file()).flatten();
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
                 // From right to left, but read and reached from left to right.
@@ -411,7 +516,36 @@ impl Editor {
                 ui.allocate_ui_with_layout(size, left, |ui| {
                     self.timeline.zoom_buttons(ui, &self.desk);
                 });
+                let Some((path, text)) = lost else {
+                    return;
+                };
+                ui.add_space(GROUP_GAP);
+                if ui.add(find_button()).clicked() {
+                    self.find_file(&path);
+                }
+                let color = ui.visuals().warn_fg_color;
+                let text = RichText::new(text).color(color).small();
+                ui.add(egui::Label::new(text).truncate());
             });
         });
     }
+
+    /// The first file that is missing, and what to say about it.
+    fn lost_file(&self) -> Option<(String, String)> {
+        if self.desk.missing.is_empty() {
+            return None;
+        }
+        let mut lost = missing::used_files(self.desk.project());
+        lost.retain(|file| self.desk.missing.contains(&file.path));
+        let path = lost.first()?.path.clone();
+        let mut text = format!("Dosya bulunamadı: {}", timeline::file_name(&path));
+        if lost.len() > 1 {
+            text += &format!(" ve {} dosya daha", lost.len() - 1);
+        }
+        Some((path, text))
+    }
+}
+
+fn find_button() -> Button<'static> {
+    Button::new("Dosyayı bul")
 }

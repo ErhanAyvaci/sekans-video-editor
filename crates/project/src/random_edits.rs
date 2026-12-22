@@ -155,7 +155,10 @@ impl Random {
             13 => project.replace_sound(self.sound(sound)),
             14 => project.move_sound(sound, self.position()),
             15 => project.remove_sound(sound),
-            16 => project.relink_file(&self.path(), &self.path()).map(drop),
+            16 => {
+                let (old, new) = (self.path(), self.path());
+                project.relink_file(&old, &new, self.frames()).map(drop)
+            }
             17 => {
                 let source = Source::Video { path: self.path() };
                 project.add_clip(place, source, self.frames()).map(drop)

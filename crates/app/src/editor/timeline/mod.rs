@@ -276,7 +276,11 @@ impl Timeline {
             Item::Sound(id) => ("sound", id),
         };
         let id = Id::unique(("timeline", kind, number));
-        let (name, details) = describe(desk.project(), item);
+        let (mut name, details) = describe(desk.project(), item);
+        let is_missing = desk.missing_file(item).is_some();
+        if is_missing {
+            name = format!("Dosya bulunamadı: {name}");
+        }
         let is_selected = desk.selected() == item;
         let body = ui.interact(place, id, Sense::click_and_drag());
         body.widget_info(|| {
@@ -318,11 +322,22 @@ impl Timeline {
 
         let widgets = &ui.visuals().widgets;
         let is_hovered = body.hovered() || is_edge_hovered;
-        let look = match (is_selected, is_hovered) {
+        let mut look = match (is_selected, is_hovered) {
             (true, _) => widgets.open,
             (false, true) => widgets.hovered,
             (false, false) => widgets.inactive,
         };
+        // Blue means selected, whatever the item is.
+        if !is_selected {
+            look.weak_bg_fill = theme::item_fill(placed.track.color(), is_hovered);
+        }
+        if is_missing {
+            let warning = ui.visuals().warn_fg_color;
+            look.fg_stroke.color = warning;
+            if !is_selected {
+                look.bg_stroke.color = warning;
+            }
+        }
         let mut outline = look.bg_stroke;
         outline.width = if is_selected { 2.0 } else { 1.0 };
         if body.has_focus() {

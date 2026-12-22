@@ -1,6 +1,6 @@
 //! Saving settings under a name and getting them back.
 
-mod file_name;
+pub mod file_name;
 mod library;
 
 use std::{ffi::OsString, path::PathBuf};
@@ -9,6 +9,7 @@ use eframe::egui::{self, Button, Key, RichText, TextEdit};
 use sekans_config::ProjectConfig;
 
 use crate::{settings::session::Session, theme};
+pub use library::explain_folder;
 use library::{Answer, Library, Request, Template};
 
 const WIDTH: f32 = 380.0;

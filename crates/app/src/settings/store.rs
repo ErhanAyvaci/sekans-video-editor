@@ -368,7 +368,7 @@ fn write_synced(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Virus scanners and backup programs hold files for a moment.
-fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
     let mut attempts = 5;
     loop {
         match fs::rename(from, to) {

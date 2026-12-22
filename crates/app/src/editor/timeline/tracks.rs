@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
+use eframe::egui::Color32;
 use sekans_project::{Item, Project, SoundKind, SoundLayer, TextLayer};
+
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Track {
@@ -24,6 +27,16 @@ impl Track {
         }
     }
 
+    /// Fill of its items.
+    pub fn color(self) -> Color32 {
+        match self {
+            Self::Video => theme::VIDEO,
+            Self::Text => theme::TEXTS,
+            Self::Music => theme::MUSIC,
+            Self::Voice => theme::VOICE,
+        }
+    }
+
     /// Height of one row, in points.
     pub fn row(self) -> f32 {
         match self {
@@ -39,6 +52,7 @@ const GAP: f32 = 4.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub item: Item,
+    pub track: Track,
     pub frames: Range<u64>,
     /// Top and bottom, from the top of the first track.
     pub y: Range<f32>,
@@ -92,6 +106,7 @@ impl Tracks {
                 let y = top + row as f32 * step;
                 items.push(Placed {
                     item,
+                    track,
                     frames,
                     y: y..y + track.row(),
                 });

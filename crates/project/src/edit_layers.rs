@@ -62,30 +62,47 @@ impl Project {
         Ok(())
     }
 
-    /// The file `old` is now at `new`, for every clip and sound that uses it. Returns how many do.
-    /// The caller makes sure that it is the same file: lengths stay as they are.
-    pub fn relink_file(&mut self, old: &str, new: &str) -> Result<usize, Problem> {
+    /// The file `old` is now at `new` and has `source_frames` frames, for every clip and sound that
+    /// uses it. Returns how many do. Fails if one of them uses more than that.
+    pub fn relink_file(
+        &mut self,
+        old: &str,
+        new: &str,
+        source_frames: u32,
+    ) -> Result<usize, Problem> {
         if new.trim().is_empty() {
             return Err(Problem::new(Item::Project, "Yeni dosya yolu boş."));
         }
-        let clips = self
-            .clips
+        let clips = self.clips.iter_mut().filter_map(|clip| {
+            let Source::Video { path } = &mut clip.source else {
+                return None;
+            };
+            Some((path, &mut clip.source_frames, clip.end))
+        });
+        let sounds = self
+            .sounds
             .iter_mut()
-            .filter_map(|clip| match &mut clip.source {
-                Source::Video { path } => Some(path),
-                Source::Simulation(_) => None,
-            });
-        let sounds = self.sounds.iter_mut().map(|sound| &mut sound.path);
-        let mut count = 0;
-        for path in clips.chain(sounds).filter(|path| *path == old) {
-            new.clone_into(path);
-            count += 1;
-        }
-        if count == 0 {
+            .map(|sound| (&mut sound.path, &mut sound.source_frames, sound.source_end));
+        let users: Vec<_> = clips
+            .chain(sounds)
+            .filter(|(path, ..)| *path == old)
+            .collect();
+        if users.is_empty() {
             return Err(Problem::new(
                 Item::Project,
                 format!("Projede bu dosya kullanılmıyor: {old}"),
             ));
+        }
+        if users.iter().any(|(_, _, end)| *end > source_frames) {
+            return Err(Problem::new(
+                Item::Project,
+                "Yeni dosya, projede kullanılan bölümden kısa.",
+            ));
+        }
+        let count = users.len();
+        for (path, frames, _) in users {
+            new.clone_into(path);
+            *frames = source_frames;
         }
         Ok(count)
     }
@@ -180,15 +197,18 @@ mod tests {
         project
             .add_sound(SoundLayer::new(SoundKind::Music, "a.mp4", 10, 0))
             .unwrap();
-        assert_eq!(project.relink_file("a.mp4", "D:/a.mp4"), Ok(3));
+        assert_eq!(project.relink_file("a.mp4", "D:/a.mp4", 12), Ok(3));
+        assert_eq!(project.clip(2).unwrap().source_frames, 12);
+        assert_eq!(project.sounds()[0].source_frames, 12);
         assert_eq!(project.clip(1).unwrap().source, video("D:/a.mp4"));
         assert_eq!(project.clip(2).unwrap().source, video("D:/a.mp4"));
         assert_eq!(project.clip(3).unwrap().source, video("b.mp4"));
         assert_eq!(project.sounds()[0].path, "D:/a.mp4");
 
         let before = project.clone();
-        assert!(project.relink_file("a.mp4", "c.mp4").is_err());
-        assert!(project.relink_file("b.mp4", " ").is_err());
+        assert!(project.relink_file("a.mp4", "c.mp4", 12).is_err());
+        assert!(project.relink_file("b.mp4", " ", 12).is_err());
+        assert!(project.relink_file("b.mp4", "c.mp4", 9).is_err());
         assert_eq!(project, before);
     }
 }

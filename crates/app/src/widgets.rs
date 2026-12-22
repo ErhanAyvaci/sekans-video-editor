@@ -46,6 +46,22 @@ pub fn scrolling(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
+/// Something the user has to know, in a frame, with a button below. Whether that was clicked.
+pub fn notice(ui: &mut egui::Ui, text: &str, button: egui::Button<'_>) -> bool {
+    let color = ui.visuals().warn_fg_color;
+    let shown = egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, color))
+        .corner_radius(8)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).color(color));
+            ui.add(button).clicked()
+        });
+    ui.add_space(6.0);
+    shown.inner
+}
+
 /// Brings a widget that just got the keyboard into view, out of the faded edge.
 pub fn follow_focus(ui: &egui::Ui, response: &egui::Response) {
     if response.gained_focus() {

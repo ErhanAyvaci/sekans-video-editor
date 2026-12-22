@@ -7,10 +7,11 @@ use super::{sources::tests::FakeFiles, *};
 use crate::screen::Screen;
 
 pub fn editor() -> Editor {
-    Editor::new(Arc::new(FakeFiles {
+    let files = Arc::new(FakeFiles {
         path: Some("C:\\Müzik\\şarkı.mp3"),
         frames: Ok(600),
-    }))
+    });
+    Editor::new(files, None)
 }
 
 /// Two games of 10 and 5 seconds, a text, a song and a voice.
@@ -37,7 +38,7 @@ pub fn filled() -> Editor {
     editor
 }
 
-fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
+pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
     let game = ProjectConfig::default();
     editor.update(ui);
     egui::Panel::top("toolbar").show(ui, |ui| editor.toolbar(ui, Some(&game)));

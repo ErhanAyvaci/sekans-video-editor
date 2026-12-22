@@ -43,6 +43,13 @@ const PROBLEM_RAISED: Color32 = Color32::from_rgb(0xff, 0x7f, 0x59);
 /// `BLUE` lightened until it is readable as text.
 const LINK: Color32 = Color32::from_rgb(0x6f, 0x9d, 0xff);
 
+/// Fills of the items on the timeline. They tell the kinds apart and mean nothing else, so they
+/// stay away from the blue, orange and yellow of the brand.
+pub const VIDEO: Color32 = Color32::from_rgb(0x27, 0x34, 0x4a);
+pub const TEXTS: Color32 = Color32::from_rgb(0x37, 0x2c, 0x57);
+pub const MUSIC: Color32 = Color32::from_rgb(0x16, 0x38, 0x39);
+pub const VOICE: Color32 = Color32::from_rgb(0x49, 0x28, 0x40);
+
 /// Space between and inside the cards, in points.
 pub const GAP: i8 = 16;
 pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);
@@ -78,6 +85,15 @@ pub fn apply(ctx: &egui::Context) {
 /// Name of a part of the settings: as large as the other text, but heavier.
 pub fn section(name: impl Into<String>) -> RichText {
     RichText::new(name).font(FontId::new(14.0, fonts::semibold()))
+}
+
+/// Fill of an item on the timeline, lighter while it is pointed at.
+pub fn item_fill(color: Color32, is_hovered: bool) -> Color32 {
+    if is_hovered {
+        color.lerp_to_gamma(Color32::WHITE, 0.05)
+    } else {
+        color
+    }
 }
 
 /// The one filled button of the window. Only its style sets it apart, not its size.
@@ -317,6 +333,20 @@ pub mod tests {
             assert_readable("widget", widget.text_color(), widget.bg_fill);
             assert_readable("widget", widget.text_color(), widget.weak_bg_fill);
             assert_readable("weak text", visuals.weak_text_color(), widget.bg_fill);
+        }
+    }
+
+    #[test]
+    fn items_on_the_timeline_are_readable() {
+        let visuals = visuals();
+        for color in [VIDEO, TEXTS, MUSIC, VOICE] {
+            for is_hovered in [false, true] {
+                let fill = item_fill(color, is_hovered);
+                assert_readable("item", visuals.text_color(), fill);
+                assert_readable("details", visuals.weak_text_color(), fill);
+                assert_readable("missing", visuals.warn_fg_color, fill);
+            }
+            assert_ne!(color, SELECTED);
         }
     }
 

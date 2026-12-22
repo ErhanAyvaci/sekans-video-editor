@@ -32,6 +32,8 @@ const PAGES_WIDTH: f32 = 148.0;
 const BUTTON_GROUP_GAP: f32 = 12.0;
 /// Folder of the templates, inside the one of the settings.
 const TEMPLATES: &str = "sablonlar";
+/// Folder of the projects of the editor, inside the one of the settings.
+const PROJECTS: &str = "projeler";
 /// Settings are written once nothing changed for this long.
 const SAVE_PAUSE: Duration = Duration::from_millis(500);
 
@@ -66,6 +68,7 @@ impl StudioApp {
         let ctx = cc.egui_ctx.clone();
         let library = folder.as_ref().map(|folder| folder.join(TEMPLATES));
         let templates = Templates::new(library, move || ctx.request_repaint());
+        let projects = folder.as_ref().map(|folder| folder.join(PROJECTS));
         let ctx = cc.egui_ctx.clone();
         let exports = Exports::new(move || ctx.request_repaint());
         let (config, notice, saver) = match folder {
@@ -88,7 +91,7 @@ impl StudioApp {
             page: Page::Produce,
             preview: Preview::new(state, cc.egui_ctx.clone())?,
             controls: Controls::new(config, rng, notice, templates, exports),
-            editor: Editor::new(Arc::new(SystemFiles::new(cc))),
+            editor: Editor::new(Arc::new(SystemFiles::new(cc)), projects),
             saver,
             saved_revision: 0,
             size_checked: false,
@@ -154,7 +157,7 @@ impl eframe::App for StudioApp {
         );
         if page != self.page {
             self.preview.leave();
-            self.editor.pause();
+            self.editor.leave();
         }
 
         self.controls.dialogs(ui.ctx());
@@ -169,6 +172,7 @@ impl eframe::App for StudioApp {
         if let Some(saver) = &mut self.saver {
             saver.finish();
         }
+        self.editor.finish();
     }
 }
 
@@ -376,21 +380,10 @@ impl Controls {
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
-        if let Some(notice) = &self.notice {
-            let color = ui.visuals().warn_fg_color;
-            let read = egui::Frame::new()
-                .stroke(egui::Stroke::new(1.0, color))
-                .corner_radius(8)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(notice).color(color));
-                    ui.button("Tamam").clicked()
-                });
-            ui.add_space(6.0);
-            if read.inner {
-                self.notice = None;
-            }
+        if let Some(notice) = &self.notice
+            && widgets::notice(ui, notice, egui::Button::new("Tamam"))
+        {
+            self.notice = None;
         }
         self.panel.show(ui, &mut self.session, &mut self.rng);
     }
@@ -844,6 +837,19 @@ mod tests {
         screen
     }
 
+    fn wait_for(screen: &mut Screen<Whole>, text: &str) {
+        for _ in 0..2000 {
+            if screen.shows(text) {
+                screen.frame(vec![]);
+                screen.frame(vec![]);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            screen.frame(vec![]);
+        }
+        panic!("{text}");
+    }
+
     #[test]
     fn the_switch_opens_the_other_screen() {
         let mut screen = whole(WINDOW_SIZE, Page::Produce, editor::tests::editor());
@@ -873,8 +879,15 @@ mod tests {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_WINDOW_SIZE);
         let inside = window.shrink(f32::from(theme::GAP) - 0.5);
         for page in [Page::Produce, Page::Edit] {
-            for editor in [editor::tests::editor(), editor::tests::filled()] {
-                let screen = whole(MIN_WINDOW_SIZE, page, editor);
+            for (editor, is_lossy) in [
+                (editor::tests::editor(), false),
+                (editor::tests::filled(), false),
+                (editor::project_tests::lossy(), page == Page::Edit),
+            ] {
+                let mut screen = whole(MIN_WINDOW_SIZE, page, editor);
+                if is_lossy {
+                    wait_for(&mut screen, "Dosyayı bul");
+                }
                 let controls = screen.controls();
                 assert!(controls.len() > 10);
                 for (name, place) in &controls {
@@ -889,6 +902,7 @@ mod tests {
                     Page::Produce => &["Üret", "Düzenle", "Varsayılana dön", "Video üret"],
                     Page::Edit => &[
                         "Üret",
+                        "Projeler",
                         "Ekle",
                         "Böl",
                         "Geri al",
@@ -901,7 +915,9 @@ mod tests {
                         "Oynatma imleci",
                     ],
                 };
-                let mut places: Vec<_> = fixed.iter().map(|name| screen.bounds(name)).collect();
+                let lossy = is_lossy.then_some("Dosyayı bul");
+                let fixed = fixed.iter().copied().chain(lossy);
+                let mut places: Vec<_> = fixed.map(|name| screen.bounds(name)).collect();
                 for place in &places {
                     assert!(inside.contains_rect(*place), "{place:?}");
                 }
@@ -977,6 +993,45 @@ mod tests {
         screen.click("Ekle");
         screen.frame(vec![]);
         screen.save_picture(&gpu, MIN_WINDOW_SIZE.y, &folder.join("12-ekle-menusu.png"));
+    }
+
+    /// Writes pictures of the projects to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_projects() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let home = TestFolder::new();
+            editor::project_tests::fill(&home.0);
+            let editor = editor::project_tests::editor_in(&home.0, &Arc::default());
+            let mut screen = whole(size, Page::Edit, editor);
+            wait_for(&mut screen, "Proje kaydedildi.");
+            save(&screen, "1-renkli-cizelge");
+            screen.click("Projeler");
+            wait_for(&mut screen, "Yarım kalan");
+            save(&screen, "2-proje-listesi");
+            let name = screen.bounds("Kanal tanıtımı").center().y;
+            let controls = screen.controls();
+            let place = controls
+                .iter()
+                .find(|(text, place)| text == "Sil" && (place.center().y - name).abs() < 16.0);
+            screen.click_at(place.unwrap().1.center());
+            screen.frame(vec![]);
+            save(&screen, "3-silme-sorusu");
+
+            let mut screen = whole(size, Page::Edit, editor::project_tests::lossy());
+            wait_for(&mut screen, "Dosyayı bul");
+            save(&screen, "4-kayip-dosya");
+            screen.click("Klip 2: Dosya bulunamadı: tatil.mp4, 0:03,20");
+            screen.frame(vec![]);
+            save(&screen, "5-kayip-dosya-secili");
+        }
     }
 
     /// The toolbar is drawn before the list that still holds the number.

@@ -1,6 +1,6 @@
 //! The project on the table: what is selected, where the playhead is, and all changes.
 
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range};
 
 use sekans_project::{Clip, History, Item, Problem, Project, SoundLayer, Source, TextLayer};
 
@@ -21,6 +21,10 @@ pub struct Desk {
     /// [`Item::Project`] when nothing is.
     selected: Item,
     pub playback: Playback,
+    /// Paths of the files that were not there when somebody looked.
+    pub missing: BTreeSet<String>,
+    /// Grows with every change of the project.
+    revision: u64,
     /// Why the last action did not work.
     problem: Option<String>,
 }
@@ -31,12 +35,18 @@ impl Desk {
             history: History::new(project),
             selected: Item::Project,
             playback: Playback::default(),
+            missing: BTreeSet::new(),
+            revision: 0,
             problem: None,
         }
     }
 
     pub fn project(&self) -> &Project {
         self.history.project()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn selected(&self) -> Item {
@@ -85,6 +95,7 @@ impl Desk {
 
     fn note<T>(&mut self, result: Result<T, Problem>) -> Option<T> {
         self.problem = result.as_ref().err().map(|problem| problem.message.clone());
+        self.revision += u64::from(result.is_ok());
         result.ok()
     }
 
@@ -98,11 +109,13 @@ impl Desk {
 
     pub fn undo(&mut self) {
         self.history.undo();
+        self.revision += 1;
         self.problem = None;
     }
 
     pub fn redo(&mut self) {
         self.history.redo();
+        self.revision += 1;
         self.problem = None;
     }
 
@@ -127,6 +140,19 @@ impl Desk {
     pub fn step(&mut self, frames: i64) {
         self.playback.pause();
         self.seek(self.playback.frame().saturating_add_signed(frames));
+    }
+
+    /// The file of the item if it is missing.
+    pub fn missing_file(&self, item: Item) -> Option<&str> {
+        let path = match item {
+            Item::Clip(id) => match &self.project().clip(id)?.source {
+                Source::Video { path } => path,
+                Source::Simulation(_) => return None,
+            },
+            Item::Sound(id) => &self.project().sound(id)?.path,
+            Item::Project | Item::Text(_) => return None,
+        };
+        self.missing.contains(path).then_some(path)
     }
 
     /// Where the item is on the timeline.
@@ -211,7 +237,7 @@ impl Desk {
         }
     }
 
-    /// Clips go to the end, sounds to the playhead.
+    /// Clips go to the end, sounds to the playhead. Files that were missing keep their places.
     pub fn add(&mut self, found: Found) {
         let at = self.playback.frame();
         let added = self.edit(|project| {
@@ -226,9 +252,16 @@ impl Desk {
                 Found::File(FileKind::Sound(kind), path, frames) => project
                     .add_sound(SoundLayer::new(kind, path, frames, at))
                     .map(Item::Sound),
+                Found::Links(links) => {
+                    for (old, new, frames) in links {
+                        // Fails when nothing uses that file any more.
+                        let _ = project.relink_file(&old, &new, frames);
+                    }
+                    Ok(Item::Project)
+                }
             }
         });
-        if let Some(item) = added {
+        if let Some(item) = added.filter(|item| *item != Item::Project) {
             self.select_and_seek(item);
         }
     }

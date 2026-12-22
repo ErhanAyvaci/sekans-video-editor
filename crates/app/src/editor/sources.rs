@@ -22,7 +22,7 @@ pub enum FileKind {
     Sound(SoundKind),
 }
 
-/// Asks for files and looks into them. Both functions may take long and never run on the thread of
+/// Asks for files and looks into them. All functions may take long and never run on the thread of
 /// the interface.
 pub trait Files: Send + Sync {
     /// `None` when the user chose nothing.
@@ -36,6 +36,9 @@ pub trait Files: Send + Sync {
         path: &Path,
         is_cancelled: &AtomicBool,
     ) -> Result<u32, String>;
+
+    /// Whether the file is there.
+    fn exists(&self, path: &Path) -> bool;
 }
 
 /// The dialog of Windows and the files of this computer.
@@ -76,13 +79,19 @@ impl Files for SystemFiles {
     fn inspect(&self, _: FileKind, _: &Path, _: &AtomicBool) -> Result<u32, String> {
         Err("Dosya ekleme henüz hazır değil; yakında gelecek.".to_owned())
     }
+
+    fn exists(&self, path: &Path) -> bool {
+        path.is_file()
+    }
 }
 
-/// Something that can be added to the project now that its length is known.
+/// Something for the project, now that its length is known.
 #[derive(Debug, PartialEq)]
 pub enum Found {
     Game(Arc<ProjectConfig>, u32),
     File(FileKind, String, u32),
+    /// Missing files: where they were, and where they are now.
+    Links(Vec<(String, String, u32)>),
 }
 
 /// `Ok(None)` when there is nothing to add and nothing to say.
@@ -111,14 +120,11 @@ impl Search {
                 return Ok(None);
             };
             let frames = files.inspect(kind, &path, is_cancelled)?;
-            let path = path.into_os_string().into_string().map_err(|_| {
-                "Dosyanın adı okunamıyor; adını değiştirip yeniden dene.".to_owned()
-            })?;
-            Ok(Some(Found::File(kind, path, frames)))
+            Ok(Some(Found::File(kind, into_text(path)?, frames)))
         })
     }
 
-    fn start(
+    pub fn start(
         name: &'static str,
         work: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
     ) -> Self {
@@ -154,6 +160,12 @@ impl Drop for Search {
     fn drop(&mut self) {
         self.is_cancelled.store(true, Ordering::Relaxed);
     }
+}
+
+/// Projects store paths as text.
+pub fn into_text(path: PathBuf) -> Result<String, String> {
+    let text = path.into_os_string().into_string();
+    text.map_err(|_| "Dosyanın adı okunamıyor; adını değiştirip yeniden dene.".to_owned())
 }
 
 /// `None` when it was cancelled.
@@ -198,6 +210,10 @@ pub mod tests {
                 thread::sleep(Duration::from_millis(1));
             }
             self.frames.map_err(str::to_owned)
+        }
+
+        fn exists(&self, _: &Path) -> bool {
+            true
         }
     }
 
