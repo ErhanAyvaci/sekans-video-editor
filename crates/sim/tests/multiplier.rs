@@ -2,7 +2,7 @@
 
 mod games;
 
-use games::{Record, change, motions, play};
+use games::{Record, change, motions, motions_for, play};
 use sekans_config::{BurstCondition, Field, ProjectConfig, SpawnRule, SqueezeEffect, styles};
 use sekans_sim::{EventKind, FINALE_DURATION, Outcome, Simulation, Snapshot};
 
@@ -31,6 +31,35 @@ fn the_same_config_gives_the_same_video() {
             let first = play(&config(5));
             assert_eq!(first, play(&config(5)), "{motion:?}, {spawn_rule:?}");
             assert_ne!(first.digest, play(&config(6)).digest);
+        }
+    }
+}
+
+#[test]
+fn as_many_large_balls_as_fit_all_find_room() {
+    for radius in [12.0, 12.5, 13.0, 16.0, 20.0, 35.0] {
+        for arms in motions_for(radius) {
+            let config = change(21, |game| {
+                (game.ball_radius, game.arms) = (radius, arms.clone());
+                game.goal = game.ball_capacity();
+                game.max_balls = game.goal;
+            });
+            let mut simulation = Simulation::from_config(&config).unwrap();
+            let (mut now, mut events, mut unseen) = (Snapshot::default(), Vec::new(), Vec::new());
+            let ending = loop {
+                events.clear();
+                simulation.advance_frame(&mut events);
+                simulation.snapshot(&mut now);
+                if let Some(finale) = &now.finale {
+                    break finale.outcome;
+                }
+                unseen.resize(now.balls.len(), 0);
+                for (ball, frames) in now.balls.iter().zip(&mut unseen) {
+                    *frames = if ball.scale == 0.0 { *frames + 1 } else { 0 };
+                    assert!(*frames < 240, "{radius} px, {arms:?}, {} s", now.sim_time);
+                }
+            };
+            assert_eq!(ending, Outcome::GoalReached, "{radius} px, {arms:?}");
         }
     }
 }

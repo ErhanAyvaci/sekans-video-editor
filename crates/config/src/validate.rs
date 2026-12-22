@@ -407,7 +407,7 @@ mod tests {
                 ball.arms.set("length", 300.0);
             })
         };
-        for (ball_radius, capacity) in [(9.0, 1543), (18.0, 385), (40.0, 78)] {
+        for (ball_radius, capacity) in [(9.0, 1543), (18.0, 325), (40.0, 65)] {
             assert_eq!(with(ball_radius, capacity, capacity), []);
             assert_eq!(with(ball_radius, capacity, capacity + 1).len(), 1);
         }
@@ -418,7 +418,7 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (900) çembere sığmıyor: “Top yarıçapı” 12,5 px iken en \
-                          fazla 800 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
+                          fazla 737 top sığar. Top yarıçapını küçült veya bu sayıyı azalt."
                     .to_owned(),
             }]
         );
@@ -428,7 +428,7 @@ mod tests {
             [FieldError {
                 field: Field::MaxBalls,
                 message: "“En fazla top” (1000) ve “Hedef” (800) çembere sığmıyor: “Top yarıçapı” \
-                          18 px iken en fazla 385 top sığar. Top yarıçapını küçült veya bu \
+                          18 px iken en fazla 325 top sığar. Top yarıçapını küçült veya bu \
                           sayıları azalt."
                     .to_owned(),
             }]

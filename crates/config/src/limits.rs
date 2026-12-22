@@ -38,6 +38,11 @@ pub const MIN_DOUBLE_COOLDOWN: f32 = 1.0;
 /// balls: up to here every style reaches its goal without waiting. With 0.88, turning arms no longer
 /// find room for the last balls, and between the plates of a press from the sides it takes long.
 const MAX_FILL: f64 = 0.83;
+/// The same for large balls, which leave wider gaps. With 0.74, balls that were squeezed by the
+/// press from the top stay away for many seconds because there is no room for them.
+const MAX_FILL_LARGE: f64 = 0.70;
+/// Largest ball for [`MAX_FILL`] and smallest one for [`MAX_FILL_LARGE`], in pixels.
+const LARGE_BALLS: [f64; 2] = [12.0, 13.0];
 /// The balls may always cover this share of the whole circle, however large the arms are. It was the
 /// limit of older versions, so their files stay valid.
 const LEAST_FILL: f64 = 0.55;
@@ -48,7 +53,13 @@ const FULL: f64 = 0.82;
 /// Most balls of this radius, taken from [`BALL_RADIUS`], that fit into the empty outer circle. See
 /// also [`BallMultiplierConfig::ball_capacity`].
 pub fn ball_capacity(ball_radius: f32) -> u32 {
-    capacity(MAX_FILL, ball_radius)
+    capacity(max_fill(ball_radius), ball_radius)
+}
+
+fn max_fill(ball_radius: f32) -> f64 {
+    let [small, large] = LARGE_BALLS;
+    let share = ((f64::from(ball_radius) - small) / (large - small)).clamp(0.0, 1.0);
+    MAX_FILL + share * (MAX_FILL_LARGE - MAX_FILL)
 }
 
 fn capacity(fill: f64, ball_radius: f32) -> u32 {
@@ -61,7 +72,10 @@ impl BallMultiplierConfig {
     /// Most balls of the chosen size that fit into the circle beside its solid parts.
     pub fn ball_capacity(&self) -> u32 {
         let free = 1.0 - self.arms.covered(self.ball_radius);
-        capacity((MAX_FILL * free).max(LEAST_FILL), self.ball_radius)
+        capacity(
+            (max_fill(self.ball_radius) * free).max(LEAST_FILL),
+            self.ball_radius,
+        )
     }
 
     /// Fewest balls that fill the circle to the brim, for [`BurstCondition::CircleFull`].
@@ -94,9 +108,11 @@ mod tests {
             (8.0, 2075),
             (9.0, 1639),
             (10.0, 1328),
-            (18.0, 409),
-            (20.0, 332),
-            (40.0, 83),
+            (12.0, 922),
+            (13.0, 662),
+            (18.0, 345),
+            (20.0, 280),
+            (40.0, 70),
         ] {
             assert_eq!(ball_capacity(ball_radius), balls, "{ball_radius} px");
         }
