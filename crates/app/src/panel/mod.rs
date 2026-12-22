@@ -5,10 +5,7 @@ mod words;
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::{
-    self, ComboBox, DragValue, RichText, Slider, SliderClamping, TextEdit, TextStyle,
-    collapsing_header::CollapsingState, scroll_area::ScrollBarVisibility, text::LayoutJob,
-};
+use eframe::egui::{self, RichText, TextEdit, TextStyle, collapsing_header::CollapsingState};
 use sekans_config::{
     BallMultiplierConfig, COUNT_PLACEHOLDER, Field, ProjectConfig, fill_count, limits,
     styles::{self, Kind, Style},
@@ -17,28 +14,15 @@ use sekans_config::{
 use crate::{
     settings::{Slot, ball, ball_mut, fit, random::Rng, session::Session, slot},
     theme,
+    widgets::{self, Item, Label, NUMBER_WIDTH, Number, TITLE_PADDING, follow_focus},
 };
 use unit::Unit;
 use words::Choice;
 
-/// Column of the names to the left of sliders and menus.
-const NAME_WIDTH: f32 = 128.0;
-/// Shorter sliders are too coarse; then the names move above.
-const SHORTEST_SLIDER: f32 = 80.0;
-/// Width of the box with the number next to a slider.
-const NUMBER_WIDTH: f32 = 96.0;
 /// Extra space around whatever is taller than a line with a slider.
 const ROW_GAP: f32 = 8.0;
-/// More options than this open as a menu, so that the list of settings stays short.
-const MOST_IN_VIEW: usize = 4;
-/// Height of such a menu before it scrolls.
-const MENU_HEIGHT: f32 = 380.0;
 /// Width and height of the triangle in a title.
 const TRIANGLE: f32 = 10.0;
-/// Space between the frame of a title and what is in it. The frame reaches into the margin of the
-/// list, so that the title still starts where the names below it start.
-pub const TITLE_PADDING: f32 = 8.0;
-
 struct Group {
     name: &'static str,
     /// A hint and the setting above which it is shown.
@@ -188,7 +172,7 @@ impl Panel {
             self.seed_text = editor.config.seed.to_string();
         }
         ui.horizontal(|ui| {
-            let label = name_column(ui, Field::Seed);
+            let label = widgets::name_column(ui, label(Field::Seed));
             let width = ui.available_width() - NUMBER_WIDTH - ui.spacing().item_spacing.x;
             let field = TextEdit::singleline(&mut self.seed_text)
                 .id(id)
@@ -298,54 +282,16 @@ fn triangle(ui: &egui::Ui, area: egui::Rect, openness: f32, color: egui::Color32
     ));
 }
 
-/// A list that scrolls without showing a bar. Its edges fade out where it goes on.
-pub fn scrolling(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    theme::fade_edges(ui);
-    egui::ScrollArea::vertical()
-        .auto_shrink(false)
-        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            // The frames of the titles reach into this margin and fade as well.
-            let mut content = egui::Frame::new();
-            content.inner_margin = egui::Margin::symmetric(TITLE_PADDING as i8, 0);
-            content.inner_margin.bottom = theme::GAP;
-            content.show(ui, add);
-        });
-}
-
-/// Brings a widget that just got the keyboard into view, out of the faded edge.
-fn follow_focus(ui: &egui::Ui, response: &egui::Response) {
-    if response.gained_focus() {
-        let area = response.rect.expand2(egui::vec2(0.0, theme::FADE));
-        ui.scroll_to_rect(area, None);
+fn label(field: Field) -> Label {
+    Label {
+        name: words::label(field),
+        help: words::help(field),
     }
 }
 
 /// Name of the setting, with the explanation on hovering.
 fn name(ui: &mut egui::Ui, field: Field) -> egui::Response {
-    ui.label(words::label(field))
-        .on_hover_text(words::help(field))
-}
-
-/// The name to the left of a control, as wide as all the others. A long one takes two lines.
-fn name_column(ui: &mut egui::Ui, field: Field) -> egui::Response {
-    let font = TextStyle::Body.resolve(ui.style());
-    let color = ui.visuals().text_color();
-    let text = words::label(field).to_owned();
-    let text = ui.painter().layout(text, font, color, NAME_WIDTH);
-    let label = if text.rows.len() > 1 {
-        ui.label(text).on_hover_text(words::help(field))
-    } else {
-        name(ui, field)
-    };
-    ui.add_space(NAME_WIDTH - label.rect.width());
-    label
-}
-
-/// Whether name, slider and number fit into one line.
-fn fits_one_line(ui: &egui::Ui) -> bool {
-    let gaps = 2.0 * ui.spacing().item_spacing.x;
-    NAME_WIDTH + SHORTEST_SLIDER + NUMBER_WIDTH + gaps <= ui.available_width()
+    widgets::name(ui, label(field))
 }
 
 /// Whether the current choices make use of the setting.
@@ -489,9 +435,10 @@ impl Editor<'_> {
                     .iter()
                     .map(|s| Item::new(*s, s.name, s.description));
                 // This list grows, so it is a menu from the start.
-                let changed = menu(
+                let changed = widgets::menu(
                     ui,
-                    field,
+                    &field.path(),
+                    label(field),
                     has_name,
                     &mut style,
                     &options.collect::<Vec<_>>(),
@@ -630,86 +577,14 @@ fn note(field: Field, ball: &BallMultiplierConfig, is_valid: bool) -> Option<Not
     }
 }
 
-/// Whether small values need as much of the slider as large ones: from 10 to 100 it is as far as
-/// from 1000 to 10,000.
-fn is_logarithmic(field: Field) -> bool {
-    matches!(field, Field::Goal | Field::MaxBalls)
-}
-
 /// A slider with a box to type in. Returns the new stored value when the user changed it.
 fn number(ui: &mut egui::Ui, field: Field, stored: f64, range: RangeInclusive<f64>) -> Option<f64> {
-    let unit = Unit::of(field);
-    let old = unit.show(stored);
-    let mut shown = old;
-    let (start, end) = (unit.show(*range.start()), unit.show(*range.end()));
-    // A value that no longer fits stays until the user changes it.
-    let reach = start.min(old)..=end.max(old);
-
-    let one_line = fits_one_line(ui);
-    let label_above = (!one_line).then(|| name(ui, field));
-    ui.horizontal(|ui| {
-        let label = label_above.unwrap_or_else(|| name_column(ui, field));
-        let rail = ui.available_width() - NUMBER_WIDTH - ui.spacing().item_spacing.x;
-        let rail = rail.max(SHORTEST_SLIDER);
-        let slider = ui
-            .scope(|ui| {
-                theme::fill_sliders(ui);
-                ui.spacing_mut().slider_width = rail;
-                ui.add(
-                    Slider::new(&mut shown, reach.clone())
-                        .show_value(false)
-                        .clamping(SliderClamping::Edits)
-                        .logarithmic(is_logarithmic(field))
-                        .max_decimals(unit.decimals())
-                        .trailing_fill(true),
-                )
-            })
-            .inner;
-        let speed = if is_logarithmic(field) {
-            old / f64::from(rail)
-        } else {
-            (reach.end() - reach.start()) / f64::from(rail)
-        };
-        let number = ui.add(
-            DragValue::new(&mut shown)
-                .min_size(egui::vec2(NUMBER_WIDTH, theme::CONTROL_HEIGHT))
-                .range(reach)
-                .clamp_existing_to_range(false)
-                .speed(speed)
-                .max_decimals(unit.decimals())
-                .custom_formatter(move |shown, _| unit.format(shown))
-                .custom_parser(move |text| unit.parse(text))
-                // While "1000" is typed, "1" and "10" are not meant yet.
-                .update_while_editing(false),
-        );
-        for part in [slider, number] {
-            let part = part.labelled_by(label.id).on_hover_text(words::help(field));
-            follow_focus(ui, &part);
-        }
-    });
-
-    // Leaving the box unchanged must not round the value to what the box shows.
-    if unit.format(shown) == unit.format(old) {
-        return None;
-    }
-    Some(unit.store(shown).clamp(*range.start(), *range.end()))
-}
-
-/// An option with its name and a sentence about it.
-struct Item<T> {
-    value: T,
-    name: &'static str,
-    description: String,
-}
-
-impl<T> Item<T> {
-    fn new(value: T, name: &'static str, description: impl Into<String>) -> Self {
-        Self {
-            value,
-            name,
-            description: description.into(),
-        }
-    }
+    let what = Number {
+        label: label(field),
+        unit: Unit::of(field),
+        is_logarithmic: matches!(field, Field::Goal | Field::MaxBalls),
+    };
+    widgets::number(ui, what, stored, range)
 }
 
 fn choice<T: Choice>(ui: &mut egui::Ui, field: Field, has_name: bool, value: &mut T) -> bool {
@@ -717,7 +592,6 @@ fn choice<T: Choice>(ui: &mut egui::Ui, field: Field, has_name: bool, value: &mu
     choice_of(ui, field, has_name, value, &options.collect::<Vec<_>>())
 }
 
-/// All options below each other, or a menu when there are many.
 fn choice_of<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     field: Field,
@@ -725,98 +599,7 @@ fn choice_of<T: Copy + PartialEq>(
     value: &mut T,
     options: &[Item<T>],
 ) -> bool {
-    if options.len() > MOST_IN_VIEW {
-        return menu(ui, field, has_name, value, options);
-    }
-    if has_name {
-        name(ui, field);
-    }
-    let mut changed = false;
-    for option in options {
-        ui.scope(|ui| {
-            // Name and description belong together.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let radio = ui.scope(|ui| {
-                theme::mark_choice(ui, *value == option.value);
-                ui.radio_value(value, option.value, option.name)
-            });
-            follow_focus(ui, &radio.inner);
-            changed |= radio.inner.changed();
-            let mut below_name = egui::Margin::ZERO;
-            below_name.left = (ui.spacing().icon_width + ui.spacing().icon_spacing) as i8;
-            egui::Frame::new().inner_margin(below_name).show(ui, |ui| {
-                ui.label(RichText::new(&option.description).weak().small());
-            });
-        });
-    }
-    changed
-}
-
-/// A button that shows the chosen option and opens a menu with all of them.
-fn menu<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    field: Field,
-    has_name: bool,
-    value: &mut T,
-    options: &[Item<T>],
-) -> bool {
-    let mut changed = false;
-    let chosen = options.iter().find(|option| option.value == *value);
-    let is_beside = has_name && fits_one_line(ui);
-    let above = (has_name && !is_beside).then(|| name(ui, field));
-    ui.horizontal(|ui| {
-        let label = above.or_else(|| is_beside.then(|| name_column(ui, field)));
-        let button = ComboBox::from_id_salt(&*field.path())
-            .selected_text(chosen.map_or("", |option| option.name))
-            .width(ui.available_width())
-            .height(MENU_HEIGHT.min(0.7 * ui.ctx().content_rect().height()))
-            .truncate()
-            .show_ui(ui, |ui| {
-                for option in options {
-                    let is_chosen = *value == option.value;
-                    if menu_item(ui, is_chosen, option.name, &option.description).clicked() {
-                        changed |= !is_chosen;
-                        *value = option.value;
-                    }
-                }
-            });
-        let mut button = button.response.on_hover_text(words::help(field));
-        if let Some(label) = label {
-            button = button.labelled_by(label.id);
-        }
-        follow_focus(ui, &button);
-    });
-    if let Some(option) = options.iter().find(|option| option.value == *value) {
-        ui.label(RichText::new(&option.description).weak().small());
-    }
-    changed
-}
-
-fn menu_item(ui: &mut egui::Ui, is_chosen: bool, name: &str, description: &str) -> egui::Response {
-    let mut text = LayoutJob::default();
-    // The colors come from the button, the weaker one from the theme.
-    for (part, style, color) in [
-        (name, TextStyle::Body, egui::Color32::PLACEHOLDER),
-        ("\n", TextStyle::Small, egui::Color32::PLACEHOLDER),
-        (
-            description,
-            TextStyle::Small,
-            ui.visuals().weak_text_color(),
-        ),
-    ] {
-        let format = egui::TextFormat::simple(style.resolve(ui.style()), color);
-        text.append(part, 0.0, format);
-    }
-    let width = ui.available_width();
-    let button = egui::Button::selectable(is_chosen, text)
-        .wrap()
-        .min_size(egui::vec2(width, 0.0));
-    let item = ui.add(button);
-    item.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), is_chosen, name)
-    });
-    follow_focus(ui, &item);
-    item
+    widgets::choice_of(ui, &field.path(), label(field), has_name, value, options)
 }
 
 fn text(ui: &mut egui::Ui, field: Field, value: &mut String, goal: u32) -> bool {
@@ -884,6 +667,7 @@ mod tests {
     use crate::screen::Screen;
     use crate::settings::trial_style::TRIAL;
     use crate::theme::tests::{READABLE, VISIBLE, contrast};
+    use crate::widgets::{SHORTEST_SLIDER, scrolling};
 
     struct Editing {
         session: Session,

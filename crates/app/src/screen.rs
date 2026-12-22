@@ -244,27 +244,66 @@ impl<T> Screen<T> {
 
     pub fn click_at(&mut self, pos: Pos2) {
         for pressed in [true, false] {
-            let button = Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            self.frame(vec![Event::PointerMoved(pos), button]);
+            self.frame(vec![Event::PointerMoved(pos), button(pos, pressed)]);
         }
         self.frame(vec![Event::PointerGone]);
     }
 
+    /// Holds the mouse button from one place to another. Look at the screen in between with
+    /// [`hold`](Self::hold) and [`release`](Self::release).
+    pub fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.hold(from, to);
+        self.release(to);
+    }
+
+    pub fn hold(&mut self, from: Pos2, to: Pos2) {
+        self.frame(vec![Event::PointerMoved(from), button(from, true)]);
+        for part in [0.5, 1.0] {
+            self.frame(vec![Event::PointerMoved(from.lerp(to, part))]);
+        }
+        self.frame(vec![]);
+    }
+
+    pub fn release(&mut self, pos: Pos2) {
+        self.frame(vec![button(pos, false)]);
+        self.frame(vec![Event::PointerGone]);
+    }
+
     pub fn press(&mut self, key: Key) {
+        self.press_with(Modifiers::NONE, key);
+    }
+
+    pub fn press_with(&mut self, modifiers: Modifiers, key: Key) {
         for pressed in [true, false] {
             self.frame(vec![Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }]);
         }
+    }
+
+    /// Names and places of everything that can be operated.
+    pub fn controls(&self) -> Vec<(String, Rect)> {
+        let nodes = self.nodes.iter().map(|(_, node)| node);
+        let nodes = nodes.filter(|node| node.supports_action(accesskit::Action::Click));
+        nodes
+            .map(|node| {
+                let name = node.label().or(node.value()).unwrap_or_default();
+                (name.to_owned(), bounds(node))
+            })
+            .collect()
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
     }
 }
 

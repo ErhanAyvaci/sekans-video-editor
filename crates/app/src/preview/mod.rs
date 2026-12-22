@@ -1,6 +1,6 @@
 //! The live preview: plays the game with the current settings and shows it inside the window.
 
-mod clock;
+pub mod clock;
 mod follow;
 mod player;
 mod run;
@@ -64,6 +64,13 @@ impl Preview {
     /// Makes room for something else that is to be watched and heard.
     pub fn pause(&mut self) {
         self.player.pause();
+    }
+
+    /// Pauses while something else takes the place of the preview, so nobody calls
+    /// [`show`](Self::show).
+    pub fn leave(&mut self) {
+        self.player.pause();
+        self.player.speak();
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, session: &Session) {
@@ -349,7 +356,7 @@ fn note(player: &mut Player) -> (&'static str, bool) {
 }
 
 /// Largest centered rectangle inside `area` with the frame's aspect ratio.
-fn fit_frame(area: egui::Rect) -> egui::Rect {
+pub fn fit_frame(area: egui::Rect) -> egui::Rect {
     let scale = (area.size() / FRAME_SIZE).min_elem();
     egui::Rect::from_center_size(area.center(), FRAME_SIZE * scale)
 }

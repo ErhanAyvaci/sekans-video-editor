@@ -1,0 +1,241 @@
+//! Finds out how long a new clip or sound is, on a thread of its own.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    thread,
+};
+
+use sekans_config::ProjectConfig;
+use sekans_project::SoundKind;
+use sekans_sim::Simulation;
+
+use crate::trial;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Video,
+    Sound(SoundKind),
+}
+
+/// Asks for files and looks into them. Both functions may take long and never run on the thread of
+/// the interface.
+pub trait Files: Send + Sync {
+    /// `None` when the user chose nothing.
+    fn choose(&self, kind: FileKind) -> Option<PathBuf>;
+
+    /// Length in frames of a 60 FPS video, or a Turkish message. May stop early with any result
+    /// once `is_cancelled` is set.
+    fn inspect(
+        &self,
+        kind: FileKind,
+        path: &Path,
+        is_cancelled: &AtomicBool,
+    ) -> Result<u32, String>;
+}
+
+/// The dialog of Windows and the files of this computer.
+pub struct SystemFiles {
+    /// In front of the window, which waits for it.
+    dialog: rfd::FileDialog,
+}
+
+impl SystemFiles {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self {
+            dialog: rfd::FileDialog::new().set_parent(cc),
+        }
+    }
+}
+
+impl Files for SystemFiles {
+    fn choose(&self, kind: FileKind) -> Option<PathBuf> {
+        let (title, name, endings): (_, _, &[&str]) = match kind {
+            FileKind::Video => ("Video seç", "Videolar", &["mp4", "mov", "mkv", "webm"]),
+            FileKind::Sound(kind) => (
+                match kind {
+                    SoundKind::Music => "Müzik seç",
+                    SoundKind::Voice => "Ses kaydı seç",
+                },
+                "Sesler",
+                &["mp3", "wav", "m4a", "aac", "ogg", "flac"],
+            ),
+        };
+        if trial::is_in_background() {
+            trial::note(&format!("not shown: {title}"));
+            return None;
+        }
+        let dialog = self.dialog.clone().set_title(title);
+        dialog.add_filter(name, endings).pick_file()
+    }
+
+    fn inspect(&self, _: FileKind, _: &Path, _: &AtomicBool) -> Result<u32, String> {
+        Err("Dosya ekleme henüz hazır değil; yakında gelecek.".to_owned())
+    }
+}
+
+/// Something that can be added to the project now that its length is known.
+#[derive(Debug, PartialEq)]
+pub enum Found {
+    Game(Arc<ProjectConfig>, u32),
+    File(FileKind, String, u32),
+}
+
+/// `Ok(None)` when there is nothing to add and nothing to say.
+pub type Outcome = Result<Option<Found>, String>;
+
+/// A search that runs. Dropping it cancels it.
+pub struct Search {
+    /// What the user waits for.
+    pub name: &'static str,
+    outcome: Receiver<Outcome>,
+    is_cancelled: Arc<AtomicBool>,
+}
+
+impl Search {
+    /// Plays the whole game without drawing it.
+    pub fn game(config: ProjectConfig) -> Self {
+        Self::start("Oyun hazırlanıyor...", move |is_cancelled| {
+            let frames = count_frames(&config, is_cancelled)?;
+            Ok(frames.map(|frames| Found::Game(Arc::new(config), frames)))
+        })
+    }
+
+    pub fn file(kind: FileKind, files: Arc<dyn Files>) -> Self {
+        Self::start("Dosya hazırlanıyor...", move |is_cancelled| {
+            let Some(path) = files.choose(kind) else {
+                return Ok(None);
+            };
+            let frames = files.inspect(kind, &path, is_cancelled)?;
+            let path = path.into_os_string().into_string().map_err(|_| {
+                "Dosyanın adı okunamıyor; adını değiştirip yeniden dene.".to_owned()
+            })?;
+            Ok(Some(Found::File(kind, path, frames)))
+        })
+    }
+
+    fn start(
+        name: &'static str,
+        work: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
+    ) -> Self {
+        let (sender, outcome) = mpsc::channel();
+        let is_cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&is_cancelled);
+        // Without a thread the sender is dropped, which `outcome` reports.
+        let _ = thread::Builder::new()
+            .name("search".to_owned())
+            .spawn(move || {
+                let _ = sender.send(work(&flag));
+            });
+        Self {
+            name,
+            outcome,
+            is_cancelled,
+        }
+    }
+
+    /// Returns at once: `None` while it runs.
+    pub fn outcome(&self) -> Option<Outcome> {
+        match self.outcome.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("Eklenemedi: beklenmeyen bir hata oldu.".to_owned()))
+            }
+        }
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.is_cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `None` when it was cancelled.
+fn count_frames(config: &ProjectConfig, is_cancelled: &AtomicBool) -> Result<Option<u32>, String> {
+    let mut simulation = Simulation::from_config(config).map_err(|errors| {
+        let first = errors.first().map(ToString::to_string);
+        format!("Oyun eklenemedi. {}", first.unwrap_or_default())
+    })?;
+    let mut events = Vec::new();
+    while !simulation.is_finished() {
+        if is_cancelled.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        simulation.advance_frame(&mut events);
+        events.clear();
+    }
+    u32::try_from(simulation.frame())
+        .map(Some)
+        .map_err(|_| "Oyun eklenemeyecek kadar uzun.".to_owned())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A user who always chooses the same file.
+    pub struct FakeFiles {
+        pub path: Option<&'static str>,
+        pub frames: Result<u32, &'static str>,
+    }
+
+    impl Files for FakeFiles {
+        fn choose(&self, _: FileKind) -> Option<PathBuf> {
+            self.path.map(PathBuf::from)
+        }
+
+        fn inspect(&self, _: FileKind, _: &Path, stop: &AtomicBool) -> Result<u32, String> {
+            // A file without frames is never done.
+            while self.frames == Ok(0) && !stop.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            self.frames.map_err(str::to_owned)
+        }
+    }
+
+    fn wait(search: &Search) -> Outcome {
+        for _ in 0..12_000 {
+            if let Some(outcome) = search.outcome() {
+                return outcome;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no outcome");
+    }
+
+    #[test]
+    fn a_game_is_as_long_as_its_video() {
+        let config = ProjectConfig::default();
+        let mut simulation = Simulation::from_config(&config).unwrap();
+        while !simulation.is_finished() {
+            simulation.advance_frame(&mut Vec::new());
+        }
+        let search = Search::game(config.clone());
+        let frames = u32::try_from(simulation.frame()).unwrap();
+        assert_eq!(
+            wait(&search),
+            Ok(Some(Found::Game(Arc::new(config), frames)))
+        );
+    }
+
+    #[test]
+    fn a_cancelled_game_is_not_counted() {
+        let is_cancelled = AtomicBool::new(true);
+        let frames = count_frames(&ProjectConfig::default(), &is_cancelled);
+        assert_eq!(frames, Ok(None));
+    }
+
+    #[test]
+    fn a_crash_is_reported() {
+        let search = Search::start("", |_| std::panic::panic_any(()));
+        assert!(wait(&search).unwrap_err().contains("beklenmeyen"));
+    }
+}

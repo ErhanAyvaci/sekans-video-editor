@@ -1,0 +1,417 @@
+//! The editor: clips, texts and sounds on a timeline, with the settings of what is selected.
+
+mod desk;
+mod inspector;
+mod playback;
+mod sources;
+mod stage;
+#[cfg(test)]
+pub mod tests;
+mod time;
+mod timeline;
+
+use std::{sync::Arc, time::Duration};
+
+use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers, RichText};
+use sekans_config::ProjectConfig;
+use sekans_project::{Project, SoundKind};
+
+use crate::{
+    preview::fit_frame,
+    theme,
+    widgets::{self, TITLE_PADDING},
+};
+use desk::Desk;
+use inspector::Inspector;
+pub use sources::SystemFiles;
+use sources::{FileKind, Files, Search};
+use stage::{Placeholder, Stage};
+use timeline::Timeline;
+
+const PANEL_WIDTH: f32 = 400.0;
+/// Height of the timeline with its buttons: a share of the window within these limits.
+const TIMELINE_SHARE: f32 = 0.42;
+const TIMELINE_HEIGHT: std::ops::RangeInclusive<f32> = 172.0..=280.0;
+/// Wide enough for both of its names, so that the row does not move.
+const PLAY_BUTTON_WIDTH: f32 = 84.0;
+/// Space between buttons that do not belong together.
+const GROUP_GAP: f32 = 12.0;
+/// The moving bar while something is prepared.
+const BAR_WIDTH: f32 = 60.0;
+/// How often it moves.
+const REFRESH: Duration = Duration::from_millis(33);
+/// Longest line of the message on the empty stage.
+const MESSAGE_WIDTH: f32 = 300.0;
+const EXPORT_NAME: &str = crate::export::NAME;
+
+/// What can be added to the project.
+#[derive(Clone, Copy, PartialEq)]
+enum Addition {
+    Game,
+    File(FileKind),
+    Text,
+}
+
+impl Addition {
+    const ALL: [Self; 5] = [
+        Self::Game,
+        Self::File(FileKind::Video),
+        Self::File(FileKind::Sound(SoundKind::Music)),
+        Self::File(FileKind::Sound(SoundKind::Voice)),
+        Self::Text,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Game => "Oyunu ekle",
+            Self::File(FileKind::Video) => "Video ekle",
+            Self::File(FileKind::Sound(SoundKind::Music)) => "Müzik ekle",
+            Self::File(FileKind::Sound(SoundKind::Voice)) => "Ses kaydı ekle",
+            Self::Text => "Yazı ekle",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Game => "“Üret” ekranındaki oyunu, şu anki ayarlarıyla sona ekler.",
+            Self::File(FileKind::Video) => "Bilgisayarındaki bir videoyu sona ekler.",
+            Self::File(FileKind::Sound(SoundKind::Music)) => {
+                "Bilgisayarındaki bir müziği imlecin olduğu yere ekler."
+            }
+            Self::File(FileKind::Sound(SoundKind::Voice)) => {
+                "Bilgisayarındaki bir konuşma kaydını imlecin olduğu yere ekler."
+            }
+            Self::Text => "İmlecin olduğu yere 3 saniyelik bir yazı ekler.",
+        }
+    }
+}
+
+pub struct Editor {
+    desk: Desk,
+    timeline: Timeline,
+    inspector: Inspector,
+    stage: Box<dyn Stage>,
+    files: Arc<dyn Files>,
+    /// Finds out how long the next clip or sound is.
+    search: Option<Search>,
+}
+
+impl Editor {
+    pub fn new(files: Arc<dyn Files>) -> Self {
+        Self {
+            desk: Desk::new(Project::new("")),
+            timeline: Timeline::new(),
+            inspector: Inspector::default(),
+            stage: Box::new(Placeholder),
+            files,
+            search: None,
+        }
+    }
+
+    /// Plays or pauses.
+    pub fn toggle(&mut self) {
+        self.desk.toggle();
+    }
+
+    pub fn pause(&mut self) {
+        self.desk.playback.pause();
+    }
+
+    /// Call it before drawing.
+    pub fn update(&mut self, ui: &egui::Ui) {
+        if let Some(outcome) = self.search.as_ref().and_then(Search::outcome) {
+            self.search = None;
+            match outcome {
+                Ok(Some(found)) => {
+                    self.desk.add(found);
+                    self.timeline.fit();
+                }
+                Ok(None) => {}
+                Err(problem) => self.desk.complain(problem),
+            }
+        }
+        self.shortcuts(ui);
+        self.desk.update(ui.input(|input| input.time));
+        if self.desk.playback.is_playing() {
+            ui.ctx().request_repaint();
+        } else if self.search.is_some() {
+            ui.ctx().request_repaint_after(REFRESH);
+        }
+    }
+
+    /// Texts and dialogs keep their keys for themselves. So does the mouse while it drags.
+    fn shortcuts(&mut self, ui: &egui::Ui) {
+        let ctx = ui.ctx();
+        let is_taken = ctx.text_edit_focused()
+            || ctx.memory(|memory| !memory.allows_interaction(ui.layer_id()))
+            || self.timeline.is_dragging();
+        if is_taken {
+            return;
+        }
+        let pressed = |modifiers: Modifiers, key: Key| {
+            let shortcut = KeyboardShortcut::new(modifiers, key);
+            ui.input_mut(|input| input.consume_shortcut(&shortcut))
+        };
+        // With Shift first: the other one would take it as well.
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.desk.redo();
+        }
+        if pressed(Modifiers::COMMAND, Key::Z) {
+            self.desk.undo();
+        }
+        if pressed(Modifiers::NONE, Key::S) {
+            self.desk.split();
+        }
+        if pressed(Modifiers::NONE, Key::Delete) {
+            self.desk.delete_selected();
+        }
+        // Sliders and buttons use these keys when they have the keyboard.
+        if self.timeline.has_keyboard() || ctx.memory(|memory| memory.focused().is_none()) {
+            for (key, frames) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
+                if pressed(Modifiers::NONE, key) {
+                    self.desk.step(frames);
+                }
+            }
+            for (key, frame) in [(Key::Home, 0), (Key::End, u64::MAX)] {
+                if pressed(Modifiers::NONE, key) {
+                    self.desk.seek(frame);
+                }
+            }
+        }
+    }
+
+    /// `game` is what "Oyunu ekle" adds; `None` while its settings are wrong.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
+        let spacing = ui.spacing().item_spacing.x;
+        let width = |ui: &egui::Ui, names: &[&str]| -> f32 {
+            let widths = names.iter().map(|name| theme::button_width(ui, name));
+            widths.sum::<f32>() + spacing * names.len() as f32
+        };
+        let main = theme::button_width(ui, EXPORT_NAME);
+        let edits = width(ui, &["Böl", "Geri al", "Yinele"]) + 2.0 * GROUP_GAP;
+        let additions = width(ui, &Addition::ALL.map(Addition::name));
+        let has_room = additions + edits + main <= ui.available_width();
+        ui.horizontal_top(|ui| {
+            if has_room {
+                for addition in Addition::ALL {
+                    self.add_button(ui, addition, game);
+                }
+            } else {
+                let menu = ui.menu_button("Ekle", |ui| {
+                    for addition in Addition::ALL {
+                        self.add_button(ui, addition, game);
+                    }
+                });
+                menu.response
+                    .on_hover_text("Oyun, video, ses ve yazı eklemek için.");
+            }
+            ui.add_space(GROUP_GAP);
+            self.edit_buttons(ui);
+            let right = egui::Layout::right_to_left(egui::Align::Min);
+            ui.with_layout(right, |ui| {
+                theme::primary_button(ui, false, EXPORT_NAME)
+                    .on_disabled_hover_text("Düzenlenen videoyu üretme henüz hazır değil.");
+            });
+        });
+    }
+
+    fn add_button(&mut self, ui: &mut egui::Ui, addition: Addition, game: Option<&ProjectConfig>) {
+        let problem = if self.search.is_some() && addition != Addition::Text {
+            Some("Önceki ekleme bitince kullanabilirsin.")
+        } else if addition == Addition::Game && game.is_none() {
+            Some("“Üret” ekranında düzeltilmesi gereken bir ayar var.")
+        } else {
+            None
+        };
+        let button = ui
+            .add_enabled(problem.is_none(), Button::new(addition.name()))
+            .on_hover_text(addition.help())
+            .on_disabled_hover_text(problem.unwrap_or_default());
+        if !button.clicked() {
+            return;
+        }
+        self.desk.forget_problem();
+        match (addition, game) {
+            (Addition::Text, _) => self.desk.add_text(),
+            (Addition::File(kind), _) => {
+                self.search = Some(Search::file(kind, Arc::clone(&self.files)));
+            }
+            (Addition::Game, Some(game)) => self.search = Some(Search::game(game.clone())),
+            (Addition::Game, None) => {}
+        }
+    }
+
+    fn edit_buttons(&mut self, ui: &mut egui::Ui) {
+        let has_clips = !self.desk.project().clips().is_empty();
+        let split = ui
+            .add_enabled(has_clips, Button::new("Böl"))
+            .on_hover_text("İmlecin altındaki klibi ikiye böler (S).")
+            .on_disabled_hover_text("Önce bir klip ekle.");
+        if split.clicked() {
+            self.desk.split();
+        }
+        ui.add_space(GROUP_GAP);
+        let undo = ui
+            .add_enabled(self.desk.can_undo(), Button::new("Geri al"))
+            .on_hover_text("Son değişikliği geri alır (Ctrl + Z).")
+            .on_disabled_hover_text("Geri alınacak bir değişiklik yok.");
+        if undo.clicked() {
+            self.desk.undo();
+        }
+        let redo = ui
+            .add_enabled(self.desk.can_redo(), Button::new("Yinele"))
+            .on_hover_text("Geri aldığın değişikliği yeniden yapar (Ctrl + Y).")
+            .on_disabled_hover_text("Yinelenecek bir değişiklik yok.");
+        if redo.clicked() {
+            self.desk.redo();
+        }
+    }
+
+    /// One line: the last problem, and what this screen cannot do yet.
+    pub fn status_line(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            if let Some(problem) = self.desk.problem() {
+                let color = ui.visuals().error_fg_color;
+                ui.label(RichText::new(problem).color(color).small());
+            }
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| {
+                let note = "Bu ekranda kaydetme ve video üretme henüz hazır değil.";
+                ui.add(egui::Label::new(RichText::new(note).weak().small()).truncate());
+            });
+        });
+    }
+
+    /// Everything between the toolbar and the status line.
+    pub fn show(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
+        let gap = theme::GAP;
+        let card = egui::Frame::new()
+            .corner_radius(theme::CARD_RADIUS)
+            .inner_margin(gap * 3 / 4);
+        let height = (TIMELINE_SHARE * ui.available_height())
+            .clamp(*TIMELINE_HEIGHT.start(), *TIMELINE_HEIGHT.end());
+        let mut below = card.fill(theme::GROUND);
+        below.outer_margin.top = gap * 3 / 4;
+        egui::Panel::bottom("timeline")
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(height)
+            .frame(below)
+            .show(ui, |ui| {
+                self.playback_row(ui);
+                self.timeline.show(ui, &mut self.desk);
+            });
+
+        let mut list = card.fill(theme::GROUND);
+        list.inner_margin = egui::Margin::symmetric(gap - TITLE_PADDING as i8, 0);
+        list.inner_margin.top = gap * 3 / 4;
+        egui::Panel::left("selection")
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(PANEL_WIDTH)
+            .frame(list)
+            .show(ui, |ui| {
+                // Every item starts at its first setting.
+                ui.push_id(format!("{:?}", self.desk.selected()), |ui| {
+                    widgets::scrolling(ui, |ui| self.inspector.show(ui, &mut self.desk));
+                });
+            });
+
+        let mut stage = card.fill(theme::STAGE).inner_margin(gap / 2);
+        stage.outer_margin.left = gap;
+        egui::CentralPanel::default().frame(stage).show(ui, |ui| {
+            let duration = self.desk.project().duration();
+            if duration == 0 {
+                self.empty_stage(ui, game);
+                return;
+            }
+            let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+            // The playhead may be behind the last frame.
+            let frame = self.desk.playback.frame().min(duration - 1);
+            let area = fit_frame(area);
+            self.stage.paint(ui, self.desk.project(), frame, area);
+        });
+
+        // A drag ends with the mouse button, typing with the text field.
+        let is_changing =
+            ui.input(|input| input.pointer.any_down()) || ui.ctx().text_edit_focused();
+        if !is_changing {
+            self.desk.end_drag();
+        }
+    }
+
+    fn empty_stage(&mut self, ui: &mut egui::Ui, game: Option<&ProjectConfig>) {
+        // Only known once it was drawn.
+        let id = egui::Id::unique("height of the empty stage");
+        let known: f32 = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+        ui.add_space(((ui.available_height() - known) / 2.0).max(0.0));
+        let shown = ui.vertical_centered(|ui| {
+            ui.set_max_width(MESSAGE_WIDTH.min(ui.available_width()));
+            ui.heading("Videonun ilk klibini ekle");
+            let hint = "Klipler arka arkaya oynar. Üzerlerine yazı, müzik ve konuşma koyabilirsin.";
+            ui.label(RichText::new(hint).weak());
+            ui.add_space(4.0);
+            let names = [Addition::Game, Addition::File(FileKind::Video)];
+            let width: f32 = names
+                .iter()
+                .map(|addition| theme::button_width(ui, addition.name()))
+                .sum();
+            ui.horizontal(|ui| {
+                let free = ui.available_width() - width - ui.spacing().item_spacing.x;
+                ui.add_space((free / 2.0).max(0.0));
+                for addition in names {
+                    self.add_button(ui, addition, game);
+                }
+            });
+        });
+        let height = shown.response.rect.height();
+        if (height - known).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(id, height));
+            ui.ctx().request_discard("centering the message");
+        }
+    }
+
+    /// Above the timeline: playing, what is being prepared, and zooming.
+    fn playback_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let duration = self.desk.project().duration();
+            let is_playing = self.desk.playback.is_playing();
+            let name = if is_playing { "Duraklat" } else { "Oynat" };
+            let size = egui::vec2(PLAY_BUTTON_WIDTH, 0.0);
+            let play = ui
+                .add_enabled(duration > 0, Button::new(name).min_size(size))
+                .on_hover_text("Oynatır veya durdurur (boşluk tuşu).")
+                .on_disabled_hover_text("Önce bir klip ekle.");
+            if play.clicked() {
+                self.desk.toggle();
+            }
+            let now = time::format(self.desk.playback.frame());
+            ui.label(format!("{now} / {}", time::format(duration)))
+                .on_hover_text("İmlecin yeri ve videonun süresi: dakika:saniye,kare.");
+            if let Some(search) = &self.search {
+                ui.add_space(GROUP_GAP);
+                ui.scope(|ui| {
+                    ui.set_max_width(BAR_WIDTH);
+                    theme::progress_bar(ui, None, search.name);
+                });
+                ui.label(RichText::new(search.name).weak().small());
+                if ui.button("İptal").clicked() {
+                    self.search = None;
+                }
+            }
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| {
+                // From right to left, but read and reached from left to right.
+                let width = 130.0;
+                let size = egui::vec2(width, theme::CONTROL_HEIGHT);
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, left, |ui| {
+                    self.timeline.zoom_buttons(ui, &self.desk);
+                });
+            });
+        });
+    }
+}

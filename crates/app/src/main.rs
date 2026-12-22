@@ -7,6 +7,7 @@
 mod allocations;
 mod app;
 mod brand;
+mod editor;
 mod error_report;
 mod export;
 mod fonts;
@@ -19,6 +20,7 @@ mod sound;
 mod templates;
 mod theme;
 mod trial;
+mod widgets;
 
 use std::{error::Error, process::ExitCode};
 
