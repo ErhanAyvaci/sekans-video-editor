@@ -126,6 +126,8 @@ mod tests {
         start.sound.timbre = Timbre::Glass;
         start.sound.volume = 0.3;
         start.sound.hit_volume = 0.2;
+        start.sound.milestone_volume = 0.6;
+        start.sound.finale_volume = 0.0;
         start.texts.title = "Benim başlığım".to_owned();
         // Game settings that do not fit together must not leak into the result.
         ball_mut(&mut start).burst_condition = BurstCondition::GoalReached;

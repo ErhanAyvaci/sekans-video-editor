@@ -273,6 +273,8 @@ fn save(folder: &Path, name: &str, config: &ProjectConfig, overwrite: bool) -> i
 
 #[cfg(test)]
 mod tests {
+    use sekans_config::{BurstCondition, SqueezeEffect, styles};
+
     use super::*;
     use crate::settings::{ball_mut, old::tests::old_press, store::tests::TestFolder};
 
@@ -282,6 +284,14 @@ mod tests {
             ..Default::default()
         };
         config.texts.title = "Türkçe ğüşıöç İ".to_owned();
+        let ball = ball_mut(&mut config);
+        ball.arms
+            .change_style(styles::ALL[styles::ALL.len() - 1], ball.ball_radius);
+        ball.squeeze_effect = SqueezeEffect::Swell;
+        ball.burst_condition = BurstCondition::GoalReached;
+        config.sound.hit_volume = 0.3;
+        config.sound.milestone_volume = 0.6;
+        config.sound.finale_volume = 0.0;
         config
     }
 

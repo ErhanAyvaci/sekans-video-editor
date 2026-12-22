@@ -529,7 +529,8 @@ impl Editor<'_> {
             }
         }
 
-        if let Some(note) = note(field, ball(self.session.config())) {
+        let is_valid = self.session.errors().is_empty();
+        if let Some(note) = note(field, ball(self.session.config()), is_valid) {
             let text = RichText::new(note.text).small();
             ui.label(if note.is_warning {
                 text.color(ui.visuals().warn_fg_color)
@@ -557,20 +558,27 @@ impl Editor<'_> {
     }
 
     fn fixes(&mut self, ui: &mut egui::Ui, field: Field) {
+        let now = ball(self.session.config());
         // Most of the time there is nothing to repair.
-        if self.session.errors().is_empty() {
+        let mut fixes = if !self.session.errors().is_empty() {
+            fit::fixes(now)
+        } else if field == Field::BurstCondition {
+            fit::ways_to_burst(now)
+        } else {
             return;
-        }
-        let mut fixes = fit::fixes(ball(self.session.config()));
+        };
         fixes.retain(|fix| fix.field == field);
         if fixes.is_empty() {
             return;
         }
+        let max_balls = now.max_balls;
         ui.horizontal_wrapped(|ui| {
             for fix in fixes {
-                let button = ui
-                    .button(&fix.label)
-                    .on_hover_text("Sorunu tek tıkla düzeltir; “Geri al” ile dönülebilir.");
+                let mut help = "Tek tıkla ayarlar; “Geri al” ile dönülebilir.".to_owned();
+                if fix.result.max_balls != max_balls {
+                    help += &format!(" “En fazla top” {} olur.", fix.result.max_balls);
+                }
+                let button = ui.button(&fix.label).on_hover_text(help);
                 follow_focus(ui, &button);
                 if button.clicked() {
                     let mut config = self.session.config().clone();
@@ -588,8 +596,31 @@ struct Note {
     is_warning: bool,
 }
 
-fn note(field: Field, ball: &BallMultiplierConfig) -> Option<Note> {
+/// Problems come first: what the finale will be like is only told for settings without any.
+fn note(field: Field, ball: &BallMultiplierConfig, is_valid: bool) -> Option<Note> {
+    let is_calm = is_valid && !ball.bursts_at_goal();
     match field {
+        // The finale is in another group, which may be closed.
+        Field::Goal if is_calm => Some(Note {
+            text: format!(
+                "Çember {} topla dolar; bu hedefle sonda patlama olmaz.",
+                ball.full_from()
+            ),
+            is_warning: false,
+        }),
+        Field::BurstCondition if is_calm => Some(Note {
+            text: format!(
+                "Bu ayarlarla sonda patlama olmaz. Çemberin dolması için hedefi en az {} yap{}.",
+                ball.full_from(),
+                // Very few balls do not fill the circle at any size.
+                if fit::ways_to_burst(ball).len() > 1 {
+                    " veya topu büyüt"
+                } else {
+                    ""
+                }
+            ),
+            is_warning: true,
+        }),
         Field::BallRadius if limits::BALL_RADIUS.contains(&ball.ball_radius) => Some(Note {
             text: format!("Bu boyutta en fazla {} top sığar.", fit::most_balls(ball)),
             is_warning: fit::is_too_full(ball),
@@ -1382,6 +1413,118 @@ mod tests {
             screen.frame(vec![]);
             assert!(screen.shows("Toplar") && !screen.shows(&message));
         }
+    }
+
+    #[test]
+    fn a_calm_finale_is_announced_and_can_be_changed() {
+        for style in styles::ALL {
+            let mut screen = screen(|config| {
+                set_style(config, style);
+                ball_mut(config).goal = 500;
+            });
+            open_all(&mut screen);
+            let before = ball(screen.state.session.config()).clone();
+            let full = before.full_from();
+            let warning = format!(
+                "Bu ayarlarla sonda patlama olmaz. Çemberin dolması için hedefi en az {full} yap \
+                 veya topu büyüt."
+            );
+            let short = format!("Çember {full} topla dolar; bu hedefle sonda patlama olmaz.");
+            let is_announced = |screen: &Screen<Editing>| {
+                assert_eq!(screen.shows(&warning), screen.shows(&short));
+                screen.shows(&warning)
+            };
+            let bigger = fit::ways_to_burst(&before)[1].label.clone();
+            for button in [&format!("Hedefi {full} yap"), &bigger, "Hedefe ulaşınca"] {
+                assert!(is_announced(&screen));
+                screen.click(button);
+                screen.frame(vec![]);
+                assert!(ball(screen.state.session.config()).bursts_at_goal());
+                assert_eq!(screen.state.session.errors(), []);
+                assert!(!is_announced(&screen) && !screen.shows(&bigger));
+                screen.state.session.undo();
+                screen.frame(vec![]);
+                assert_eq!(ball(screen.state.session.config()), &before);
+            }
+        }
+        let few = BallMultiplierConfig {
+            goal: 10,
+            ..Default::default()
+        };
+        let few = note(Field::BurstCondition, &few, true).unwrap();
+        assert!(few.text.ends_with(" yap."), "{}", few.text);
+        // The start values burst, and problems come first.
+        for radius in [None, Some(18.0)] {
+            let mut screen = screen(|config| {
+                if let Some(radius) = radius {
+                    fit::resize(ball_mut(config), radius);
+                    ball_mut(config).goal = 100;
+                }
+            });
+            open_all(&mut screen);
+            assert_eq!(screen.state.session.errors().is_empty(), radius.is_none());
+            let notes = screen.shapes().iter().filter(|shape| match &shape.shape {
+                Shape::Text(text) => text.galley.text().contains("patlama olmaz"),
+                _ => false,
+            });
+            assert_eq!(notes.count(), 0, "{radius:?}");
+        }
+    }
+
+    /// Writes pictures of the panel to the folder in `SEKANS_TEST_PICTURE_FOLDER`, without a window.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_panel() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        // As wide as in the window, with the same margin around it.
+        let framed = |config: ProjectConfig| {
+            let editing = editing(|start| *start = config);
+            Screen::with_width(400.0, editing, |state, ui| {
+                let frame = egui::Frame::new().inner_margin(theme::GAP);
+                frame.show(ui, |ui| draw(state, ui));
+            })
+        };
+        let save = |config: &ProjectConfig, group: &str, menu: Option<&str>, name: &str| {
+            let mut screen = framed(config.clone());
+            if group != GROUPS[0].name {
+                screen.click(GROUPS[0].name);
+                screen.frame(vec![]);
+                screen.click(group);
+            }
+            if let Some(menu) = menu {
+                screen.frame(vec![]);
+                screen.click(menu);
+            }
+            for _ in 0..3 {
+                screen.frame(vec![]);
+            }
+            let last = screen.bounds(GROUPS[GROUPS.len() - 1].name).bottom();
+            let fields = screen.all_bounds(Role::TextInput).pop().unwrap().bottom();
+            let height = last.max(fields) + 40.0;
+            screen.save_picture(&gpu, height, &folder.join(format!("{name}.png")));
+        };
+
+        let start = ProjectConfig::default();
+        for style in styles::ALL {
+            for (index, arms) in sekans_config::ArmConfig::variants(style, 10.5)
+                .into_iter()
+                .enumerate()
+            {
+                let mut config = start.clone();
+                ball_mut(&mut config).arms = arms;
+                let name = format!("kollar-{}-{}", style.id, index + 1);
+                save(&config, "Kollar", None, &name);
+            }
+        }
+        save(&start, "Kollar", Some(styles::ALL[0].name), "kollar-liste");
+        save(&start, "Ses", None, "ses");
+        save(&start, "Final ve süre", None, "final-patlamali");
+        let mut calm = start;
+        ball_mut(&mut calm).goal = 500;
+        save(&calm, "Toplar", None, "hedef-patlama-yok");
+        save(&calm, "Final ve süre", None, "final-patlama-yok");
     }
 
     #[test]

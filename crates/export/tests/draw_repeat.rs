@@ -18,7 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use compare::{Difference, draw_both};
-use sekans_config::{BallMultiplierConfig, GameConfig, ProjectConfig, SpawnRule};
+use sekans_config::{
+    ArmConfig, BallMultiplierConfig, GameConfig, ProjectConfig, SpawnRule, styles,
+};
 use sekans_export::{CancelToken, draw_frames};
 
 fn number(name: &str, default: u64) -> u64 {
@@ -49,6 +51,7 @@ fn the_same_config_always_draws_the_same_frames() {
             max_balls: 12,
             spawn_rule: SpawnRule::PlusThree,
             ball_radius: 20.0,
+            arms: ArmConfig::new(styles::ALL[0], 20.0),
             ..Default::default()
         }),
         ..Default::default()

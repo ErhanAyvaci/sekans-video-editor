@@ -387,6 +387,7 @@ pub mod tests {
 
     use super::*;
     use crate::settings::{ball, ball_mut, old::tests::old_press};
+    use sekans_config::{BurstCondition, SqueezeEffect, styles};
 
     const PAUSE: Duration = Duration::from_millis(30);
 
@@ -445,7 +446,15 @@ pub mod tests {
         let mut config = fresh();
         config.seed = seed;
         config.texts.title = "Türkçe ğüşıöç İ".to_owned();
-        ball_mut(&mut config).gravity = 712.3;
+        let ball = ball_mut(&mut config);
+        ball.gravity = 712.3;
+        ball.arms
+            .change_style(styles::ALL[styles::ALL.len() - 1], ball.ball_radius);
+        ball.squeeze_effect = SqueezeEffect::Swell;
+        ball.burst_condition = BurstCondition::GoalReached;
+        config.sound.hit_volume = 0.3;
+        config.sound.milestone_volume = 0.6;
+        config.sound.finale_volume = 0.0;
         config
     }
 

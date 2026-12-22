@@ -1,9 +1,18 @@
 //! A part of the interface without a window, for tests.
 
+use std::{fs::File, path::Path};
+
 use eframe::egui::{
     self, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Ui, Vec2,
     ViewportCommand, ViewportEvent, ViewportId, accesskit, epaint::ClippedShape, pos2, vec2,
 };
+
+use eframe::{
+    egui::epaint::{ImageDelta, TextureId},
+    egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor},
+    wgpu,
+};
+use sekans_render::Gpu;
 
 use crate::theme;
 
@@ -117,6 +126,93 @@ impl<T> Screen<T> {
     /// What was painted in the last frame.
     pub fn shapes(&self) -> &[ClippedShape] {
         &self.shapes
+    }
+
+    /// Saves the upper `height` points of the last frame as a PNG file.
+    pub fn save_picture(&self, gpu: &Gpu, height: f32, path: &Path) {
+        // Every row in the buffer has a multiple of 256 bytes; what is too much is cut off again.
+        let shown = self.size.x as u32;
+        let width = shown.next_multiple_of(64);
+        let height = height as u32;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let (device, queue) = (&gpu.device, &gpu.queue);
+
+        let mut renderer = Renderer::new(device, format, RendererOptions::default());
+        let letters = self.ctx.fonts(|fonts| fonts.image());
+        let letters = ImageDelta::full(letters, egui::TextureOptions::LINEAR);
+        renderer.update_texture(device, queue, TextureId::default(), &letters);
+
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(width * height * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let screen = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
+        let shapes = self.ctx.tessellate(self.shapes.clone(), 1.0);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.update_buffers(device, queue, &mut encoder, &shapes, &screen);
+        let ground = egui::Rgba::from(theme::GROUND).to_srgba_unmultiplied();
+        let [r, g, b, _] = ground.map(|part| f64::from(part) / 255.0);
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &shapes, &screen);
+        drop(pass);
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
+        };
+        let copy = wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout,
+        };
+        encoder.copy_texture_to_buffer(target.as_image_copy(), copy, size);
+        queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+        let mut png = png::Encoder::new(File::create(path).unwrap(), shown, height);
+        png.set_color(png::ColorType::Rgba);
+        let mut png = png.write_header().unwrap();
+        let pixels = buffer.get_mapped_range(..).unwrap();
+        let rows = pixels.chunks((width * 4) as usize);
+        let pixels: Vec<_> = rows
+            .flat_map(|row| &row[..(shown * 4) as usize])
+            .copied()
+            .collect();
+        png.write_image_data(&pixels).unwrap();
     }
 
     pub fn bounds(&self, text: &str) -> Rect {

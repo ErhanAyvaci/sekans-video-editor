@@ -12,7 +12,10 @@ use std::process::Command;
 
 use compare::{Difference, draw_both};
 use sekans_audio::{Frame, SAMPLE_RATE, Score, mix};
-use sekans_config::{APP_VERSION, BallMultiplierConfig, GameConfig, ProjectConfig, SpawnRule};
+use sekans_config::{
+    APP_VERSION, ArmConfig, BallMultiplierConfig, BurstCondition, GameConfig, ProjectConfig,
+    SpawnRule, styles,
+};
 use sekans_export::{
     CancelToken, ExportError, ExportJob, FfmpegTools, OutputFiles, Progress, Stage, export_video,
 };
@@ -39,7 +42,10 @@ fn short_config() -> ProjectConfig {
             goal: 12,
             max_balls: 12,
             spawn_rule: SpawnRule::PlusThree,
+            // The sound of the burst is looked for below.
+            burst_condition: BurstCondition::GoalReached,
             ball_radius: 20.0,
+            arms: ArmConfig::new(styles::ALL[0], 20.0),
             ..Default::default()
         }),
         ..Default::default()

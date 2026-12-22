@@ -112,6 +112,49 @@ pub fn fixes(ball: &BallMultiplierConfig) -> Vec<Fix> {
     fixes
 }
 
+/// Ways to a burst at the end for settings that have none. The settings are fine without it, so
+/// this is no problem that [`fixes`] would solve.
+pub fn ways_to_burst(ball: &BallMultiplierConfig) -> Vec<Fix> {
+    let mut ways = Vec::new();
+    if ball.bursts_at_goal() {
+        return ways;
+    }
+    let mut more = ball.clone();
+    more.goal = ball.full_from();
+    more.max_balls = ball.max_balls.max(more.goal);
+    ways.push(Fix {
+        field: Field::BurstCondition,
+        label: format!("Hedefi {} yap", more.goal),
+        result: more,
+    });
+    if let Some(bigger) = grown_until_full(ball) {
+        let shown = Unit::of(Field::BallRadius).format(f64::from(bigger.ball_radius));
+        ways.push(Fix {
+            field: Field::BurstCondition,
+            label: format!("Topu büyüt: {shown}"),
+            result: bigger,
+        });
+    }
+    ways
+}
+
+/// With the smallest balls, in tenths of a pixel, of which the goal fills the circle.
+fn grown_until_full(ball: &BallMultiplierConfig) -> Option<BallMultiplierConfig> {
+    let mut ball = ball.clone();
+    let first = (ball.ball_radius * 10.0).floor() as u32 + 1;
+    let last = (*limits::BALL_RADIUS.end() * 10.0).round() as u32;
+    let radius = (first..=last)
+        .map(|tenths| tenths as f32 / 10.0)
+        .find(|radius| {
+            resize(&mut ball, *radius);
+            ball.bursts_at_goal()
+        })?;
+    resize(&mut ball, radius);
+    ball.max_balls = ball.max_balls.min(most_balls(&ball));
+    // One size may have too much room and the next one too little.
+    (ball.goal <= ball.max_balls).then_some(ball)
+}
+
 /// Largest ball size, in tenths of a pixel, at which all balls fit.
 fn largest_radius(ball: &BallMultiplierConfig) -> Option<f32> {
     let mut ball = ball.clone();
@@ -127,7 +170,7 @@ fn largest_radius(ball: &BallMultiplierConfig) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use sekans_config::{ArmConfig, ProjectConfig, styles::Style};
+    use sekans_config::{ArmConfig, BurstCondition, ProjectConfig, styles::Style};
 
     use super::*;
     use crate::settings::{ball_mut, random::Rng};
@@ -195,6 +238,52 @@ mod tests {
         assert_eq!(fix.label, "378 px yap");
         assert_eq!(fix.result.arms.number("length"), 378.0);
         assert_eq!(errors(&fix.result), 0);
+    }
+
+    #[test]
+    fn a_calm_finale_can_be_turned_into_a_burst() {
+        for style in styles::ALL {
+            for (radius, goal, max_balls) in [(10.5, 500, 1000), (4.0, 300, 300), (9.0, 100, 900)] {
+                let mut ball = BallMultiplierConfig {
+                    goal,
+                    max_balls,
+                    ..Default::default()
+                };
+                ball.arms.change_style(style, radius);
+                resize(&mut ball, radius);
+                assert!(!ball.bursts_at_goal() && errors(&ball) == 0, "{ball:?}");
+                let ways = ways_to_burst(&ball);
+                assert_eq!(ways.len(), 2, "{ways:?}");
+                for way in &ways {
+                    assert!(way.result.bursts_at_goal(), "{way:?}");
+                    assert_eq!(errors(&way.result), 0, "{way:?}");
+                    assert_eq!(ways_to_burst(&way.result), []);
+                }
+                let (more, bigger) = (&ways[0].result, &ways[1].result);
+                assert_eq!((more.goal, more.ball_radius), (ball.full_from(), radius));
+                assert_eq!(ways[0].label, format!("Hedefi {} yap", more.goal));
+                assert_eq!(bigger.goal, goal);
+                assert!(bigger.ball_radius > radius);
+                // Nothing smaller would do.
+                let mut smaller = bigger.clone();
+                resize(&mut smaller, bigger.ball_radius - 0.1);
+                assert!(!smaller.bursts_at_goal(), "{smaller:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn so_few_balls_never_fill_the_circle() {
+        let mut ball = BallMultiplierConfig {
+            goal: 10,
+            max_balls: 10,
+            ..Default::default()
+        };
+        let ways = ways_to_burst(&ball);
+        assert_eq!(ways.len(), 1, "no ball is large enough: {ways:?}");
+        assert_eq!(errors(&ways[0].result), 0);
+        ball.burst_condition = BurstCondition::GoalReached;
+        assert_eq!(ways_to_burst(&ball), []);
     }
 
     #[test]
