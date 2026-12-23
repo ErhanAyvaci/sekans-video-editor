@@ -61,6 +61,12 @@ struct Finish {
     flash_center: vec2<f32>,
     shoulder: f32,
     grain: f32,
+    // Side of the square blocks that the picture is made of, or 0.
+    block: f32,
+    // Depth and distance of the dark lines of an old screen.
+    lines: f32,
+    line_gap: f32,
+    unused: f32,
 }
 
 // `source` is the bloom here.
@@ -89,11 +95,40 @@ fn noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
+// Mean of the block around a pixel.
+fn blocky(image: texture_2d<f32>, pixel: vec2<f32>, block: f32) -> vec4<f32> {
+    let middle = (floor(pixel / block) + 0.5) * block;
+    let size = vec2<f32>(textureDimensions(image));
+    if block <= 2.0 {
+        // One smooth sample in the middle of four pixels is their mean.
+        return textureSampleLevel(image, smooth_sampler, middle / size, 0.0);
+    }
+    let reach = block / 4.0;
+    var sum = vec4<f32>(0.0);
+    for (var corner = 0u; corner < 4u; corner++) {
+        let side = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
+        sum += textureSampleLevel(image, smooth_sampler, (middle + side * reach) / size, 0.0);
+    }
+    return sum / 4.0;
+}
+
+// Whether the picture has blocks or lines. Without them it goes through a pipeline of its own.
+override IS_OLD_SCREEN: bool = false;
+
 // Writes encoded sRGB values.
 @fragment
 fn fs_finish(in: FullscreenVertex) -> @location(0) vec4<f32> {
     let pixel = in.position.xy;
-    var light = textureLoad(scene, vec2<i32>(pixel), 0).rgb;
+    var light: vec3<f32>;
+    var text: vec4<f32>;
+    if IS_OLD_SCREEN && finish.block > 0.0 {
+        light = blocky(scene, pixel, finish.block).rgb;
+        // Small letters need finer blocks.
+        text = blocky(overlay, pixel, finish.block / 2.0);
+    } else {
+        light = textureLoad(scene, vec2<i32>(pixel), 0).rgb;
+        text = textureLoad(overlay, vec2<i32>(pixel), 0);
+    }
     if finish.bloom_strength > 0.0 {
         light += enlarged(in.uv) * finish.bloom_strength;
     }
@@ -101,8 +136,10 @@ fn fs_finish(in: FullscreenVertex) -> @location(0) vec4<f32> {
     light += finish.flash * (0.08 + 0.92 * exp(-dot(offset, offset)));
 
     // After the tone curve, so that neither bloom nor flash changes the colors of the texts.
-    let text = textureLoad(overlay, vec2<i32>(pixel), 0);
     light = min(compress(light) * (1.0 - text.a) + text.rgb, vec3<f32>(1.0));
+    if IS_OLD_SCREEN {
+        light *= 1.0 - finish.lines * (0.5 + 0.5 * cos(6.2831853 * pixel.y / finish.line_gap));
+    }
 
     // Turns bands in dark gradients into fine grain.
     let grain = vec3<f32>(

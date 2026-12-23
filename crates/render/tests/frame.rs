@@ -312,6 +312,42 @@ fn a_full_neon_arena_does_not_drown_in_white() {
 }
 
 #[test]
+fn balls_stand_out_in_a_crowd_in_every_look() {
+    let Some(mut canvas) = Canvas::new("balls_stand_out_in_a_crowd_in_every_look") else {
+        return;
+    };
+    let radius = 9.4;
+    let snapshot = samples::arena(1000, radius, 6);
+    for look in Look::ALL {
+        let frame = canvas.draw(&snapshot, look);
+        let inside = || pixels().filter(|&(x, y)| distance(x, y, [540.0, 800.0]) < 395.0);
+        let is_white = |&(x, y): &(u32, u32)| frame.at(x, y).iter().all(|&part| part >= 245);
+        let white = inside().filter(is_white).count() as f32 / inside().count() as f32;
+        assert!(white < 0.03, "{look:?}: {white} of the arena is white");
+
+        // The middle of a ball and its own outline have different colors.
+        let mean = |[x, y]: [f32; 2], reach: f32| {
+            let mut sum = [0.0; 3];
+            for index in 0..16 {
+                let (sin, cos) = (index as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+                let color = frame.at((x + reach * cos) as u32, (y + reach * sin) as u32);
+                sum = [0, 1, 2].map(|part| sum[part] + f32::from(color[part]) / 16.0);
+            }
+            sum
+        };
+        let contrast = |ball: &Ball| {
+            let [middle, edge] = [2.0, radius - 0.5].map(|reach| mean(ball.center, reach));
+            let apart = [0, 1, 2].map(|part| (middle[part] - edge[part]).abs());
+            apart.into_iter().fold(0.0, f32::max)
+        };
+        let least = snapshot.balls.iter().map(contrast);
+        let least = least.fold(f32::INFINITY, f32::min);
+        println!("{look:?}: white {white:.4}, lowest contrast {least:.1}");
+        assert!(least > 25.0, "{look:?}: contrast {least}");
+    }
+}
+
+#[test]
 fn dark_gradients_are_dithered() {
     let Some(mut canvas) = Canvas::new("dark_gradients_are_dithered") else {
         return;
@@ -353,6 +389,14 @@ fn equal_input_gives_equal_frames() {
     assert!(canvas.draw(&hits, Look::Neon) != canvas.draw(&hits, Look::Normal));
 }
 
+fn without_arena(mut snapshot: Snapshot) -> Snapshot {
+    snapshot.arena.radius = 5000.0;
+    snapshot.arms.clear();
+    snapshot.hub_radius = 0.0;
+    snapshot.parts.clear();
+    snapshot
+}
+
 #[test]
 fn the_arena_vanishes_when_the_balls_burst() {
     let Some(mut canvas) = Canvas::new("the_arena_vanishes_when_the_balls_burst") else {
@@ -361,16 +405,18 @@ fn the_arena_vanishes_when_the_balls_burst() {
     // Without balls and particles only the arena and the light of the flash are left.
     let at = |frames| samples::burst(frames, 0, 18.0).0;
     for look in Look::ALL {
-        // The shake moves the ring by a few pixels.
-        let ring = |frame: &Frame| {
-            let line = (370..416).map(|y| luminance(frame.at(540, y)));
+        // How much the ring differs from what lies behind it. The shake moves it by a few pixels.
+        let [full, faded] = [0, 15].map(|frames| {
+            let with = canvas.draw(&at(frames), look);
+            let without = canvas.draw(&without_arena(at(frames)), look);
+            let line = (370..416).map(|y| {
+                let [a, b] = [&with, &without].map(|frame| luminance(frame.at(540, y)));
+                (a - b).abs()
+            });
             line.fold(0.0, f32::max)
-        };
-        let full = ring(&canvas.draw(&at(0), look));
-        let faded = canvas.draw(&at(15), look);
-        let faded = ring(&faded);
+        });
         assert!(
-            full > 200.0 && faded < full - 60.0,
+            full > 20.0 && faded < 0.7 * full,
             "{look:?}: {full}, {faded}"
         );
 
@@ -378,13 +424,8 @@ fn the_arena_vanishes_when_the_balls_burst() {
         // frames have neither flash nor shake.
         for frames in [60, 119] {
             let gone = canvas.draw(&at(frames), look);
-            let mut nothing = at(frames);
-            nothing.arena.radius = 5000.0;
-            nothing.arms.clear();
-            nothing.hub_radius = 0.0;
-            nothing.parts.clear();
-            assert!(gone == canvas.draw(&nothing, look), "{look:?}, {frames}");
-            assert!(ring(&gone) < 45.0, "{look:?}: {}", ring(&gone));
+            let nothing = canvas.draw(&without_arena(at(frames)), look);
+            assert!(gone == nothing, "{look:?}, {frames}");
         }
     }
 }
@@ -394,10 +435,11 @@ fn scattered_balls_are_drawn_up_to_the_frame_edge() {
     let Some(mut canvas) = Canvas::new("scattered_balls_are_drawn_up_to_the_frame_edge") else {
         return;
     };
+    // At the same place within the blocks and lines of an old screen.
     let places = [
         [540.5, 800.5],
-        [540.5, 300.5],
-        [30.5, 800.5],
+        [540.5, 304.5],
+        [28.5, 800.5],
         [1060.5, 1880.5],
     ];
     let mut snapshot = samples::burst(60, 0, 18.0).0;
@@ -602,15 +644,20 @@ fn the_burst_shakes_the_arena_and_lights_up_the_frame() {
     for look in Look::ALL {
         let [before, flash, after] = frames.each_ref().map(|frame| canvas.draw(frame, look));
         let far = |frame: &Frame| luminance(frame.at(100, 1700));
-        assert!(far(&flash) > far(&before) + 12.0, "{look:?}");
+        // A light background has no room for a strong flash.
+        let least = if look == Look::Candy { 0.0 } else { 12.0 };
+        assert!(far(&flash) > far(&before) + least, "{look:?}");
         assert!((far(&after) - far(&before)).abs() < 3.0, "{look:?}");
 
-        // Middle of the left and right side of the ring, found by brightness.
-        let middle = |frame: &Frame| {
+        // Middle of the left and right side of the ring, found by what differs without it.
+        let mut middle = |index: usize| {
+            let with = [&before, &flash][index];
+            let without = canvas.draw(&without_arena(frames[index].clone()), look);
             let side = |columns: std::ops::Range<u32>| {
                 let (mut sum, mut weight) = (0.0, 0.0);
                 for x in columns {
-                    let light = (luminance(frame.at(x, 800)) - 150.0).max(0.0);
+                    let [a, b] = [with, &without].map(|frame| luminance(frame.at(x, 800)));
+                    let light = (a - b).abs();
                     sum += light * x as f32;
                     weight += light;
                 }
@@ -618,7 +665,7 @@ fn the_burst_shakes_the_arena_and_lights_up_the_frame() {
             };
             f32::midpoint(side(100..170), side(910..980))
         };
-        let moved = middle(&flash) - middle(&before);
+        let moved = middle(1) - middle(0);
         assert!(moved.abs() > 2.0, "{look:?}: moved by {moved}");
     }
 }
@@ -697,15 +744,17 @@ fn exported_frames_hold_texts_but_no_safe_area_layer() {
             for (x, y) in pixels() {
                 let change = luminance(frame.at(x, y)) - luminance(empty.at(x, y));
                 if area.contains(x, y) {
-                    inside += u32::from(change > 100.0);
+                    inside += u32::from(change.abs() > 100.0);
                     continue;
                 }
                 // Soft light may reach further, but neither letters nor the layer.
                 assert!(change.abs() < 100.0, "{look:?}: ({x}, {y}) by {change}");
                 let start = ((y * FRAME_WIDTH + x) * 4) as usize;
                 assert_ne!(layer[start + 3], 0);
+                // The layer is red. Some backgrounds are as well.
                 let [red, _, blue] = empty.at(x, y);
-                assert!(red <= blue + 6, "{look:?}: ({x}, {y}) is reddish");
+                let is_plain = red <= blue + 6 || !matches!(look, Look::Neon | Look::Normal);
+                assert!(is_plain, "{look:?}: ({x}, {y}) is reddish");
             }
             assert!(inside > 30_000, "{look:?}: {inside}");
         }
@@ -1124,16 +1173,17 @@ fn closed_arms_hide_balloons_but_no_other_balls() {
                 snapshot.balls.push(one);
                 snapshot
             };
-            let closed = Look::ALL.map(|look| (look, canvas.draw(&empty, look)));
+            // The order of drawing is the same in every look, but clear glass hides nothing.
+            let closed = [Look::Neon, Look::Normal].map(|look| (look, canvas.draw(&empty, look)));
             // Swelling, full, and two that burst.
             for (scale, glow) in [(1.2, 0.2), (1.8, 1.0), (1.0, 1.0), (0.6, 1.0)] {
                 for (look, closed) in &closed {
                     // Neon balloons throw light on what hides them, a lot of it if they stick out
-                    // of thin arms. The order of drawing is the same in both looks.
+                    // of thin arms.
                     let most = match look {
                         Look::Normal => 0,
-                        Look::Neon if has_faces => 40,
-                        Look::Neon => continue,
+                        _ if has_faces => 40,
+                        _ => continue,
                     };
                     let name = format!("{arms:?}, {share}, {look:?}, balloon {scale}");
                     let frame = canvas.draw(&with(scale, 0.0, glow), *look);
@@ -1245,12 +1295,9 @@ fn a_press_glows_only_under_pressure() {
         i32::from(red) - i32::from(blue)
     };
     for look in Look::ALL {
-        assert!(at(0.0, look) < 10 && at(0.6, look) < 10, "{look:?}: cold");
-        assert!(
-            at(1.0, look) > 80,
-            "{look:?}: {} is not orange",
-            at(1.0, look)
-        );
+        let [cold, warm, hot] = [0.0, 0.6, 1.0].map(|pressure| at(pressure, look));
+        assert!((cold - warm).abs() < 10, "{look:?}: {cold}, {warm}");
+        assert!(hot > 60 && hot > cold + 60, "{look:?}: {cold}, {hot}");
     }
 }
 

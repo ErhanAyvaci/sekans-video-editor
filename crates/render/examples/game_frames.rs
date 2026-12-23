@@ -1,7 +1,7 @@
 //! Plays a real game with every arm motion and saves frames of it as PNG files. Also measures the
 //! frame time during the game.
 //!
-//! `cargo run --release -p sekans-render --example game_frames [-- folder]`
+//! `cargo run --release -p sekans-render --example game_frames -- folder`
 
 #[path = "../tests/samples/mod.rs"]
 mod samples;
@@ -17,12 +17,8 @@ use sekans_config::{GameConfig, Look, ProjectConfig, styles, styles::Value};
 use sekans_render::{Effects, FrameReader, FrameRenderer, Gpu, wgpu};
 use sekans_sim::{FRAMES_PER_SECOND, Simulation, Snapshot};
 
-const DEFAULT_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs/T1.5b/cikti");
-
 fn main() -> Result<(), Box<dyn Error>> {
-    let folder = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from(DEFAULT_FOLDER), PathBuf::from);
+    let folder = PathBuf::from(std::env::args_os().nth(1).ok_or("folder is missing")?);
     fs::create_dir_all(&folder)?;
 
     let gpu = Gpu::headless()?;

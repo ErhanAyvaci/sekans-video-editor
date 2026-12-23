@@ -5,19 +5,24 @@ use crate::{
     FRAME_HEIGHT, FRAME_WIDTH, LIGHT_FORMAT,
     machine::{MAX_PIECES, Piece},
     scene::{MATERIALS, Scene, Shape, materials},
-    style::{Machine, Material, SURFACES, Style, Surface},
+    style::{Finish, Machine, Material, SURFACES, Style, Surface},
 };
 
 const INITIAL_SHAPE_CAPACITY: usize = 2048;
 
 /// Draws background and shapes into the picture and the glow texture.
 pub(crate) struct ScenePass {
+    /// For looks without and with finishes, see `HAS_FINISHES` in `scene.wgsl`.
+    pipelines: [Pipelines; 2],
+    uniforms: wgpu::Buffer,
+    shape_buffer: wgpu::Buffer,
+}
+
+struct Pipelines {
     background: wgpu::RenderPipeline,
     shapes: wgpu::RenderPipeline,
-    uniforms: wgpu::Buffer,
     background_bindings: wgpu::BindGroup,
     shape_bindings: wgpu::BindGroup,
-    shape_buffer: wgpu::Buffer,
 }
 
 impl ScenePass {
@@ -30,24 +35,6 @@ impl ScenePass {
             label: Some("scene"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let background = create_pipeline(
-            device,
-            &shader,
-            ["vs_background", "fs_background"],
-            None,
-            wgpu::PrimitiveTopology::TriangleList,
-        );
-        let shapes = create_pipeline(
-            device,
-            &shader,
-            ["vs_shape", "fs_shape"],
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Shape>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &Shape::ATTRIBUTES,
-            }),
-            wgpu::PrimitiveTopology::TriangleStrip,
-        );
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene uniforms"),
             size: size_of::<Uniforms>() as u64,
@@ -64,11 +51,36 @@ impl ScenePass {
                 }],
             })
         };
+        let pipelines = [false, true].map(|has_finishes| {
+            let background = create_pipeline(
+                device,
+                &shader,
+                ["vs_background", "fs_background"],
+                has_finishes,
+                None,
+                wgpu::PrimitiveTopology::TriangleList,
+            );
+            let shapes = create_pipeline(
+                device,
+                &shader,
+                ["vs_shape", "fs_shape"],
+                has_finishes,
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Shape>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &Shape::ATTRIBUTES,
+                }),
+                wgpu::PrimitiveTopology::TriangleStrip,
+            );
+            Pipelines {
+                background_bindings: bindings(&background),
+                shape_bindings: bindings(&shapes),
+                background,
+                shapes,
+            }
+        });
         Self {
-            background_bindings: bindings(&background),
-            shape_bindings: bindings(&shapes),
-            background,
-            shapes,
+            pipelines,
             uniforms,
             shape_buffer: create_shape_buffer(device, INITIAL_SHAPE_CAPACITY),
         }
@@ -97,6 +109,7 @@ impl ScenePass {
         encoder: &mut wgpu::CommandEncoder,
         picture: &wgpu::TextureView,
         glow: &wgpu::TextureView,
+        style: &Style,
         shape_count: usize,
     ) {
         let attachment = |view| {
@@ -115,11 +128,12 @@ impl ScenePass {
             color_attachments: &[attachment(picture), attachment(glow)],
             ..Default::default()
         });
-        pass.set_pipeline(&self.background);
-        pass.set_bind_group(0, &self.background_bindings, &[]);
+        let pipelines = &self.pipelines[usize::from(style.has_finishes())];
+        pass.set_pipeline(&pipelines.background);
+        pass.set_bind_group(0, &pipelines.background_bindings, &[]);
         pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.shapes);
-        pass.set_bind_group(0, &self.shape_bindings, &[]);
+        pass.set_pipeline(&pipelines.shapes);
+        pass.set_bind_group(0, &pipelines.shape_bindings, &[]);
         pass.set_vertex_buffer(0, self.shape_buffer.slice(..));
         pass.draw(0..4, 0..shape_count as u32);
     }
@@ -137,9 +151,12 @@ struct Uniforms {
     background_center: [f32; 4],
     background_middle: [f32; 4],
     background_edge: [f32; 4],
+    pattern_ink: [f32; 4],
+    pattern: [f32; 4],
     materials: [MaterialUniform; MATERIALS],
     machine: MachineUniform,
     pieces: [Piece; MAX_PIECES],
+    finishes: [FinishUniform; MATERIALS],
 }
 
 impl Uniforms {
@@ -147,6 +164,7 @@ impl Uniforms {
         let background = &style.background;
         let mut table = [Piece::zeroed(); MAX_PIECES];
         table[..pieces.len()].copy_from_slice(pieces);
+        let materials = materials(style);
         Self {
             size: [FRAME_WIDTH as f32, FRAME_HEIGHT as f32],
             shake,
@@ -156,9 +174,12 @@ impl Uniforms {
             background_center: with(background.center.to_linear(), 1.0),
             background_middle: with(background.middle.to_linear(), 1.0),
             background_edge: with(background.edge.to_linear(), 1.0),
-            materials: materials(style).map(Into::into),
+            pattern_ink: with(background.ink.to_linear(), background.ink_strength),
+            pattern: background.pattern.numbers(),
+            materials: materials.map(Into::into),
             machine: (&style.machine).into(),
             pieces: table,
+            finishes: materials.map(|material| material.finish.unwrap_or(Finish::NONE).into()),
         }
     }
 }
@@ -175,7 +196,8 @@ struct MachineUniform {
     bevel: f32,
     brush: f32,
     wear: f32,
-    unused: f32,
+    opacity: f32,
+    stripe: [f32; 4],
 }
 
 impl From<&Machine> for MachineUniform {
@@ -192,7 +214,8 @@ impl From<&Machine> for MachineUniform {
             bevel: machine.bevel,
             brush: machine.brush,
             wear: machine.wear,
-            unused: 0.0,
+            opacity: machine.opacity,
+            stripe: with(machine.stripe.color, machine.stripe.width),
         }
     }
 }
@@ -206,7 +229,43 @@ struct MaterialUniform {
     halo: [f32; 4],
     rim_from: f32,
     relief: f32,
-    unused: [f32; 2],
+    has_finish: f32,
+    unused: f32,
+}
+
+/// Must match `Finish` in `scene.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct FinishUniform {
+    glint: [f32; 4],
+    sheen: [f32; 4],
+    bounce: [f32; 4],
+    stripe: [f32; 4],
+    low: [f32; 4],
+    opacity: f32,
+    mirror: f32,
+    sweep: f32,
+    brush: f32,
+    steps: f32,
+    unused: [f32; 3],
+}
+
+impl From<Finish> for FinishUniform {
+    fn from(finish: Finish) -> Self {
+        Self {
+            glint: with(finish.glint.light, finish.glint.radius),
+            sheen: with(finish.sheen.light, finish.sheen.radius),
+            bounce: with(finish.bounce, finish.bounce_from),
+            stripe: with(finish.stripe.color, finish.stripe.width),
+            low: with(finish.low, finish.low_share),
+            opacity: finish.opacity,
+            mirror: finish.mirror,
+            sweep: finish.sweep,
+            brush: finish.brush,
+            steps: finish.steps,
+            unused: [0.0; 3],
+        }
+    }
 }
 
 impl From<Material> for MaterialUniform {
@@ -218,7 +277,8 @@ impl From<Material> for MaterialUniform {
             halo: with(material.halo, material.rim),
             rim_from: material.rim_from,
             relief: material.relief,
-            unused: [0.0; 2],
+            has_finish: f32::from(u8::from(material.finish.is_some())),
+            unused: 0.0,
         }
     }
 }
@@ -240,6 +300,7 @@ fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     [vertex, fragment]: [&str; 2],
+    has_finishes: bool,
     instances: Option<wgpu::VertexBufferLayout<'_>>,
     topology: wgpu::PrimitiveTopology,
 ) -> wgpu::RenderPipeline {
@@ -270,7 +331,10 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(fragment),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("HAS_FINISHES", f64::from(u8::from(has_finishes)))],
+                ..Default::default()
+            },
             targets: &[target.clone(), target],
         }),
         multiview_mask: None,

@@ -768,7 +768,7 @@ mod tests {
                 let expected = field != Field::SqueezeEffect || style.squeezes;
                 assert_eq!(screen.shows(words::label(field)), expected, "{field:?}");
             }
-            for option in ["Toplam x2", "Normal", "Cam/Çan", "Çember dolunca"] {
+            for option in ["Toplam x2", "Neon", "Cam/Çan", "Çember dolunca"] {
                 assert!(screen.shows(option), "{option}");
             }
             // The menu is closed, but what was chosen is explained.

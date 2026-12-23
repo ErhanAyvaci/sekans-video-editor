@@ -148,6 +148,10 @@ impl Choice for Look {
         match self {
             Self::Neon => "Neon",
             Self::Normal => "Normal",
+            Self::Candy => "Şeker",
+            Self::Glass => "Cam",
+            Self::Metal => "Metal",
+            Self::Retro => "Retro",
         }
     }
 
@@ -155,6 +159,10 @@ impl Choice for Look {
         match self {
             Self::Neon => "Karanlıkta yanan neon tüpler gibi parlar.",
             Self::Normal => "Parlama yok; temiz, düz renkler ve net kenarlar.",
+            Self::Candy => "Açık pastel zeminde parlak şekerlemeler ve çizgili kollar.",
+            Self::Glass => "Koyu, sakin suda saydam cam bilyeler.",
+            Self::Metal => "Bakır vurgulu, parlatılmış metal toplar ve kollar.",
+            Self::Retro => "Eski atari salonu: iri pikseller, mor, turuncu ve camgöbeği.",
         }
         .to_owned()
     }

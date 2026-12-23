@@ -935,11 +935,14 @@ mod tests {
                 ),
             );
         }
-        for value in [r#""retro""#, r#""Neon""#, "1", "null"] {
+        for value in [r#""wood""#, r#""Neon""#, "1", "null"] {
             assert_wrong_type(
                 &error(&format!(r#"{{"schema_version": 2, "look": {value}}}"#)),
                 Field::Look,
-                &format!("“Görünüm” şunlardan biri olmalı: neon, normal; girilen değer: {value}."),
+                &format!(
+                    "“Görünüm” şunlardan biri olmalı: neon, normal, candy, glass, metal, \
+                     retro; girilen değer: {value}."
+                ),
             );
         }
         for value in [r#""ball_multiplier""#, r#"{"pong":{}}"#, "{}", "3", "null"] {

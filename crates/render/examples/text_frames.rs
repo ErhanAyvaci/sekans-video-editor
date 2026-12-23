@@ -1,6 +1,6 @@
 //! Renders sample frames with texts and saves them as PNG files.
 //!
-//! `cargo run --release -p sekans-render --example text_frames [-- folder]`
+//! `cargo run --release -p sekans-render --example text_frames -- folder`
 
 #[path = "../tests/samples/mod.rs"]
 mod samples;
@@ -11,12 +11,8 @@ use sekans_config::{Look, TextConfig};
 use sekans_render::{Effects, FrameRenderer, Gpu, SafeArea};
 use sekans_sim::{FINALE_RESULT_AT, Finale, Outcome, Snapshot};
 
-const DEFAULT_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs/T1.5/cikti");
-
 fn main() -> Result<(), Box<dyn Error>> {
-    let folder = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from(DEFAULT_FOLDER), PathBuf::from);
+    let folder = PathBuf::from(std::env::args_os().nth(1).ok_or("folder is missing")?);
     fs::create_dir_all(&folder)?;
 
     let gpu = Gpu::headless()?;

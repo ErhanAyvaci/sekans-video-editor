@@ -65,6 +65,8 @@ const RESULT: Slot = Slot {
 const BAR_MIDDLE: [f32; 2] = [MIDDLE, 1390.0];
 const BAR_SIZE: [f32; 2] = [700.0, 28.0];
 const BAR_EDGE: f32 = 2.0;
+/// Height of capital letters relative to the font size.
+const CAPITALS: f32 = 0.72;
 
 /// The result fades in and rises a little, once.
 const ENTRY_SECONDS: f32 = 0.3;
@@ -286,16 +288,32 @@ impl Overlay {
                     detail: sprite.origin.map(|place| place as f32),
                     kind: HALO,
                     color: paint.halo.map(|channel| channel * opacity),
+                    low: paint.halo.map(|channel| channel * opacity),
+                    span: [
+                        glyph.y as f32 - CAPITALS * block.font_size + block.drop,
+                        glyph.y as f32 + block.drop,
+                    ],
                 }));
             }
             // All halos lie below all outlines, and those below all letters.
             let halos = start..self.pass.quads.len();
-            for (kind, color) in [(OUTLINE, paint.outline), (FILL, paint.fill)] {
+            let mut layers = vec![
+                (OUTLINE, paint.outline, paint.outline, 0.0),
+                (FILL, paint.fill, paint.low, 0.0),
+            ];
+            if let Some(block_shadow) = &paint.block {
+                let drop = (block_shadow.drop * block.font_size).round();
+                layers.insert(0, (OUTLINE, block_shadow.color, block_shadow.color, drop));
+            }
+            for (kind, color, low, drop) in layers {
                 for index in halos.clone() {
+                    let quad = self.pass.quads[index];
                     self.pass.quads.push(Quad {
+                        origin: [quad.origin[0], quad.origin[1] + drop],
                         kind,
                         color: color.map(|channel| channel * opacity),
-                        ..self.pass.quads[index]
+                        low: low.map(|channel| channel * opacity),
+                        ..quad
                     });
                 }
             }
@@ -332,11 +350,36 @@ fn add_bar(snapshot: &Snapshot, bar: &Bar, quads: &mut Vec<Quad>) {
     let corner = [BAR_MIDDLE[0] - width / 2.0, BAR_MIDDLE[1] - height / 2.0];
     let inner = corner.map(|side| side + BAR_EDGE);
     let inner_size = BAR_SIZE.map(|side| side - 2.0 * BAR_EDGE);
-    quads.push(Quad::capsule(BOX, corner, BAR_SIZE, 0.0, bar.edge));
-    quads.push(Quad::capsule(BOX, inner, inner_size, 0.0, bar.track));
+    // Cells are square, and so is what holds them.
+    let round = if bar.cells > 0 { 0.0 } else { height / 2.0 };
+    let inner_round = (round - BAR_EDGE).max(0.0);
+    quads.push(Quad::rounded(BOX, corner, BAR_SIZE, 0.0, round, bar.edge));
+    quads.push(Quad::rounded(
+        BOX,
+        inner,
+        inner_size,
+        0.0,
+        inner_round,
+        bar.track,
+    ));
 
     let share = (f64::from(snapshot.count) / f64::from(snapshot.goal)).min(1.0) as f32;
-    if share > 0.0 {
+    let span = [corner[1], corner[1] + height];
+    if bar.cells > 0 {
+        // The first cell is lit as soon as there is anything to show.
+        let lit = (share * bar.cells as f32).ceil() as u32;
+        let gap = 2.0 * BAR_EDGE;
+        let cell = (inner_size[0] - gap) / bar.cells as f32;
+        quads.extend((0..lit).map(|index| {
+            let left = inner[0] + gap + index as f32 * cell;
+            let size = [cell - gap, inner_size[1] - 2.0 * gap];
+            Quad {
+                low: bar.low,
+                span,
+                ..Quad::rounded(BOX, [left, inner[1] + gap], size, 0.0, 0.0, bar.fill)
+            }
+        }));
+    } else if share > 0.0 {
         // Never narrower than high, so that the ends stay round.
         let filled = [height + (width - height) * share, height];
         if bar.glow_reach > 0.0 {
@@ -348,7 +391,11 @@ fn add_bar(snapshot: &Snapshot, bar: &Bar, quads: &mut Vec<Quad>) {
                 bar.glow,
             ));
         }
-        quads.push(Quad::capsule(BOX, corner, filled, 0.0, bar.fill));
+        quads.push(Quad {
+            low: bar.low,
+            span,
+            ..Quad::capsule(BOX, corner, filled, 0.0, bar.fill)
+        });
     }
 }
 

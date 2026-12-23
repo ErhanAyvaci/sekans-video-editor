@@ -17,6 +17,9 @@ struct Quad {
     @location(2) detail: vec2<f32>,
     @location(3) kind: u32,
     @location(4) color: vec4<f32>,
+    // Color at the lower end of `span`, the heights between which it changes.
+    @location(5) low: vec4<f32>,
+    @location(6) span: vec2<f32>,
 }
 
 struct QuadVertex {
@@ -26,6 +29,8 @@ struct QuadVertex {
     @location(2) @interpolate(flat) detail: vec2<f32>,
     @location(3) @interpolate(flat) kind: u32,
     @location(4) @interpolate(flat) color: vec4<f32>,
+    @location(5) @interpolate(flat) low: vec4<f32>,
+    @location(6) @interpolate(flat) span: vec2<f32>,
 }
 
 @vertex
@@ -40,6 +45,8 @@ fn vs_quad(@builtin(vertex_index) vertex: u32, quad: Quad) -> QuadVertex {
     out.detail = quad.detail;
     out.kind = quad.kind;
     out.color = quad.color;
+    out.low = quad.low;
+    out.span = quad.span;
     return out;
 }
 
@@ -59,8 +66,10 @@ fn box_coverage(in: QuadVertex) -> f32 {
 
 @fragment
 fn fs_quad(in: QuadVertex) -> @location(0) vec4<f32> {
+    let share = clamp((in.position.y - in.span.x) / (in.span.y - in.span.x), 0.0, 1.0);
+    let color = in.color + (in.low - in.color) * share;
     if in.kind >= BOX {
-        return in.color * box_coverage(in);
+        return color * box_coverage(in);
     }
     let pixel = in.detail + floor(in.position.xy - in.origin);
     let image = textureLoad(glyphs, vec2<i32>(pixel), 0);
@@ -70,5 +79,5 @@ fn fs_quad(in: QuadVertex) -> @location(0) vec4<f32> {
     } else if in.kind == HALO {
         coverage = image.b * image.b;
     }
-    return in.color * coverage;
+    return color * coverage;
 }

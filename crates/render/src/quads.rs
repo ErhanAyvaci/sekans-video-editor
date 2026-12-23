@@ -16,27 +16,48 @@ pub(crate) struct Quad {
     pub(crate) kind: u32,
     /// Premultiplied linear light. Light without opacity is added to what lies below.
     pub(crate) color: [f32; 4],
+    /// The color runs from `color` to this one between the two heights of `span`.
+    pub(crate) low: [f32; 4],
+    pub(crate) span: [f32; 2],
 }
 
 impl Quad {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Uint32, 4 => Float32x4
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Uint32, 4 => Float32x4,
+        5 => Float32x4, 6 => Float32x2
     ];
+
+    /// The span of a quad that has only one color.
+    pub(crate) const NO_SPAN: [f32; 2] = [0.0, 1.0];
 
     /// A box with round ends, grown by `margin` for the light around it.
     pub(crate) fn capsule(
         kind: u32,
+        corner: [f32; 2],
+        [w, h]: [f32; 2],
+        margin: f32,
+        color: [f32; 4],
+    ) -> Self {
+        Self::rounded(kind, corner, [w, h], margin, w.min(h) / 2.0, color)
+    }
+
+    /// The same with corners of the given radius.
+    pub(crate) fn rounded(
+        kind: u32,
         [x, y]: [f32; 2],
         [w, h]: [f32; 2],
         margin: f32,
+        radius: f32,
         color: [f32; 4],
     ) -> Self {
         Self {
             origin: [x - margin, y - margin],
             size: [w + 2.0 * margin, h + 2.0 * margin],
-            detail: [margin, w.min(h) / 2.0],
+            detail: [margin, radius],
             kind,
             color,
+            low: color,
+            span: Self::NO_SPAN,
         }
     }
 }

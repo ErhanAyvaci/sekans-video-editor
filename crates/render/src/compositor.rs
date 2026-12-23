@@ -335,6 +335,8 @@ impl Compositor {
                     detail: sprite.origin.map(|place| place as f32),
                     kind,
                     color,
+                    low: color,
+                    span: Quad::NO_SPAN,
                 });
             }
         }

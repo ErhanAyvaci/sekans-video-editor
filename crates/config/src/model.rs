@@ -170,10 +170,25 @@ pub enum Look {
     Neon,
     /// Clean flat colors without any glow.
     Normal,
+    /// Glossy sweets on a pastel background.
+    Candy,
+    /// Clear marbles in calm dark water.
+    Glass,
+    /// Polished and brushed metal.
+    Metal,
+    /// An arcade machine of the eighties.
+    Retro,
 }
 
 impl Look {
-    pub const ALL: [Self; 2] = [Self::Neon, Self::Normal];
+    pub const ALL: [Self; 6] = [
+        Self::Neon,
+        Self::Normal,
+        Self::Candy,
+        Self::Glass,
+        Self::Metal,
+        Self::Retro,
+    ];
 }
 
 /// Texts drawn on the video. An empty text is not drawn.

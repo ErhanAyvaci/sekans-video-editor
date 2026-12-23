@@ -105,6 +105,7 @@ impl FrameRenderer {
             &mut encoder,
             &self.picture,
             &self.glow,
+            &style,
             self.scene.shapes.len(),
         );
         self.overlay.draw(&mut encoder, &self.overlay_view);

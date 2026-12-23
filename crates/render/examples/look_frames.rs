@@ -1,6 +1,6 @@
 //! Renders sample frames of every look without a window and saves them as PNG files.
 //!
-//! `cargo run --release -p sekans-render --example look_frames [-- folder]`
+//! `cargo run --release -p sekans-render --example look_frames -- folder`
 
 #[path = "../tests/samples/mod.rs"]
 mod samples;
@@ -11,12 +11,8 @@ use sekans_config::Look;
 use sekans_render::{Effects, FrameRenderer, Gpu};
 use sekans_sim::Snapshot;
 
-const DEFAULT_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs/T1.4/cikti");
-
 fn main() -> Result<(), Box<dyn Error>> {
-    let folder = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from(DEFAULT_FOLDER), PathBuf::from);
+    let folder = PathBuf::from(std::env::args_os().nth(1).ok_or("folder is missing")?);
     fs::create_dir_all(&folder)?;
 
     let gpu = Gpu::headless()?;

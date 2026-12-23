@@ -10,7 +10,31 @@ struct Material {
     halo: vec4<f32>,
     rim_from: f32,
     relief: f32,
-    unused: vec2<f32>,
+    // 1 if `finishes` holds more about it at the same place.
+    has_finish: f32,
+    unused: f32,
+}
+
+// What light does on a polished, clear or printed material; nothing where the numbers are 0.
+struct Finish {
+    // Small sharp and large soft patch of light on the side of the lamp: rgb, radius
+    glint: vec4<f32>,
+    sheen: vec4<f32>,
+    // Light that collects on the far side: rgb, depth where it starts
+    bounce: vec4<f32>,
+    // rgb, width in pixels
+    stripe: vec4<f32>,
+    // Color at the lower end of the shape: rgb, share
+    low: vec4<f32>,
+    // Opacity in the middle; the outline is always solid.
+    opacity: f32,
+    mirror: f32,
+    sweep: f32,
+    brush: f32,
+    steps: f32,
+    unused_1: f32,
+    unused_2: f32,
+    unused_3: f32,
 }
 
 // Colors of a metal where most and least light falls on it.
@@ -30,7 +54,10 @@ struct Machine {
     bevel: f32,
     brush: f32,
     wear: f32,
-    unused: f32,
+    // Opacity of a body between its edges.
+    opacity: f32,
+    // Stripes around the rods: rgb, width in pixels
+    stripe: vec4<f32>,
 }
 
 // A bar with round ends or a triangle with round corners, relative to the center of its shape.
@@ -52,12 +79,21 @@ struct Frame {
     background_center: vec4<f32>,
     background_middle: vec4<f32>,
     background_edge: vec4<f32>,
+    // rgb, strength
+    pattern_ink: vec4<f32>,
+    // Kind, and two numbers that depend on it.
+    pattern: vec4<f32>,
     materials: array<Material, MATERIAL_COUNT>,
     machine: Machine,
     pieces: array<Piece, MAX_PIECES>,
+    finishes: array<Finish, MATERIAL_COUNT>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// Whether finishes, patterns, stripes and clear bodies are drawn. Looks without any of them use a
+// pipeline of their own: it is faster, and nothing added here can change their pictures.
+override HAS_FINISHES: bool = false;
 
 // The visible picture and the light that feeds the bloom.
 struct Targets {
@@ -72,6 +108,86 @@ fn vs_background(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4<
     return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 
+const PLAIN: u32 = 0u;
+// Rays from the middle of the arena: their number.
+const RAYS: u32 = 1u;
+// Soft round lights of different sizes: size of the cell that each has for itself.
+const BUBBLES: u32 = 2u;
+// A brushed plate with a seam and rivets above and below: distance of the seams from the middle of
+// the arena and from one rivet to the next.
+const PLATE: u32 = 3u;
+// A floor of tiles that reaches from below the frame to a horizon: number of tiles across, and
+// the height of the horizon below the middle of the arena.
+const TILES: u32 = 4u;
+
+// How much of the ink is seen at a place relative to the middle of the arena. Below 0 the color
+// moves away from the ink.
+fn pattern_at(place: vec2<f32>) -> f32 {
+    switch u32(frame.pattern.x) {
+        case RAYS: {
+            let distance = length(place);
+            let turn = atan2(place.y, place.x) / 6.2831853 * frame.pattern.y;
+            // Pixels from the nearest edge of a ray.
+            let part = (abs(fract(turn) - 0.5) - 0.25) * distance * 6.2831853 / frame.pattern.y;
+            return clamp(part + 0.5, 0.0, 1.0);
+        }
+        case BUBBLES: {
+            var light = 0.0;
+            // No light reaches further than half a cell from its middle.
+            let home = floor(place / frame.pattern.y - 0.5);
+            for (var index = 0u; index < 4u; index++) {
+                let cell = home + vec2<f32>(f32(index & 1u), f32(index >> 1u));
+                let chance = hash(cell + vec2<f32>(71.0, 37.0));
+                let spot = vec2<f32>(hash(cell + vec2<f32>(130.0, 210.0)), hash(cell + vec2<f32>(290.0, 170.0)));
+                let radius = frame.pattern.y * (0.12 + 0.38 * chance * chance);
+                let share = length(place - (cell + spot) * frame.pattern.y) / radius;
+                let disc = 1.0 - smoothstep(0.86, 1.0, share);
+                light += disc * (0.35 + 0.65 * share * share) * (0.35 + 0.65 * (1.0 - chance));
+            }
+            return min(light, 1.0);
+        }
+        case PLATE: {
+            let fine = noise(place * vec2<f32>(0.005, 0.42) + vec2<f32>(900.0, 1300.0));
+            // The lamp shines across the plate in one broad band.
+            let from_band = dot(place, vec2<f32>(0.89, -0.45)) / 330.0 + 0.9;
+            let light = 0.25 + 0.17 * fine + 0.75 * exp(-from_band * from_band);
+            let above_seam = abs(place.y) - frame.pattern.y;
+            let seam = 0.35 * stroke(above_seam * sign(place.y) - 2.5, 1.0) - 1.3 * stroke(above_seam, 1.6);
+            let gap = frame.pattern.z;
+            let across = place.x - round(place.x / gap) * gap;
+            let from_rivet = vec2<f32>(across, (above_seam - 38.0) * sign(place.y));
+            let distance = length(from_rivet);
+            let rivet = clamp(11.5 - distance, 0.0, 1.0);
+            let shade = -0.9 * clamp(1.0 - abs(distance - 12.0) / 3.0, 0.0, 1.0);
+            let dome = 0.5 + 1.3 * dot(from_rivet, LIGHT) / 11.0;
+            return mix(light + seam + shade, dome, rivet);
+        }
+        case TILES: {
+            let below = place.y - frame.pattern.z;
+            if below <= 1.0 {
+                // A few square stars in the sky.
+                let cell = floor(place / 116.0);
+                let spot = (0.1 + 0.8 * vec2<f32>(hash(cell + 330.0), hash(cell + vec2<f32>(510.0, 90.0)))) * 116.0;
+                let from_star = abs(place - floor((cell * 116.0 + spot) / 4.0) * 4.0);
+                let is_star = max(from_star.x, from_star.y) < 4.0 && hash(cell + 770.0) > 0.45;
+                return select(0.0, 0.4 + hash(cell + 40.0), is_star);
+            }
+            let far = 900.0 / below;
+            // Pixels from the nearest line of either direction, thinner far away.
+            let across = place.x * far * frame.pattern.y / 1080.0;
+            let from_across = abs(fract(across) - 0.5) / (far * frame.pattern.y / 1080.0);
+            let from_along = abs(fract(2.2 * far) - 0.5) / (2.2 * far / below);
+            let width = clamp(3.4 / far, 0.6, 4.0);
+            let lines = max(
+                clamp(width + 0.5 - from_across, 0.0, 1.0),
+                clamp(width + 0.5 - from_along, 0.0, 1.0),
+            );
+            return lines * smoothstep(30.0, 420.0, below);
+        }
+        default: { return 0.0; }
+    }
+}
+
 @fragment
 fn fs_background(@builtin(position) position: vec4<f32>) -> Targets {
     let offset = position.xy - frame.arena_center - frame.shake;
@@ -82,7 +198,11 @@ fn fs_background(@builtin(position) position: vec4<f32>) -> Targets {
         sqrt(frame.background_middle.rgb),
         smoothstep(0.0, 0.55, distance),
     );
-    let color = mix(inner, sqrt(frame.background_edge.rgb), smoothstep(0.35, 1.0, distance));
+    var color = mix(inner, sqrt(frame.background_edge.rgb), smoothstep(0.35, 1.0, distance));
+    if HAS_FINISHES && frame.pattern.x > 0.0 {
+        let ink = frame.pattern_ink.a * pattern_at(offset);
+        color = max(mix(color, sqrt(frame.pattern_ink.rgb), ink), vec3<f32>(0.0));
+    }
 
     var out: Targets;
     out.color = vec4<f32>(color * color, 1.0);
@@ -171,6 +291,10 @@ struct Nearest {
     // Length of that, or what comes closest to it.
     distance: f32,
     half_width: f32,
+    // Direction of the center line, or 0 for a point.
+    along: vec2<f32>,
+    // Pixels along the center line and across it.
+    place: vec2<f32>,
 }
 
 fn cross_of(a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -220,12 +344,17 @@ fn nearest(in: ShapeVertex) -> Nearest {
     found.half_width = in.size.y;
     if kind == RING {
         if in.size.x > 0.0 {
+            let outward = in.offset / max(length(in.offset), 0.001);
             found.away *= 1.0 - in.size.x / max(length(in.offset), 0.001);
+            found.along = vec2<f32>(-outward.y, outward.x);
+            found.place = vec2<f32>(atan2(outward.y, outward.x) * in.size.x, dot(found.away, outward));
         }
     } else if kind == CAPSULE {
         let along = vec2<f32>(cos(in.options.x), sin(in.options.x));
         let reach = clamp(dot(in.offset, along), 0.0, max(in.size.x - in.size.y, 0.0));
         found.away -= along * reach;
+        found.along = along;
+        found.place = vec2<f32>(dot(in.offset, along), dot(found.away, vec2<f32>(-along.y, along.x)));
     } else if kind == ELLIPSE {
         let along = vec2<f32>(cos(in.options.x), sin(in.options.x));
         let place = vec2<f32>(dot(in.offset, along), dot(in.offset, vec2<f32>(-along.y, along.x)));
@@ -245,6 +374,13 @@ fn nearest(in: ShapeVertex) -> Nearest {
                 least = outside.z;
                 found.half_width = max(piece.half_width, 0.5);
                 found.away = outside.xy * max(outside.z + found.half_width, 0.0);
+                let long = length(piece.way);
+                found.along = select(vec2<f32>(0.0), piece.way / max(long, 0.001), long > 0.5);
+                let from_start = in.offset - piece.start;
+                found.place = vec2<f32>(
+                    dot(from_start, found.along),
+                    dot(from_start, vec2<f32>(-found.along.y, found.along.x)),
+                );
             }
         }
     }
@@ -268,6 +404,9 @@ fn shaded(in: ShapeVertex) -> Targets {
 
     let depth = clamp(distance / half_width, 0.0, 1.0);
     let facing = dot(away / max(length(away), 0.001), LIGHT) * depth;
+    if HAS_FINISHES && frame.materials[in.kinds.y].has_finish > 0.0 {
+        return finished(in, near, depth, facing, coverage);
+    }
     var light = surface_of(frame.materials[in.kinds.y], depth, facing);
     var halo = frame.materials[in.kinds.y].halo.rgb;
     let heat = in.details.x;
@@ -288,6 +427,79 @@ fn surface_of(material: Material, depth: f32, facing: f32) -> vec3<f32> {
     let core = 1.0 - smoothstep(material.core.a, material.body.a, depth);
     let rim = mix(1.0, material.halo.a, smoothstep(material.rim_from, 1.0, depth));
     return mix(material.body.rgb, material.core.rgb, core) * rim * (1.0 + material.relief * facing);
+}
+
+// 0 and 1 in turns of this width along `place`, slanted like the stripes of a candy cane.
+fn striped(place: vec2<f32>, width: f32) -> f32 {
+    let from_edge = (abs(fract((place.x + place.y) / (2.0 * width)) - 0.5) - 0.25) * 2.0 * width;
+    return clamp(from_edge * 0.707 + 0.5, 0.0, 1.0);
+}
+
+// Room as a polished surface shows it: bright sky, a sharp dark horizon and a dim ground.
+// `outside` is the part of the normal in the plane of the picture.
+fn mirrored(outside: vec2<f32>) -> f32 {
+    let aside = dot(outside, vec2<f32>(-LIGHT.y, LIGHT.x));
+    // The horizon bends around a ball.
+    let height = dot(outside, LIGHT) - 0.5 * aside * aside + 0.22;
+    let sky = mix(1.5, 0.72, clamp(1.25 * height, 0.0, 1.0));
+    let ground = mix(0.18, 1.05, clamp(-1.5 * height, 0.0, 1.0));
+    return mix(ground, sky, smoothstep(-0.2, 0.1, height));
+}
+
+// Premultiplied color of a material with a finish.
+fn finish_of(index: u32, in: ShapeVertex, near: Nearest, depth: f32, facing: f32) -> vec4<f32> {
+    var material = frame.materials[index];
+    let finish = frame.finishes[index];
+    let low = finish.low.a * clamp(0.5 + 0.5 * in.offset.y / (in.size.x + in.size.y), 0.0, 1.0);
+    var paint = vec4<f32>(finish.low.rgb, low);
+    if finish.stripe.a > 0.0 {
+        var width = finish.stripe.a;
+        if in.kinds.x == RING && in.size.x > 0.0 {
+            // A whole number of stripes, so that they meet.
+            let half_turn = 3.14159265 * in.size.x;
+            width = half_turn / max(round(half_turn / width), 1.0);
+        }
+        paint = mix(paint, vec4<f32>(finish.stripe.rgb, 1.0), striped(near.place, width));
+    }
+    material.core = vec4<f32>(mix(material.core.rgb, paint.rgb, paint.a), material.core.a);
+    material.body = vec4<f32>(mix(material.body.rgb, paint.rgb, paint.a), material.body.a);
+
+    let stepped = mix(facing, clamp(round(1.4 * facing), -1.0, 1.0), finish.steps);
+    var light = surface_of(material, depth, stepped);
+    // Part of the normal in the plane of the picture.
+    let outside = near.away / max(length(near.away), 0.001) * depth;
+    light *= mix(1.0, mirrored(outside), finish.mirror);
+    if finish.brush > 0.0 {
+        light *= 1.0 + finish.brush * noise(near.place * vec2<f32>(0.03, 0.8) + vec2<f32>(400.0, 600.0));
+    }
+    if finish.sweep > 0.0 {
+        // Turned metal shines in wedges.
+        let outward = in.offset / max(length(in.offset), 0.001);
+        let main = abs(dot(outward, LIGHT));
+        let other = abs(dot(outward, vec2<f32>(0.95, -0.31)));
+        light *= 1.0 + finish.sweep * (pow(main, 10.0) + 0.45 * pow(other, 14.0) - 0.25);
+    }
+
+    // A long shape shows the lamp along its whole length.
+    let lamp = LIGHT - near.along * dot(LIGHT, near.along);
+    let glint = 1.0 - smoothstep(0.55 * finish.glint.a, finish.glint.a + 0.001, length(outside - 0.5 * lamp));
+    let sheen = 1.0 - smoothstep(0.2 * finish.sheen.a, finish.sheen.a + 0.001, length(outside - 0.42 * lamp));
+    let away_from_lamp = max(-facing / max(depth, 0.001), 0.0);
+    let bounce = away_from_lamp * smoothstep(finish.bounce.a, 1.0, depth);
+    let shine = finish.glint.rgb * glint + finish.sheen.rgb * sheen + finish.bounce.rgb * bounce;
+    let opacity = mix(finish.opacity, 1.0, smoothstep(material.rim_from, 1.0, depth));
+    return vec4<f32>(light * opacity + shine, opacity);
+}
+
+fn finished(in: ShapeVertex, near: Nearest, depth: f32, facing: f32, coverage: f32) -> Targets {
+    var color = finish_of(in.kinds.y, in, near, depth, facing);
+    var halo = frame.materials[in.kinds.y].halo.rgb;
+    let heat = in.details.x;
+    if heat > 0.0 {
+        color = mix(color, finish_of(in.kinds.z, in, near, depth, facing), heat);
+        halo = mix(halo, frame.materials[in.kinds.z].halo.rgb, heat);
+    }
+    return Targets(color * coverage, vec4<f32>(halo * in.options.w, 1.0) * coverage);
 }
 
 fn hash(cell: vec2<f32>) -> f32 {
@@ -365,6 +577,10 @@ fn rod(in: ShapeVertex) -> Targets {
     let share = clamp(place.y / in.size.y, -1.0, 1.0) * select(-1.0, 1.0, dot(across, LIGHT) >= 0.0);
     let bright = 0.8 * exp(-pow((share - 0.36) * 3.6, 2.0)) + 0.2 * exp(-pow((share + 0.55) * 5.0, 2.0));
     var color = mix(surface.dark.rgb, surface.light.rgb, bright + 0.16 + 0.1 * share);
+    if HAS_FINISHES && frame.machine.stripe.a > 0.0 {
+        let stripe = frame.machine.stripe.rgb * (0.55 + 0.6 * bright);
+        color = mix(color, stripe, striped(place, frame.machine.stripe.a));
+    }
     color *= 1.0 + 1.2 * in.details.y;
     // A dark contour keeps it apart from the floor.
     color *= 1.0 - 0.6 * smoothstep(-2.6, -0.8, beyond.y);
@@ -488,6 +704,9 @@ fn body(in: ShapeVertex) -> Targets {
     var out: Targets;
     out.color = vec4<f32>(color, 1.0) * coverage;
     out.glow = vec4<f32>(glow, 1.0) * coverage;
+    if HAS_FINISHES && machine.opacity < 1.0 {
+        out.color *= mix(machine.opacity, 1.0, 1.0 - smoothstep(0.4 * bevel, bevel + 1.0, depth));
+    }
     return out;
 }
 

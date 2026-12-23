@@ -127,7 +127,8 @@ impl Shape {
         let scale = (self.half_width / Shadow::REFERENCE).clamp(0.2, 2.5);
         Self {
             center: [0, 1].map(|axis| self.center[axis] + shadow.offset[axis] * scale),
-            blur: shadow.blur * scale,
+            // The shader tells the shadow of a rod by its blur.
+            blur: (shadow.blur * scale).max(0.51),
             opacity: self.opacity * shadow.opacity,
             heat: 0.0,
             kind: match self.kind {
@@ -175,6 +176,7 @@ pub(crate) fn materials(style: &Style) -> [Material; MATERIALS] {
         rim_from: 0.0,
         relief: 0.0,
         halo: [0.0; 3],
+        finish: None,
     };
     let mut table = [floor; MATERIALS];
     table[SHADOW as usize] = shadow;

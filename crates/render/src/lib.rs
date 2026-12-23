@@ -38,6 +38,7 @@ mod scene;
 mod scene_pass;
 mod style;
 mod text;
+mod themes;
 mod title;
 
 pub use captions::{Caption, captions};

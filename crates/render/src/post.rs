@@ -14,14 +14,14 @@ const FLASH_GLOW: f32 = 0.8;
 pub(crate) struct PostPass {
     shrink: wgpu::RenderPipeline,
     enlarge: wgpu::RenderPipeline,
-    finish: wgpu::RenderPipeline,
+    /// For clear and for old screens, see `IS_OLD_SCREEN` in `post.wgsl`.
+    finish: [(wgpu::RenderPipeline, wgpu::BindGroup); 2],
     uniforms: wgpu::Buffer,
     levels: Vec<wgpu::TextureView>,
     /// Reads the level before; the first one reads the glow of the scene.
     shrink_bindings: Vec<wgpu::BindGroup>,
     /// Reads the level after.
     enlarge_bindings: Vec<wgpu::BindGroup>,
-    finish_bindings: wgpu::BindGroup,
 }
 
 impl PostPass {
@@ -38,18 +38,18 @@ impl PostPass {
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let shrink = create_pipeline(device, &shader, "fs_shrink", LIGHT_FORMAT, None);
+        let shrink = create_pipeline(device, &shader, "fs_shrink", &[], LIGHT_FORMAT, None);
         let enlarge = create_pipeline(
             device,
             &shader,
             "fs_enlarge",
+            &[],
             LIGHT_FORMAT,
             Some(wgpu::BlendState {
                 color: add_weighted,
                 alpha: add_weighted,
             }),
         );
-        let finish = create_pipeline(device, &shader, "fs_finish", STORAGE_FORMAT, None);
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("bloom"),
@@ -107,26 +107,38 @@ impl PostPass {
                 entries: &source_entries(source),
             })
         };
-        let [bloom, smooth] = source_entries(&levels[0]);
-        let finish_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("finish"),
-            layout: &finish.get_bind_group_layout(0),
-            entries: &[
-                bloom,
-                smooth,
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(picture),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(overlay),
-                },
-            ],
+        let finish = [0.0, 1.0].map(|is_old| {
+            let constants = [("IS_OLD_SCREEN", is_old)];
+            let finish = create_pipeline(
+                device,
+                &shader,
+                "fs_finish",
+                &constants,
+                STORAGE_FORMAT,
+                None,
+            );
+            let [bloom, smooth] = source_entries(&levels[0]);
+            let finish_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("finish"),
+                layout: &finish.get_bind_group_layout(0),
+                entries: &[
+                    bloom,
+                    smooth,
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(picture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(overlay),
+                    },
+                ],
+            });
+            (finish, finish_bindings)
         });
         Self {
             shrink_bindings: std::iter::once(glow)
@@ -137,7 +149,6 @@ impl PostPass {
                 .iter()
                 .map(|source| reading(&enlarge, source))
                 .collect(),
-            finish_bindings,
             shrink,
             enlarge,
             finish,
@@ -163,6 +174,10 @@ impl PostPass {
             flash_center,
             shoulder: style.shoulder,
             grain: style.grain,
+            block: style.screen.block,
+            lines: style.screen.lines,
+            line_gap: style.screen.line_gap,
+            unused: 0.0,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -192,14 +207,9 @@ impl PostPass {
                 );
             }
         }
-        fullscreen(
-            encoder,
-            &self.finish,
-            &self.finish_bindings,
-            target,
-            OVERWRITE,
-            1.0,
-        );
+        let is_old = style.screen.block > 0.0 || style.screen.lines > 0.0;
+        let (finish, finish_bindings) = &self.finish[usize::from(is_old)];
+        fullscreen(encoder, finish, finish_bindings, target, OVERWRITE, 1.0);
     }
 }
 
@@ -212,6 +222,10 @@ struct Uniforms {
     flash_center: [f32; 2],
     shoulder: f32,
     grain: f32,
+    block: f32,
+    lines: f32,
+    line_gap: f32,
+    unused: f32,
 }
 
 fn fullscreen(
@@ -250,6 +264,7 @@ fn create_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     fragment: &str,
+    constants: &[(&str, f64)],
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
@@ -268,7 +283,10 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(fragment),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend,
