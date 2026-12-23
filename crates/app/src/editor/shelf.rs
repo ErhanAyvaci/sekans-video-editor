@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// What a project without a name is called.
-const NAMELESS: &str = "Adsız proje";
+pub const NAMELESS: &str = "Adsız proje";
 /// Longest name of a project, in characters. Its file name still fits when all of them are
 /// characters that Windows does not allow.
 pub const NAME_CHARS: usize = 60;

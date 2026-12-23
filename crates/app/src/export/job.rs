@@ -10,7 +10,8 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use sekans_export::{CancelToken, ExportError, Progress};
+use sekans_export::{CancelToken, ExportError, FfmpegFailure, Progress};
+use sekans_render::RenderError;
 
 use crate::{error_report, threads::wait_for};
 
@@ -40,6 +41,8 @@ pub struct Problem {
     pub detail: Option<String>,
     /// Something to be typed into PowerShell.
     pub command: Option<&'static str>,
+    /// Every other video would fail as well, until the user does something about it.
+    pub is_shared: bool,
 }
 
 const INSTALL_FFMPEG: &str = "winget install Gyan.FFmpeg";
@@ -65,7 +68,29 @@ impl From<ExportError> for Failure {
             message,
             detail: error.detail(),
             command,
+            is_shared: is_shared(&error),
         })
+    }
+}
+
+/// Whether the reason lies in the computer rather than in this one video.
+pub fn is_shared(error: &ExportError) -> bool {
+    match error {
+        ExportError::ToolNotFound(_)
+        | ExportError::ToolStart { .. }
+        | ExportError::NoEncoder(_)
+        | ExportError::Output { .. }
+        | ExportError::Ffmpeg {
+            cause: FfmpegFailure::DiskFull | FfmpegFailure::AccessDenied,
+            ..
+        }
+        | ExportError::Render(
+            RenderError::NoAdapter(_) | RenderError::Device(_) | RenderError::UnsupportedBackend(_),
+        ) => true,
+        ExportError::Audio { source, .. } | ExportError::Proxy { source, .. } => {
+            source.kind() == io::ErrorKind::StorageFull
+        }
+        _ => false,
     }
 }
 
@@ -193,6 +218,37 @@ mod tests {
         assert_eq!(problem.command, Some("winget install Gyan.FFmpeg"));
         for part in ["winget install Gyan.FFmpeg", "PowerShell", "yeniden aç"] {
             assert!(problem.message.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn only_problems_of_the_computer_concern_every_video() {
+        let output = |kind: io::ErrorKind| ExportError::Output {
+            path: "C:/Videolar".into(),
+            source: kind.into(),
+        };
+        let ffmpeg = |cause| ExportError::Ffmpeg {
+            cause,
+            stderr: String::new(),
+        };
+        for error in [
+            ExportError::ToolNotFound("ffmpeg".into()),
+            output(io::ErrorKind::StorageFull),
+            output(io::ErrorKind::NotFound),
+            ffmpeg(FfmpegFailure::DiskFull),
+        ] {
+            assert!(is_shared(&error), "{error:?}");
+        }
+        let gone = ExportError::MediaOpen {
+            path: "tatil.mp4".into(),
+            source: io::ErrorKind::NotFound.into(),
+        };
+        for error in [
+            gone,
+            ExportError::Crashed("driver".to_owned()),
+            ffmpeg(FfmpegFailure::Unexpected),
+        ] {
+            assert!(!is_shared(&error), "{error:?}");
         }
     }
 }

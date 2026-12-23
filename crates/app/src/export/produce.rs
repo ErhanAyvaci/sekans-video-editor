@@ -14,7 +14,7 @@ use crate::{editor, trial};
 
 use super::{
     content::Content,
-    job::{Failure, Outcome, Problem, Video, Work},
+    job::{Failure, Outcome, Problem, Video, Work, is_shared},
 };
 
 /// Finding FFmpeg takes a second, so it is only done once.
@@ -37,6 +37,7 @@ pub fn producer() -> impl Fn(Content) -> Work {
                             .to_owned(),
                         detail: None,
                         command: None,
+                        is_shared: true,
                     })
                 })?;
             produce(&content, &folder, &tools, cancel, report)
@@ -106,6 +107,7 @@ fn failure(content: &Content, error: ExportError) -> Failure {
             message,
             detail: error.detail(),
             command: None,
+            is_shared: is_shared(&error),
         }),
         None => error.into(),
     }

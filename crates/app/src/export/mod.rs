@@ -1,11 +1,17 @@
-//! "Video üret": the button, what the export is doing, and what became of it. Both screens share
-//! it, so that there is only one export at a time.
+//! "Video üret" and "Sıraya ekle": the buttons, what the export is doing, and what became of it.
+//! Both screens share it, so that there is only one export at a time.
+//!
+//! A single video is told about in the strip. As soon as there is a list, every video belongs to
+//! it, also one that was started with "Video üret".
 
+mod awake;
 mod content;
 mod estimate;
 mod job;
 mod open;
+mod panel;
 mod produce;
+mod queue;
 mod strip;
 
 use std::{
@@ -19,13 +25,17 @@ use std::{
 use eframe::egui::{self, Button, RichText, ViewportCommand};
 use sekans_export::{Progress, Stage};
 
-use crate::{theme, trial};
-use content::Content;
-pub use content::Subject;
-use estimate::Estimate;
+use crate::{settings::random::Rng, theme, trial};
+use awake::Awake;
+pub use content::{Content, Subject};
+use estimate::{Estimate, Speeds};
 use job::{Failure, Job, Problem, Video, Work};
+use panel::Panel;
+use queue::Queue;
+use strip::Trouble;
 
 pub const NAME: &str = "Video üret";
+pub const QUEUE_NAME: &str = "Sıraya ekle";
 /// How often the numbers are renewed. A bar without numbers moves all the time and needs more.
 const REFRESH: Duration = Duration::from_millis(100);
 const REFRESH_MOVING: Duration = Duration::from_millis(33);
@@ -33,6 +43,8 @@ const REFRESH_MOVING: Duration = Duration::from_millis(33);
 /// click would start and cancel, or cancel and start, and a click on "İptal" that comes just too
 /// late would start another export.
 const DOUBLE_CLICK: f64 = 0.6;
+/// The second click of a double click is at most this many points away from the first.
+const SAME_PLACE: f32 = 8.0;
 /// How long the closing window waits for a cancelled export before it may be closed anyway.
 const PATIENCE: Duration = Duration::from_secs(10);
 const QUESTION_WIDTH: f32 = 380.0;
@@ -45,7 +57,16 @@ pub enum News {
     /// The project did not become a video. Perhaps a file is gone.
     ProjectFailed,
     /// A message about the last button.
-    Say(&'static str),
+    Say(String),
+}
+
+/// What a button asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wish {
+    Produce,
+    Queue,
+    /// The game this many times, each with another lucky number.
+    QueueVariants(usize),
 }
 
 enum State {
@@ -56,17 +77,14 @@ enum State {
         shows_script: bool,
         problem: Option<String>,
     },
-    Failed {
-        problem: Problem,
-        shows_detail: bool,
-        /// Whether the whole message is shown where there is little room.
-        is_open: bool,
-    },
+    Failed(Trouble),
 }
 
 struct Running {
     job: Job,
     content: Content,
+    /// Its number in the list, if it belongs there.
+    entry: Option<u64>,
     began: Instant,
     estimate: Estimate,
     is_cancelled: bool,
@@ -85,15 +103,24 @@ pub struct Exports {
     produce: Box<dyn Fn(Content) -> Work>,
     wake: Arc<dyn Fn() + Send + Sync>,
     state: State,
-    /// Frames until the export starts, once the button was used.
-    wish: Option<u8>,
+    queue: Queue,
+    speeds: Speeds,
+    awake: Awake,
+    /// The open list.
+    panel: Option<Panel>,
+    /// When and where the list was changed last.
+    touched: Option<(f64, Option<egui::Pos2>)>,
+    /// Frames until something is done about a button that was used.
+    wish: Option<(u8, Wish)>,
     closing: Closing,
     /// Time of the interface at which the main button got its meaning. `None` until it is drawn.
     button_since: Option<f64>,
     /// Whether the window must not come to the front.
     is_in_background: bool,
     news: Vec<News>,
-    /// Why the video could not be opened.
+    /// Why a video of the list could not be opened.
+    open_problem: Option<String>,
+    /// The same on its way here, for all videos.
     refusals: (Sender<String>, Receiver<String>),
 }
 
@@ -102,6 +129,7 @@ impl Exports {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             is_in_background: trial::is_in_background(),
+            awake: Awake::system(),
             ..Self::with(produce::producer(), wake)
         }
     }
@@ -114,11 +142,17 @@ impl Exports {
             produce: Box::new(produce),
             wake: Arc::new(wake),
             state: State::Idle,
+            queue: Queue::default(),
+            speeds: Speeds::default(),
+            awake: Awake::with(|_| {}),
+            panel: None,
+            touched: None,
             wish: None,
             closing: Closing::No,
             button_since: Some(f64::NEG_INFINITY),
             is_in_background: false,
             news: Vec::new(),
+            open_problem: None,
             refusals: mpsc::channel(),
         }
     }
@@ -129,50 +163,132 @@ impl Exports {
 
     /// Whether [`strip`](Self::strip) has something to show.
     pub fn has_strip(&self) -> bool {
-        !matches!(self.state, State::Idle)
+        !matches!(self.state, State::Idle) || !self.queue.is_empty()
     }
 
     pub fn take_news(&mut self) -> Vec<News> {
         std::mem::take(&mut self.news)
     }
 
-    /// Follows the export and the close button. Also works while the window is hidden, so it does
-    /// not use the time of the interface.
+    /// Follows the export and the close button, and starts the next video of the list. Also works
+    /// while the window is hidden, so it does not use the time of the interface.
     pub fn update(&mut self, ctx: &egui::Context) {
         while let Ok(message) = self.refusals.1.try_recv() {
             if let State::Done { problem, .. } = &mut self.state {
                 *problem = Some(message);
+            } else {
+                self.open_problem = Some(message);
             }
         }
         if let State::Running(running) = &mut self.state {
             if let Some(outcome) = running.job.outcome() {
-                self.button_since = None;
-                self.state = match outcome {
-                    // Even if it was cancelled in the last moment: the file is there.
-                    Ok(video) => State::Done {
-                        video,
-                        shows_script: false,
-                        problem: None,
-                    },
-                    Err(Failure::Cancelled) => {
-                        let done = "Video üretimi iptal edildi; yarım dosya bırakılmadı.";
-                        self.news.push(News::Say(done));
-                        State::Idle
-                    }
-                    Err(Failure::Problem(problem)) => {
-                        if matches!(running.content, Content::Project(_)) {
-                            self.news.push(News::ProjectFailed);
-                        }
-                        State::failed(problem)
-                    }
-                };
+                self.finish(outcome);
             } else {
                 running.observe();
                 let is_moving = running.share().is_none();
                 ctx.request_repaint_after(if is_moving { REFRESH_MOVING } else { REFRESH });
             }
         }
+        if !self.is_running()
+            && let Some((id, content)) = self.queue.next()
+        {
+            self.launch(content, Some(id));
+            ctx.request_repaint();
+        }
         self.guard_closing(ctx);
+        self.awake.keep(self.is_running());
+    }
+
+    fn finish(&mut self, outcome: job::Outcome) {
+        let State::Running(running) = std::mem::replace(&mut self.state, State::Idle) else {
+            return;
+        };
+        self.button_since = None;
+        // Even if it was cancelled in the last moment: the file is there.
+        if let Ok(video) = &outcome {
+            let work = running.began.elapsed().as_secs_f64();
+            let is_game = matches!(running.content, Content::Game(_));
+            self.speeds.learn(work, video.seconds, is_game);
+        }
+        if matches!(outcome, Err(Failure::Problem(_)))
+            && matches!(running.content, Content::Project(_))
+        {
+            self.news.push(News::ProjectFailed);
+        }
+        let goes_on = self.queue.count().waiting > 0 && !self.queue.is_paused();
+        if matches!(outcome, Err(Failure::Cancelled)) {
+            let done = if goes_on {
+                "Bu video iptal edildi; sıradaki videoya geçildi."
+            } else {
+                "Video üretimi iptal edildi; yarım dosya bırakılmadı."
+            };
+            self.news.push(News::Say(done.to_owned()));
+        }
+        if let Some(id) = running.entry {
+            self.queue.finish(id, outcome);
+            return;
+        }
+        self.state = match outcome {
+            Ok(video) => State::Done {
+                video,
+                shows_script: false,
+                problem: None,
+            },
+            Err(Failure::Cancelled) => State::Idle,
+            Err(Failure::Problem(problem)) => State::Failed(Trouble::new(problem)),
+        };
+    }
+
+    /// Starts a video. `entry` is its number in the list.
+    fn launch(&mut self, content: Content, entry: Option<u64>) {
+        let wake = self.wake.clone();
+        self.button_since = None;
+        match Job::start((self.produce)(content.clone()), move || wake()) {
+            Ok(job) => {
+                self.state = State::Running(Box::new(Running {
+                    job,
+                    content,
+                    entry,
+                    began: Instant::now(),
+                    estimate: Estimate::new(),
+                    is_cancelled: false,
+                }));
+            }
+            Err(error) => {
+                let problem = Problem {
+                    message: "Video üretimi başlatılamadı. Açık programların bazılarını kapatıp \
+                              yeniden dene."
+                        .to_owned(),
+                    detail: Some(error.to_string()),
+                    command: None,
+                    is_shared: true,
+                };
+                self.state = match entry {
+                    Some(id) => {
+                        self.queue.finish(id, Err(Failure::Problem(problem)));
+                        State::Idle
+                    }
+                    None => State::Failed(Trouble::new(problem)),
+                };
+            }
+        }
+    }
+
+    /// Adds videos to the end of the list; they are made one after the other without any further
+    /// question. Everything has to be usable already. Returns how many had room.
+    pub fn enqueue(&mut self, contents: Vec<Content>) -> usize {
+        let added = self.queue.add(contents);
+        if added > 0 {
+            match &mut self.state {
+                State::Running(running) if running.entry.is_none() => {
+                    running.entry = Some(self.queue.join(running.content.clone()));
+                }
+                State::Running(_) => {}
+                // What it said about the last single video makes room for the list.
+                _ => self.state = State::Idle,
+            }
+        }
+        added
     }
 
     fn guard_closing(&mut self, ctx: &egui::Context) {
@@ -180,7 +296,11 @@ impl Exports {
             let window = input.viewport();
             (window.close_requested(), window.minimized == Some(true))
         });
-        if !self.is_running() {
+        if !self.is_running() && matches!(self.closing, Closing::Waiting(_)) {
+            // A cancelled video that failed in the last moment may wait again.
+            self.queue.remove_waiting();
+        }
+        if !self.is_running() && self.queue.count().waiting == 0 {
             if matches!(self.closing, Closing::Waiting(_)) {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
@@ -226,68 +346,194 @@ impl Exports {
                 .on_hover_text(subject.help())
                 .on_disabled_hover_text(obstacle.unwrap_or("Birazdan yeniden basabilirsin."));
             if make.clicked() {
-                self.wish = Some(1);
+                self.wish = Some((1, Wish::Produce));
                 ui.ctx().request_repaint();
             }
             return make.clicked();
         };
         let size = egui::vec2(theme::button_width(ui, NAME), 0.0);
         let button = Button::new("İptal").min_size(size);
+        let help = if self.queue.count().waiting > 0 {
+            "Yalnız bu videoyu durdurur, yarım dosya bırakmaz. Sıradaki videolar kalır."
+        } else {
+            "Üretimi durdurur; yarım dosya bırakmaz."
+        };
         let cancel = ui
             .add_enabled(is_ready && !running.is_cancelled, button)
-            .on_hover_text("Üretimi durdurur; yarım dosya bırakmaz.");
+            .on_hover_text(help);
         if cancel.clicked() {
             running.cancel();
         }
         false
     }
 
-    /// Starts the export if the button was used. Call it last in every frame. The subject is `None`
+    /// Adds what the open screen shows to the list. A game can also be added several times at once.
+    pub fn queue_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        subject: Subject,
+        obstacle: Option<&'static str>,
+    ) {
+        let room = self.queue.room();
+        let full = "Listede en çok 200 video olabilir. “Sıra” düğmesine basıp bitenleri temizle.";
+        let obstacle = obstacle.or((room == 0).then_some(full));
+        let mut wish = None;
+        ui.add_enabled_ui(obstacle.is_none(), |ui| {
+            let button = match subject {
+                Subject::Project(_) => {
+                    let button = ui.button(QUEUE_NAME);
+                    // The menu of a game is gone after one click; this button is not.
+                    if button.clicked() && !self.is_echo(ui.ctx()) {
+                        wish = Some(Wish::Queue);
+                    }
+                    button
+                }
+                Subject::Game(_) => {
+                    let menu = ui.menu_button(QUEUE_NAME, |ui| {
+                        let one = ui.button("Bu oyunu ekle").on_hover_text(
+                            "Şu anki ayarlarla ve bu şans numarasıyla bir video ekler.",
+                        );
+                        if one.clicked() {
+                            wish = Some(Wish::Queue);
+                        }
+                        for count in [5, 10] {
+                            let name = format!("{count} farklı numarayla ekle");
+                            let several = ui
+                                .add_enabled(count <= room, Button::new(name))
+                                .on_hover_text(
+                                    "Ayarlar aynı kalır; her video yeni bir şans numarası alır, \
+                                     yani her birinde oyun farklı gider.",
+                                )
+                                .on_disabled_hover_text("Listede bu kadar yer kalmadı.");
+                            if several.clicked() {
+                                wish = Some(Wish::QueueVariants(count));
+                            }
+                        }
+                    });
+                    menu.response
+                }
+            };
+            button
+                .on_hover_text(
+                    "Videoları sıraya koyar; sen bilgisayar başında değilken arka arkaya \
+                     üretilirler.",
+                )
+                .on_disabled_hover_text(obstacle.unwrap_or_default());
+        });
+        if let Some(wish) = wish {
+            self.touch(ui.ctx());
+            self.wish = Some((1, wish));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Remembers that the user just changed the list.
+    fn touch(&mut self, ctx: &egui::Context) {
+        self.touched = Some(ctx.input(|input| (input.time, input.pointer.interact_pos())));
+    }
+
+    /// Whether a click is only the second half of a double click that has changed the list already.
+    /// Something else may be in its place by now.
+    fn is_echo(&self, ctx: &egui::Context) -> bool {
+        let Some((time, place)) = self.touched else {
+            return false;
+        };
+        let (now, here) = ctx.input(|input| (input.time, input.pointer.interact_pos()));
+        let is_same_place = match (place, here) {
+            (Some(place), Some(here)) => place.distance(here) <= SAME_PLACE,
+            _ => place == here,
+        };
+        now - time < DOUBLE_CLICK && is_same_place
+    }
+
+    /// Does what the last button asked for. Call it last in every frame. The subject is `None`
     /// while it cannot become a video.
     ///
     /// It waits for one more frame: a number that was still being typed is only taken over by the
     /// settings when its box notices that it lost the keyboard.
-    pub fn begin(&mut self, ctx: &egui::Context, subject: Option<Subject>) {
-        match self.wish.take() {
+    pub fn begin(&mut self, ctx: &egui::Context, subject: Option<Subject>, rng: &mut Rng) {
+        let wish = match self.wish.take() {
             None => return,
-            Some(0) => {}
-            Some(frames) => {
-                self.wish = Some(frames - 1);
+            Some((0, wish)) => wish,
+            Some((frames, wish)) => {
+                self.wish = Some((frames - 1, wish));
                 ctx.request_repaint();
                 return;
             }
-        }
-        let Some(subject) = subject.filter(|_| !self.is_running()) else {
+        };
+        let Some(subject) = subject else {
             return;
         };
-        let content = Content::from(subject);
-        let wake = self.wake.clone();
-        self.button_since = None;
-        self.state = match Job::start((self.produce)(content.clone()), move || wake()) {
-            Ok(job) => State::Running(Box::new(Running {
-                job,
-                content,
-                began: Instant::now(),
-                estimate: Estimate::new(),
-                is_cancelled: false,
-            })),
-            Err(error) => State::failed(Problem {
-                message: "Video üretimi başlatılamadı. Açık programların bazılarını kapatıp \
-                          yeniden dene."
-                    .to_owned(),
-                detail: Some(error.to_string()),
-                command: None,
-            }),
-        };
+        match wish {
+            Wish::Produce if self.is_running() => return,
+            Wish::Produce => {
+                let content = Content::from(subject);
+                let count = self.queue.count();
+                if count.done == count.all {
+                    // Only finished videos: like the last single one, they make room.
+                    self.queue.clear();
+                    self.launch(content, None);
+                } else {
+                    let id = self.queue.join(content.clone());
+                    self.launch(content, Some(id));
+                }
+                self.awake.keep(self.is_running());
+            }
+            Wish::Queue | Wish::QueueVariants(_) => {
+                let contents = match (wish, subject) {
+                    (Wish::QueueVariants(count), Subject::Game(config)) => {
+                        self.queue.variants(config, count, rng)
+                    }
+                    _ => vec![Content::from(subject)],
+                };
+                let added = self.enqueue(contents);
+                self.say_added(subject, added);
+            }
+        }
         ctx.request_repaint();
     }
 
-    /// Asks before the application is closed in the middle of an export.
-    pub fn question(&mut self, ctx: &egui::Context) {
-        let State::Running(running) = &mut self.state else {
-            return;
+    fn say_added(&mut self, subject: Subject, added: usize) {
+        let what = match (subject, added) {
+            (_, 0) => return,
+            (Subject::Project(_), _) => "Proje şu anki hâliyle sıraya eklendi.".to_owned(),
+            (Subject::Game(_), 1) => "Oyun şu anki ayarlarla sıraya eklendi.".to_owned(),
+            (Subject::Game(_), _) => {
+                format!("{added} video farklı şans numaralarıyla sıraya eklendi.")
+            }
         };
+        let then = match subject {
+            _ if self.queue.is_paused() => "Sıra duraklatıldı; “Sürdür”e basınca üretilir.",
+            Subject::Project(_) => "Düzenlemeye devam edebilirsin; sıradakini etkilemez.",
+            Subject::Game(_) => "Ayarları değiştirebilirsin; sıradakileri etkilemez.",
+        };
+        self.news.push(News::Say(format!("{what} {then}")));
+    }
+
+    /// Seconds until the last video of the list is ready. `None` while nobody knows.
+    fn rest(&self) -> Option<f64> {
+        let mut rest = 0.0;
+        if let State::Running(running) = &self.state {
+            rest = running.estimate.seconds().or_else(|| {
+                let whole = self.speeds.expect(running.content.length())?;
+                Some((whole - running.began.elapsed().as_secs_f64()).max(0.0))
+            })?;
+        }
+        for entry in self.queue.entries() {
+            if entry.fate == queue::Fate::Waiting {
+                rest += self.speeds.expect(entry.content.length())?;
+            }
+        }
+        Some(rest)
+    }
+
+    /// Asks before the application is closed while there are videos to be made.
+    pub fn question(&mut self, ctx: &egui::Context) {
         if self.closing == Closing::No {
+            return;
+        }
+        let (is_running, waiting) = (self.is_running(), self.queue.count().waiting);
+        if !is_running && waiting == 0 {
             return;
         }
         let is_waiting = matches!(self.closing, Closing::Waiting(_));
@@ -300,12 +546,34 @@ impl Exports {
                     ui.label("Bitince Sekans kendiliğinden kapanacak.");
                     return None;
                 }
-                ui.label(RichText::new("Video hâlâ üretiliyor").heading());
-                ui.label("Şimdi kapatırsan bu video kaydedilmez.");
+                let (title, stop, go_on) = if is_running {
+                    (
+                        "Video hâlâ üretiliyor",
+                        "Üretimi iptal edip kapat",
+                        "Üretime devam et",
+                    )
+                } else {
+                    ("Sırada video var", "Sırayı silip kapat", "Vazgeç")
+                };
+                ui.label(RichText::new(title).heading());
+                if is_running {
+                    ui.label("Şimdi kapatırsan bu video kaydedilmez.");
+                }
+                if waiting > 0 {
+                    let more = if is_running { " daha" } else { "" };
+                    let them = if waiting == 1 {
+                        "üretilmez"
+                    } else {
+                        "üretilmezler"
+                    };
+                    ui.label(format!(
+                        "Sırada {waiting} video{more} var; kapatırsan {them}."
+                    ));
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let stop = ui.button("Üretimi iptal edip kapat").clicked();
-                    let go_on = ui.button("Üretime devam et");
+                    let stop = ui.button(stop).clicked();
+                    let go_on = ui.button(go_on);
                     // Enter must not throw the video away.
                     if ui.memory(|memory| memory.focused().is_none()) {
                         go_on.request_focus();
@@ -320,22 +588,17 @@ impl Exports {
             });
         match modal.inner {
             Some(true) => {
-                running.cancel();
+                // Nothing may follow the video that is cancelled.
+                self.queue.remove_waiting();
+                if let State::Running(running) = &mut self.state {
+                    running.cancel();
+                }
                 self.closing = Closing::Waiting(Instant::now());
+                ctx.request_repaint();
             }
             Some(false) => self.closing = Closing::No,
             None if !is_waiting && modal.should_close() => self.closing = Closing::No,
             None => {}
-        }
-    }
-}
-
-impl State {
-    fn failed(problem: Problem) -> Self {
-        Self::Failed {
-            problem,
-            shows_detail: false,
-            is_open: false,
         }
     }
 }
@@ -380,6 +643,8 @@ impl Running {
     }
 }
 
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 pub mod tests {
     use std::{path::PathBuf, sync::Mutex, thread};
@@ -476,20 +741,23 @@ pub mod tests {
             message: message.to_owned(),
             detail: Some("os error 2".to_owned()),
             command: None,
+            is_shared: false,
         })
     }
 
-    struct Desk {
-        exports: Exports,
-        session: Session,
-        news: Vec<News>,
+    pub struct Desk {
+        pub exports: Exports,
+        pub session: Session,
+        rng: Rng,
+        pub news: Vec<News>,
     }
 
-    fn desk() -> (Screen<Desk>, Script) {
+    pub fn desk() -> (Screen<Desk>, Script) {
         let (exports, script) = scripted();
         let desk = Desk {
             exports,
             session: Session::new(ProjectConfig::default()),
+            rng: Rng::new(7),
             news: Vec::new(),
         };
         let width = MIN_WINDOW_SIZE.x - 4.0 * f32::from(theme::GAP);
@@ -498,17 +766,20 @@ pub mod tests {
             desk.news.extend(desk.exports.take_news());
             let game = Subject::Game(desk.session.config());
             let is_wrong = desk.session.usable().is_none();
-            desk.exports.button(ui, game, is_wrong.then_some("Düzelt."));
+            let obstacle = is_wrong.then_some("Düzelt.");
+            desk.exports.button(ui, game, obstacle);
+            desk.exports.queue_button(ui, game, obstacle);
             desk.exports.strip(ui, game, false);
+            desk.exports.panel(ui.ctx());
             desk.exports.question(ui.ctx());
             let game = desk.session.usable().map(Subject::Game);
-            desk.exports.begin(ui.ctx(), game);
+            desk.exports.begin(ui.ctx(), game, &mut desk.rng);
         });
         (screen, script)
     }
 
     /// Lets the other thread work until this text is there, or gone.
-    fn wait(screen: &mut Screen<Desk>, text: &str, is_there: bool) {
+    pub fn wait(screen: &mut Screen<Desk>, text: &str, is_there: bool) {
         for _ in 0..2000 {
             if screen.shows(text) == is_there {
                 // A dialog needs a moment to find its place.
@@ -523,14 +794,14 @@ pub mod tests {
     }
 
     /// Lets the time of a double click pass.
-    fn rest(screen: &mut Screen<Desk>, name: &str) {
+    pub fn rest(screen: &mut Screen<Desk>, name: &str) {
         for _ in 0..3 {
             screen.frame(vec![]);
         }
         assert!(!screen.is_disabled(name));
     }
 
-    fn start(screen: &mut Screen<Desk>) {
+    pub fn start(screen: &mut Screen<Desk>) {
         rest(screen, NAME);
         screen.click(NAME);
         wait(screen, "İptal", true);
@@ -604,7 +875,7 @@ pub mod tests {
         wait(&mut screen, NAME, true);
         assert!(!screen.shows("Video üretilemedi"));
         assert!(!screen.state.exports.has_strip());
-        assert!(matches!(screen.state.news[..], [News::Say(text)] if text.contains("iptal")));
+        assert!(matches!(screen.state.news[..], [News::Say(ref text)] if text.contains("iptal")));
         // And again.
         start(&mut screen);
         assert_eq!(script.started.lock().unwrap().len(), 2);
@@ -700,7 +971,7 @@ pub mod tests {
         let mut broken = ProjectConfig::default();
         ball_mut(&mut broken).ball_radius = 18.0;
         // A number that was still in its box when the button was clicked.
-        screen.state.exports.wish = Some(1);
+        screen.state.exports.wish = Some((1, Wish::Produce));
         screen.state.session.replace(broken);
         screen.frame(vec![]);
         screen.frame(vec![]);

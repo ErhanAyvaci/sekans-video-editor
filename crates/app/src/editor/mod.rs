@@ -48,6 +48,7 @@ use missing::Watch;
 use moving::Mover;
 pub use playback::Playback;
 use projects::Projects;
+pub use shelf::NAMELESS;
 pub use sources::SystemFiles;
 use sources::{FileKind, Files, Found, Search};
 use timeline::Timeline;
@@ -127,7 +128,7 @@ pub struct Editor {
     projects: Projects,
     watch: Watch,
     /// Result of the last button, and the revision it belongs to.
-    message: Option<(u64, &'static str)>,
+    message: Option<(u64, String)>,
 }
 
 impl Editor {
@@ -186,9 +187,9 @@ impl Editor {
     }
 
     /// Remembers a message until the next change.
-    pub fn say(&mut self, message: &'static str) {
+    pub fn say(&mut self, message: impl Into<String>) {
         self.desk.forget_problem();
-        self.message = Some((self.desk.revision(), message));
+        self.message = Some((self.desk.revision(), message.into()));
     }
 
     /// Call it before the application closes. Waits until everything is saved.
@@ -324,7 +325,7 @@ impl Editor {
             let widths = names.iter().map(|name| theme::button_width(ui, name));
             widths.sum::<f32>() + spacing * names.len() as f32
         };
-        let main = theme::button_width(ui, export::NAME);
+        let main = width(ui, &[export::NAME, export::QUEUE_NAME]) - spacing;
         let edits = width(ui, &["Böl", "Geri al", "Yinele"]) + 2.0 * GROUP_GAP;
         let additions = width(ui, &Addition::ALL.map(Addition::name));
         let projects = width(ui, &[projects::NAME]) + GROUP_GAP;
@@ -355,7 +356,9 @@ impl Editor {
             let right = egui::Layout::right_to_left(egui::Align::Min);
             ui.with_layout(right, |ui| {
                 let subject = Subject::Project(self.desk.project());
-                if exports.button(ui, subject, self.obstacle()) {
+                let is_started = exports.button(ui, subject, self.obstacle());
+                exports.queue_button(ui, subject, self.obstacle());
+                if is_started {
                     self.pause();
                 }
             });
@@ -420,6 +423,7 @@ impl Editor {
         let visuals = ui.visuals();
         let message = self
             .message
+            .as_ref()
             .filter(|(revision, _)| *revision == self.desk.revision());
         let (text, color) = match (self.desk.problem(), message) {
             // Work that may get lost is worse than anything else.

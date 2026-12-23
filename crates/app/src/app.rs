@@ -197,7 +197,8 @@ fn begin_export(ctx: &egui::Context, page: Page, controls: &mut Controls, editor
         Page::Edit => {
             let is_possible = editor.obstacle().is_none();
             let project = is_possible.then(|| Subject::Project(editor.project()));
-            controls.exports.begin(ctx, project);
+            let (exports, rng) = (&mut controls.exports, &mut controls.rng);
+            exports.begin(ctx, project, rng);
         }
     }
 }
@@ -431,12 +432,16 @@ impl Controls {
         self.panel.show(ui, &mut self.session, &mut self.rng);
     }
 
-    /// The main action is on the right, everything else on the left.
+    /// The main actions are on the right, everything else on the left.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_top(|ui| {
             let spacing = ui.spacing().item_spacing.x;
-            let main = theme::button_width(ui, export::NAME);
-            let others = ui.available_width() - main - spacing;
+            let names = [export::NAME, export::QUEUE_NAME];
+            let main: f32 = names
+                .map(|name| theme::button_width(ui, name) + spacing)
+                .iter()
+                .sum();
+            let others = ui.available_width() - main;
             // A second row rather than running into the main button.
             ui.allocate_ui(egui::vec2(others, theme::CONTROL_HEIGHT), |ui| {
                 ui.horizontal_wrapped(|ui| self.other_actions(ui));
@@ -447,6 +452,7 @@ impl Controls {
                 let obstacle = self.session.usable().is_none().then_some(obstacle);
                 let game = Subject::Game(self.session.config());
                 self.exports.button(ui, game, obstacle);
+                self.exports.queue_button(ui, game, obstacle);
             });
         });
     }
@@ -489,7 +495,7 @@ impl Controls {
     /// Call it when everything had the chance to change the settings.
     fn begin_export(&mut self, ctx: &egui::Context) {
         let game = self.session.usable().map(Subject::Game);
-        self.exports.begin(ctx, game);
+        self.exports.begin(ctx, game, &mut self.rng);
     }
 
     /// Windows on top of everything else.
@@ -505,6 +511,7 @@ impl Controls {
             }
             None => {}
         }
+        self.exports.panel(ctx);
         self.exports.question(ctx);
     }
 
@@ -945,7 +952,13 @@ mod tests {
                     );
                 }
                 let fixed: &[_] = match page {
-                    Page::Produce => &["Üret", "Düzenle", "Varsayılana dön", "Video üret"],
+                    Page::Produce => &[
+                        "Üret",
+                        "Düzenle",
+                        "Varsayılana dön",
+                        "Sıraya ekle",
+                        "Video üret",
+                    ],
                     Page::Edit => &[
                         "Üret",
                         "Projeler",
@@ -953,6 +966,7 @@ mod tests {
                         "Böl",
                         "Geri al",
                         "Yinele",
+                        "Sıraya ekle",
                         "Video üret",
                         "Oynat",
                         "Uzaklaştır",
@@ -1215,6 +1229,7 @@ mod tests {
             "Şablon kaydet",
             "Şablonlar",
             "Varsayılana dön",
+            "Sıraya ekle",
             "Video üret",
         ];
         let buttons = names.map(|name| screen.bounds(name));
@@ -1224,6 +1239,6 @@ mod tests {
         }
         assert_eq!(buttons[0].height(), theme::CONTROL_HEIGHT);
         assert_eq!(buttons[0].left(), 0.0);
-        assert!((buttons[5].right() - width).abs() < 1.0, "{buttons:?}");
+        assert!((buttons[6].right() - width).abs() < 1.0, "{buttons:?}");
     }
 }

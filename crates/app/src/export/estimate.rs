@@ -1,4 +1,4 @@
-//! How long the export will still take.
+//! How long the export will still take, and the ones after it.
 
 use std::collections::VecDeque;
 
@@ -10,6 +10,8 @@ const PAUSE: f64 = 0.25;
 const SETTLING: f64 = 2.0;
 /// Seconds that completing the file takes after the last frame.
 const FINISHING: f64 = 1.0;
+/// How many finished videos tell how long the next ones take.
+const REMEMBERED: usize = 10;
 
 pub struct Estimate {
     /// Seconds and finished frames.
@@ -63,6 +65,11 @@ impl Estimate {
         }
     }
 
+    /// `None` while nobody knows.
+    pub fn seconds(&self) -> Option<f64> {
+        self.shown.map(f64::from)
+    }
+
     pub fn text(&self) -> String {
         match self.shown {
             None => "Kalan süre hesaplanıyor".to_owned(),
@@ -71,6 +78,69 @@ impl Estimate {
             Some(seconds) => format!("Yaklaşık {} dakika kaldı", seconds.div_ceil(60)),
         }
     }
+}
+
+/// What finished videos tell about those that wait.
+#[derive(Default)]
+pub struct Speeds(VecDeque<Sample>);
+
+struct Sample {
+    /// Seconds.
+    work: f64,
+    video: f64,
+    is_game: bool,
+}
+
+impl Speeds {
+    /// `work` and `video` are the seconds that it took and that the video has.
+    pub fn learn(&mut self, work: f64, video: f64, is_game: bool) {
+        self.0.push_back(Sample {
+            work,
+            video,
+            is_game,
+        });
+        if self.0.len() > REMEMBERED {
+            self.0.pop_front();
+        }
+    }
+
+    /// Seconds that a video probably takes. How long a game lasts turns out while it is played, so
+    /// only other games tell something about it.
+    pub fn expect(&self, length: Option<f64>) -> Option<f64> {
+        let sum = |part: fn(&Sample) -> f64, games_only: bool| -> f64 {
+            let samples = self.0.iter();
+            let samples = samples.filter(|sample| sample.is_game || !games_only);
+            samples.map(part).sum()
+        };
+        let (work, parts) = match length {
+            Some(length) => (
+                sum(|sample| sample.work, false) * length,
+                sum(|sample| sample.video, false),
+            ),
+            None => (sum(|sample| sample.work, true), sum(|_| 1.0, true)),
+        };
+        (parts > 0.0).then(|| work / parts)
+    }
+}
+
+/// Everything that is left. `None` while nobody knows.
+pub fn total_text(seconds: Option<f64>) -> String {
+    let Some(seconds) = seconds else {
+        return "Toplam kalan süre hesaplanıyor".to_owned();
+    };
+    let seconds = rounded(seconds.max(1.0));
+    let time = match (seconds, seconds.div_ceil(60)) {
+        (..=90, _) => format!("{seconds} saniye"),
+        (_, minutes @ ..60) => format!("{minutes} dakika"),
+        (_, minutes) => {
+            let minutes = minutes.next_multiple_of(5);
+            match (minutes / 60, minutes % 60) {
+                (hours, 0) => format!("{hours} saat"),
+                (hours, minutes) => format!("{hours} saat {minutes} dakika"),
+            }
+        }
+    };
+    format!("Toplam yaklaşık {time} kaldı")
 }
 
 /// Seconds between two numbers that are shown.
@@ -128,5 +198,43 @@ mod tests {
     fn minutes_are_shown_for_long_videos() {
         let texts = texts(30_000, |_| 100.0);
         assert_eq!(texts[1].1, "Yaklaşık 5 dakika kaldı");
+    }
+
+    #[test]
+    fn finished_videos_tell_how_long_the_others_take() {
+        let mut speeds = Speeds::default();
+        assert_eq!(
+            (speeds.expect(None), speeds.expect(Some(9.0))),
+            (None, None)
+        );
+        // A project says nothing about how long a game lasts.
+        speeds.learn(10.0, 40.0, false);
+        assert_eq!(speeds.expect(None), None);
+        assert_eq!(speeds.expect(Some(20.0)), Some(5.0));
+        speeds.learn(20.0, 40.0, true);
+        speeds.learn(30.0, 40.0, true);
+        assert_eq!(speeds.expect(None), Some(25.0));
+        assert_eq!(speeds.expect(Some(20.0)), Some(10.0));
+        for _ in 0..REMEMBERED {
+            speeds.learn(60.0, 40.0, true);
+        }
+        assert_eq!(speeds.expect(None), Some(60.0));
+    }
+
+    #[test]
+    fn the_total_is_told_in_hours_as_well() {
+        for (seconds, time) in [
+            (0.0, "5 saniye"),
+            (61.0, "65 saniye"),
+            (91.0, "2 dakika"),
+            (3500.0, "59 dakika"),
+            (3600.0, "1 saat"),
+            (4900.0, "1 saat 25 dakika"),
+            (7201.0, "2 saat 5 dakika"),
+        ] {
+            let text = format!("Toplam yaklaşık {time} kaldı");
+            assert_eq!(total_text(Some(seconds)), text);
+        }
+        assert_eq!(total_text(None), "Toplam kalan süre hesaplanıyor");
     }
 }

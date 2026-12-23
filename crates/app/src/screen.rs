@@ -26,6 +26,8 @@ pub struct Screen<T> {
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
     shapes: Vec<ClippedShape>,
     time: f64,
+    /// Seconds between two frames.
+    pace: f64,
     /// What the window was told in the last frame.
     pub commands: Vec<ViewportCommand>,
     /// How long the last frame may stay.
@@ -55,6 +57,8 @@ impl<T> Screen<T> {
             nodes: Vec::new(),
             shapes: Vec::new(),
             time: 0.0,
+            // Long enough for an animation, short enough for a click.
+            pace: 0.3,
             commands: Vec::new(),
             repaint_after: Duration::ZERO,
             copied: None,
@@ -82,8 +86,7 @@ impl<T> Screen<T> {
     }
 
     fn frame_with(&mut self, events: Vec<Event>, window: Vec<ViewportEvent>) {
-        // Long enough for an animation, short enough for a click.
-        self.time += 0.3;
+        self.time += self.pace;
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
             time: Some(self.time),
@@ -258,6 +261,20 @@ impl<T> Screen<T> {
         for pressed in [true, false] {
             self.frame(vec![Event::PointerMoved(pos), button(pos, pressed)]);
         }
+        self.frame(vec![Event::PointerGone]);
+    }
+
+    /// Two clicks as fast as a person makes them, with frames in between that may change something.
+    pub fn double_click_at(&mut self, pos: Pos2) {
+        let usual = std::mem::replace(&mut self.pace, 0.03);
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for _ in 0..2 {
+            self.frame(vec![button(pos, true)]);
+            self.frame(vec![button(pos, false)]);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+        self.pace = usual;
         self.frame(vec![Event::PointerGone]);
     }
 

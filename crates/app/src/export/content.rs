@@ -1,7 +1,9 @@
 //! What a video is made of.
 
-use sekans_config::ProjectConfig;
+use sekans_config::{Field, GameConfig, ProjectConfig};
 use sekans_project::Project;
+
+use crate::editor;
 
 /// What the open screen would make a video of right now.
 #[derive(Debug, Clone, Copy)]
@@ -43,6 +45,32 @@ impl Subject<'_> {
 }
 
 impl Content {
+    /// What the list of videos calls it.
+    pub(super) fn name(&self) -> String {
+        match self {
+            Self::Game(config) => {
+                let game = match config.mode {
+                    GameConfig::BallMultiplier(_) => Field::BallMultiplier.label(),
+                };
+                format!("{game}, şans numarası {}", config.seed)
+            }
+            Self::Project(project) => match project.name.trim() {
+                "" => editor::NAMELESS.to_owned(),
+                name => name.to_owned(),
+            },
+        }
+    }
+
+    /// Seconds of the video. `None` for a game: that turns out while it is played.
+    pub(super) fn length(&self) -> Option<f64> {
+        match self {
+            Self::Game(_) => None,
+            Self::Project(project) => {
+                Some(project.duration() as f64 / f64::from(sekans_sim::FRAMES_PER_SECOND))
+            }
+        }
+    }
+
     /// What the user may do while this video is made, on the screen that shows `now`.
     pub(super) fn note(&self, now: Subject) -> &'static str {
         match (self, now) {
