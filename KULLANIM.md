@@ -46,6 +46,7 @@ Kendi ayarını saklamak için **Şablon kaydet**'e bas. Kendi şablonların lis
 - **Rastgele**, oyunu değiştirir ve patlamayla biten bir ayar seçer. Videoların çoğu 30-45 saniye sürer.
 - **Geri al** son değişikliği geri alır, **Varsayılana dön** her şeyi ilk hâline getirir.
 - Kırmızı bir uyarı görürsen yanındaki düğme sorunu tek tıkla düzeltir.
+- **Görünüm** bölümünden videonun havasını seçersin: Neon, Normal, Şeker, Cam, Metal veya Retro. Oyunun kendisi değişmez, aynı şans numarası aynı oyunu verir.
 - Kol tarzını değiştirince kolların ayarları o tarza uygun değerlerle gelir.
 
 **Video çok kısa veya çok uzunsa:**

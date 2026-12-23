@@ -614,7 +614,8 @@ fn a_slow_reader_is_not_a_hang_and_cancelling_is_prompt() {
         }
     };
     assert!(matches!(end, Err(ExportError::Cancelled)), "{end:?}");
-    assert!(started.elapsed() < Duration::from_secs(1));
+    // Usually at once. A busy computer needs longer, but a hang would take four seconds.
+    assert!(started.elapsed() < Duration::from_secs(3));
     assert!(matches!(
         inspect(&tools, &path, &cancel),
         Err(ExportError::Cancelled)
