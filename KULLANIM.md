@@ -58,6 +58,16 @@ Kendi ayarını saklamak için **Şablon kaydet**'e bas. Kendi şablonların lis
 
 Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman süre sınırını artır.
 
+## Birçok videoyu sıraya koyma
+
+**Sıraya ekle** ile videoları arka arkaya ürettirebilirsin; bilgisayarın başında beklemen gerekmez.
+
+1. "Üret" ekranında **Sıraya ekle**'ye bas. Yalnız bu oyunu ya da aynı ayarların 5 veya 10 farklı şans numarasını ekleyebilirsin. "Düzenle" ekranında projeni ekler.
+2. Üretim kendiliğinden başlar. **Sıra** düğmesi listeyi açar: bekleyenlerin yerini değiştirebilir, silebilir, **Duraklat** diyebilirsin.
+3. Bir video üretilemezse nedeni listede yazar ve sıradakine geçilir.
+
+Sıraya eklenen video o anki ayarları kullanır, sonradan değiştirdiklerin onu etkilemez. Üretim sürerken bilgisayar kendiliğinden uykuya geçmez. Uygulamayı kapatırsan bekleyenler üretilmez, bu yüzden önce sorar.
+
 ## Videoyu düzenleme
 
 Üstteki **Düzenle** ekranında oyunları ve kendi videolarını arka arkaya dizer, üzerlerine yazı, müzik ve konuşma koyarsın. Asıl dosyaların değişmez.

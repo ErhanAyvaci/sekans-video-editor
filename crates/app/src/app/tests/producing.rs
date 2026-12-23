@@ -411,8 +411,9 @@ fn the_list_fits_into_the_smallest_window() {
         let first = 999_999_990;
         let exports = &mut screen.state.controls.exports;
         exports.enqueue((first..first + 8).map(game).collect());
-        script.report(Stage::Video, 10_820, Some(11_950));
-        wait_for(&mut screen, "%90");
+        // Not 90: that is also the bounce in the settings.
+        script.report(Stage::Video, 10_900, Some(11_950));
+        wait_for(&mut screen, "%91");
         let row = |screen: &Screen<Whole>, names: &[&str]| {
             let places: Vec<_> = names.iter().map(|name| screen.bounds(name)).collect();
             for pair in places.windows(2) {
@@ -427,7 +428,7 @@ fn the_list_fits_into_the_smallest_window() {
             let rest = "Kalan süre hesaplanıyor";
             row(
                 &screen,
-                &["Video üretiliyor", "%90", "Video üretimi", rest, list],
+                &["Video üretiliyor", "%91", "Video üretimi", rest, list],
             );
             for name in ["Oynat", "Sığdır", FIRST] {
                 assert!(inside.contains_rect(screen.bounds(name)), "{name}");
@@ -439,7 +440,7 @@ fn the_list_fits_into_the_smallest_window() {
         screen.frame(vec![]);
         screen.frame(vec![]);
         row(&screen, &["Sıra", "Duraklat"]);
-        row(&screen, &["Üretiliyor %90", &name(first)]);
+        row(&screen, &["Üretiliyor %91", &name(first)]);
         row(
             &screen,
             &["Bekliyor", &name(first + 1), "Yukarı", "Aşağı", "Sil"],
