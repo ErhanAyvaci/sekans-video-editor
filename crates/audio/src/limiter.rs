@@ -24,18 +24,28 @@ impl Limiter {
     pub fn new() -> Self {
         // Each queue briefly holds one value more than the window. With the room for it, `next`
         // never allocates.
-        let mut delay = VecDeque::with_capacity(LATENCY + 1);
-        delay.resize(LATENCY, [0.0; 2]);
-        let mut gains = VecDeque::with_capacity(LATENCY + 1);
-        gains.resize(LATENCY, 1.0);
-        Self {
-            delay,
+        let mut limiter = Self {
+            delay: VecDeque::with_capacity(LATENCY + 1),
             minimum: VecDeque::with_capacity(LATENCY + 2),
-            gains,
-            gain_sum: LATENCY as f64,
+            gains: VecDeque::with_capacity(LATENCY + 1),
+            gain_sum: 0.0,
             held: 1.0,
             time: 0,
-        }
+        };
+        limiter.reset();
+        limiter
+    }
+
+    /// Forgets everything heard so far. Never allocates.
+    pub fn reset(&mut self) {
+        self.delay.clear();
+        self.delay.resize(LATENCY, [0.0; 2]);
+        self.minimum.clear();
+        self.gains.clear();
+        self.gains.resize(LATENCY, 1.0);
+        self.gain_sum = LATENCY as f64;
+        self.held = 1.0;
+        self.time = 0;
     }
 
     pub fn next(&mut self, input: Frame) -> Frame {

@@ -5,6 +5,8 @@
 const JUMP: f64 = 0.06;
 /// Lasting deviation in seconds that is corrected.
 const DRIFT: f64 = 0.01;
+/// The same when the picture follows the sound: a third of a frame.
+const PICTURE_DRIFT: f64 = 0.005;
 /// Weight of one more measurement in the lasting deviation.
 const WEIGHT: f64 = 0.1;
 /// Seconds over which the speed of the video is measured.
@@ -20,6 +22,7 @@ pub struct Aim {
     /// synthesizer.
     last: Option<(f64, f64)>,
     deviation: f64,
+    drift: f64,
     speed: Speed,
 }
 
@@ -28,8 +31,27 @@ impl Aim {
         Self {
             last: None,
             deviation: 0.0,
+            drift: DRIFT,
             speed: Speed::default(),
         }
+    }
+
+    /// For finished sound, which sets the pace: the video is moved by [`lead`](Self::lead).
+    pub fn for_picture() -> Self {
+        Self {
+            drift: PICTURE_DRIFT,
+            ..Self::new()
+        }
+    }
+
+    /// By how many seconds the sound was ahead of the picture at the last measurement, if both
+    /// have the same second 0. Whoever takes it moves the video by as much.
+    pub fn lead(&mut self) -> f64 {
+        let Some((time, distance)) = &mut self.last else {
+            return 0.0;
+        };
+        *time += *distance;
+        std::mem::take(distance)
     }
 
     /// Takes in that second `time` of the video is seen at `now`, while second 0 of the
@@ -48,7 +70,7 @@ impl Aim {
             correction = deviation;
         } else {
             self.deviation += (deviation - self.deviation) * WEIGHT;
-            if self.deviation.abs() > DRIFT {
+            if self.deviation.abs() > self.drift {
                 correction = self.deviation;
             }
         }

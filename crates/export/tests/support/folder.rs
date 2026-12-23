@@ -59,6 +59,7 @@ pub fn folder(test: &str) -> TestFolder {
     TestFolder(path)
 }
 
+#[allow(dead_code, reason = "not every test uses it")]
 pub fn files(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
         .unwrap()

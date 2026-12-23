@@ -135,7 +135,7 @@ impl Drop for Library {
 }
 
 /// Why something with the folder went wrong, in Turkish.
-fn explain_folder(folder: &Path, error: &io::Error) -> String {
+pub fn explain_folder(folder: &Path, error: &io::Error) -> String {
     if is_blocked(folder) {
         format!(
             "“{}” bir klasör değil, dosya. O dosyanın adını değiştir veya onu başka yere taşı",

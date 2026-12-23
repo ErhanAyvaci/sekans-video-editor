@@ -13,4 +13,8 @@ pub enum RenderError {
     Poll(#[from] wgpu::PollError),
     #[error("the frame could not be read from the graphics device: {0}")]
     Readback(String),
+    #[error("{width}x{height} boyutunda görüntü çizilemez (en fazla {limit}x{limit})")]
+    PictureSize { width: u32, height: u32, limit: u32 },
+    #[error("görüntü verisi eksik veya fazla: {expected} bayt yerine {actual} bayt")]
+    PictureData { expected: u64, actual: u64 },
 }

@@ -30,6 +30,16 @@ const COUNTER_GAP: f32 = 0.27;
 /// Space between the widest digits.
 const DIGIT_GAP: f32 = 0.045;
 
+/// A paragraph never gets smaller than this. Lines that do not fit even then are left out.
+pub(crate) const SMALLEST: f32 = 12.0;
+/// More characters than the frame can hold at [`SMALLEST`].
+const MAX_CHARS: usize = 20_000;
+/// A word that is too wide makes a paragraph smaller, but not below this share of its size;
+/// longer words are cut.
+const WORD_SHRINK: f32 = 0.6;
+/// Share of the width used for breaking lines. Widths of single words do not add up exactly.
+const WRAP_ROOM: f32 = 0.99;
+
 /// A split after one of these reads better, so it may be this much more uneven.
 const PUNCTUATION: [char; 5] = [':', ',', '.', '!', '?'];
 const PUNCTUATION_BONUS: f32 = 0.8;
@@ -42,15 +52,15 @@ pub(crate) enum Face {
 
 /// Edges in frame pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Rect {
-    pub(crate) left: f32,
-    pub(crate) top: f32,
-    pub(crate) right: f32,
-    pub(crate) bottom: f32,
+pub struct Rect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 impl Rect {
-    fn union(self, other: Self) -> Self {
+    pub(crate) fn union(self, other: Self) -> Self {
         Self {
             left: self.left.min(other.left),
             top: self.top.min(other.top),
@@ -76,7 +86,7 @@ impl Rect {
         }
     }
 
-    fn moved(self, x: f32, y: f32) -> Self {
+    pub(crate) fn moved(self, x: f32, y: f32) -> Self {
         Self {
             left: self.left + x,
             top: self.top + y,
@@ -115,6 +125,8 @@ pub(crate) struct Layout {
     pub(crate) font_size: f32,
     /// Box around letters and outlines, with all reserved digits.
     pub(crate) ink: Rect,
+    /// Top of the capitals of the first line and baseline of the last one.
+    pub(crate) capitals: [f32; 2],
     /// Places for the digits of the counter, from left to right.
     cells: Vec<[f32; 2]>,
 }
@@ -245,6 +257,87 @@ impl Typesetter {
         placed
     }
 
+    /// Breaks a text into as many lines as it needs, keeps its own line breaks and centers it on
+    /// the origin, inside a box of the given size. `None` if nothing can be drawn.
+    pub(crate) fn paragraph(
+        &mut self,
+        text: &str,
+        face: Face,
+        size: f32,
+        [width, height]: [f32; 2],
+    ) -> Option<Layout> {
+        let text: String = text.chars().take(MAX_CHARS).collect();
+        let mut paragraphs: Vec<Vec<Word>> = Vec::new();
+        for line in text.lines() {
+            let line = self.drawable(line, face);
+            if !line.is_empty() || !paragraphs.is_empty() {
+                let words = line.split(' ').filter(|word| !word.is_empty());
+                paragraphs.push(words.map(|word| self.word(word, face)).collect());
+            }
+        }
+        while paragraphs.pop_if(|words| words.is_empty()).is_some() {}
+        let widest = paragraphs
+            .iter()
+            .map(|words| widest(words))
+            .reduce(f32::max)?;
+        let space = self.shape("n n", face).advance - 2.0 * self.shape("n", face).advance;
+
+        let whole = WRAP_ROOM * width / (widest / SHAPING_SIZE + 2.0 * OUTLINE);
+        let mut size = if whole < WORD_SHRINK * size {
+            size
+        } else {
+            size.min(whole)
+        };
+        let lines = loop {
+            let limit = (WRAP_ROOM * width / size - 2.0 * OUTLINE) * SHAPING_SIZE;
+            let mut lines: Vec<String> = Vec::new();
+            for words in &paragraphs {
+                lines.extend(wrap_evenly(words, space, limit));
+            }
+            let room = ((height / size - 1.0 - 2.0 * OUTLINE) / LINE_HEIGHT).max(0.0) as usize + 1;
+            if lines.len() <= room {
+                break lines;
+            }
+            if size <= SMALLEST {
+                lines.truncate(room);
+                break lines;
+            }
+            size = (0.95 * size).max(SMALLEST);
+        };
+        let lines: Vec<Line> = lines.iter().map(|line| self.shape(line, face)).collect();
+        let slot = Slot {
+            face,
+            size,
+            readable: 0.0,
+            middle: 0.0,
+            bounds: Rect {
+                left: -width / 2.0,
+                top: -height / 2.0,
+                right: width / 2.0,
+                bottom: height / 2.0,
+            },
+        };
+        let size = Block::new(&lines, 0.0).fitting_size(&slot);
+        Some(self.place(&lines, 0.0, 0, size, &slot))
+    }
+
+    fn word(&mut self, text: &str, face: Face) -> Word {
+        let glyphs = self.glyphs(text, face);
+        let mut cuts: Vec<(usize, f32)> = Vec::new();
+        for glyph in &glyphs {
+            // Accents of the same letter share its start.
+            if cuts.last().is_none_or(|&(start, _)| start < glyph.start) {
+                cuts.push((glyph.start, glyph.x));
+            }
+        }
+        let width = glyphs.iter().map(|glyph| glyph.x + glyph.w);
+        Word {
+            width: width.fold(0.0, f32::max),
+            text: text.to_owned(),
+            cuts,
+        }
+    }
+
     /// Coverage of a glyph, 8 bits per pixel.
     pub(crate) fn rasterize(&mut self, key: CacheKey) -> Option<SwashImage> {
         self.rasterizer.get_image_uncached(&mut self.fonts, key)
@@ -357,6 +450,10 @@ impl Typesetter {
                 right: f32::NEG_INFINITY,
                 bottom: f32::NEG_INFINITY,
             },
+            capitals: [
+                baseline - CAP_HEIGHT * font_size,
+                (baseline + below_first).round(),
+            ],
             cells: Vec::new(),
         };
         for (index, line) in lines.iter().enumerate() {
@@ -475,6 +572,69 @@ impl Line {
             }
         }));
     }
+}
+
+/// A word at [`SHAPING_SIZE`].
+struct Word {
+    text: String,
+    width: f32,
+    /// Start of every letter: byte and distance.
+    cuts: Vec<(usize, f32)>,
+}
+
+fn widest(words: &[Word]) -> f32 {
+    words.iter().map(|word| word.width).fold(0.0, f32::max)
+}
+
+/// Fills lines up to `limit` one after the other. No words give one empty line.
+fn wrap(words: &[Word], space: f32, limit: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0.0;
+    for word in words {
+        if !line.is_empty() {
+            if used + space + word.width <= limit {
+                line.push(' ');
+                line.push_str(&word.text);
+                used += space + word.width;
+                continue;
+            }
+            lines.push(std::mem::take(&mut line));
+        }
+        let mut from = (0, 0.0);
+        for (index, &cut) in word.cuts.iter().enumerate() {
+            let end = word.cuts.get(index + 1).map_or(word.width, |next| next.1);
+            if end - from.1 > limit && cut.0 > from.0 {
+                lines.push(word.text[from.0..cut.0].to_owned());
+                from = cut;
+            }
+        }
+        line = word.text[from.0..].to_owned();
+        used = word.width - from.1;
+    }
+    lines.push(line);
+    lines
+}
+
+/// Like [`wrap`], with lines of about the same width instead of a short last one.
+fn wrap_evenly(words: &[Word], space: f32, limit: f32) -> Vec<String> {
+    let mut best = wrap(words, space, limit);
+    let mut too_narrow = widest(words);
+    if best.len() < 2 || too_narrow >= limit {
+        return best;
+    }
+    let mut wide_enough = limit;
+    for _ in 0..8 {
+        let middle = f32::midpoint(too_narrow, wide_enough);
+        let lines = wrap(words, space, middle);
+        if lines.len() == best.len() {
+            best = lines;
+            wide_enough = middle;
+        } else {
+            too_narrow = middle;
+        }
+    }
+    best
 }
 
 /// Size of several lines at [`SHAPING_SIZE`], relative to the first baseline.

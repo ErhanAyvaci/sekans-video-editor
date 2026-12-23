@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sekans_audio::AudioError;
 use sekans_config::ConfigError;
+use sekans_project::ProjectError;
 use sekans_render::RenderError;
 
 use crate::encoder::Rejected;
@@ -17,6 +18,14 @@ use crate::encoder::Rejected;
 pub enum ExportError {
     /// The settings are not usable.
     Config(ConfigError),
+    /// The project of the editor is not usable.
+    Project(ProjectError),
+    /// The project has no clips.
+    EmptyProject,
+    /// The project is longer than a video can be.
+    TooLong { hours: u64 },
+    /// The game of a clip ends before the clip does, as it is played now.
+    ShortGame { clip: u64, end: u32, frames: u64 },
     /// The sound could not be computed.
     Sound(AudioError),
     /// The graphics device is missing or failed.
@@ -51,6 +60,22 @@ pub enum ExportError {
     FrameSize { expected: usize, actual: usize },
     /// The file was produced but does not match what was requested.
     InvalidOutput(String),
+    /// A media file cannot be opened, for example because it was moved.
+    MediaOpen { path: PathBuf, source: io::Error },
+    /// FFmpeg cannot read the file; `detail` holds its own words.
+    MediaUnsupported { path: PathBuf, detail: String },
+    /// The file has neither moving pictures nor sound.
+    MediaEmpty(PathBuf),
+    /// The pictures stop long before the end of the file.
+    MediaDamaged { path: PathBuf, seconds: f64 },
+    /// The file is not the one that was inspected any more.
+    MediaChanged(PathBuf),
+    /// Speed outside of the supported range.
+    Speed(u32),
+    /// The preview copy cannot be written or read.
+    Proxy { path: PathBuf, source: io::Error },
+    /// The preview copy is damaged or has another format, and must be made again.
+    ProxyInvalid(PathBuf),
 }
 
 /// Why FFmpeg stopped, as far as its output tells.
@@ -79,6 +104,7 @@ impl ExportError {
     pub fn detail(&self) -> Option<String> {
         match self {
             Self::Config(error) => error.detail().map(str::to_owned),
+            Self::Project(error) => error.detail().map(str::to_owned),
             Self::Render(error) => Some(error.to_string()),
             Self::Crashed(message) => Some(message.clone()),
             Self::Ffmpeg { stderr, .. } | Self::Stalled { stderr, .. } if !stderr.is_empty() => {
@@ -86,7 +112,10 @@ impl ExportError {
             }
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
-            | Self::Output { source, .. } => Some(source.to_string()),
+            | Self::Output { source, .. }
+            | Self::MediaOpen { source, .. }
+            | Self::Proxy { source, .. } => Some(source.to_string()),
+            Self::MediaUnsupported { detail, .. } if !detail.is_empty() => Some(detail.clone()),
             Self::NoEncoder(rejected) => Some(
                 rejected
                     .iter()
@@ -103,6 +132,19 @@ impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Config(error) => error.fmt(f),
+            Self::Project(error) => error.fmt(f),
+            Self::EmptyProject => {
+                f.write_str("Projede hiç klip yok. Önce bir video veya simülasyon ekle.")
+            }
+            Self::TooLong { hours } => write!(
+                f,
+                "Proje çok uzun: bir video en çok {hours} saat sürebilir."
+            ),
+            Self::ShortGame { clip, end, frames } => write!(
+                f,
+                "Klip {clip} oyunun {end}. karesine kadar sürüyor, ama oyun artık {frames} karede \
+                 bitiyor. Klibi silip oyunu yeniden ekle."
+            ),
             Self::Sound(error) => error.fmt(f),
             Self::Render(
                 RenderError::NoAdapter(_)
@@ -110,11 +152,11 @@ impl fmt::Display for ExportError {
                 | RenderError::UnsupportedBackend(_),
             ) => f.write_str(
                 "Uygun bir ekran kartı bulunamadı veya açılamadı. Ekran kartı sürücüsünü \
-                 güncelleyip yeniden deneyin.",
+                 güncelleyip yeniden dene.",
             ),
             Self::Render(_) => f.write_str(
-                "Ekran kartı çizim sırasında yanıt vermedi. Yeniden deneyin; sorun sürerse \
-                 bilgisayarı yeniden başlatın.",
+                "Ekran kartı çizim sırasında yanıt vermedi. Yeniden dene; sorun sürerse \
+                 bilgisayarı yeniden başlat.",
             ),
             Self::FrameCount { expected, actual } => write!(
                 f,
@@ -122,12 +164,12 @@ impl fmt::Display for ExportError {
             ),
             Self::Crashed(_) => f.write_str(
                 "Video üretimi beklenmedik biçimde durdu, ekran kartı sürücüsü çökmüş olabilir. \
-                 Yeniden deneyin.",
+                 Yeniden dene.",
             ),
             Self::ToolNotFound(tool) => write!(
                 f,
                 "FFmpeg bulunamadı ({}). PowerShell'de \"winget install Gyan.FFmpeg\" \
-                 komutunu çalıştırıp uygulamayı yeniden açın.",
+                 komutunu çalıştırıp uygulamayı yeniden aç.",
                 tool.display()
             ),
             Self::ToolStart { tool, source } => {
@@ -139,16 +181,16 @@ impl fmt::Display for ExportError {
                 )
             }
             Self::Ffmpeg { cause, .. } => f.write_str(match cause {
-                FfmpegFailure::DiskFull => "Disk dolu, video yazılamadı. Yer açıp yeniden deneyin.",
+                FfmpegFailure::DiskFull => "Disk dolu, video yazılamadı. Yer açıp yeniden dene.",
                 FfmpegFailure::AccessDenied => {
-                    "FFmpeg bir dosyaya erişemedi: erişim izni yok. Başka bir klasör seçin."
+                    "FFmpeg bir dosyaya erişemedi: erişim izni yok. Başka bir klasör seç."
                 }
                 FfmpegFailure::Unexpected => "FFmpeg beklenmedik biçimde kapandı.",
             }),
             Self::Stalled { waited, .. } => write!(
                 f,
-                "FFmpeg {} saniye boyunca ilerlemedi ve kapatıldı. Yeniden deneyin; sorun \
-                 sürerse bilgisayarı yeniden başlatın.",
+                "FFmpeg {} saniye boyunca ilerlemedi ve kapatıldı. Yeniden dene; sorun \
+                 sürerse bilgisayarı yeniden başlat.",
                 waited.as_secs()
             ),
             Self::Cancelled => f.write_str("Video üretimi iptal edildi."),
@@ -184,6 +226,54 @@ impl fmt::Display for ExportError {
             Self::InvalidOutput(detail) => {
                 write!(f, "Üretilen video beklenen özelliklerde değil: {detail}")
             }
+            Self::MediaOpen { path, source } if source.kind() == io::ErrorKind::NotFound => write!(
+                f,
+                "Dosya bulunamadı; taşınmış, adı değişmiş veya silinmiş olabilir: {}",
+                path.display()
+            ),
+            Self::MediaOpen { path, source } => {
+                write!(
+                    f,
+                    "Dosya açılamadı: {}. {}",
+                    io_reason(source),
+                    path.display()
+                )
+            }
+            Self::MediaUnsupported { path, .. } => write!(
+                f,
+                "Bu dosya okunamıyor; bozuk veya desteklenmeyen bir biçimde: {}",
+                path.display()
+            ),
+            Self::MediaEmpty(path) => write!(
+                f,
+                "Bu dosyada oynatılabilir video veya ses yok: {}",
+                path.display()
+            ),
+            Self::MediaDamaged { path, seconds } => write!(
+                f,
+                "Video dosyası bozuk, {seconds:.1}. saniyeden sonrası okunamıyor: {}",
+                path.display()
+            ),
+            Self::MediaChanged(path) => write!(
+                f,
+                "Dosya eklendikten sonra değişmiş, yeniden ekle: {}",
+                path.display()
+            ),
+            Self::Speed(percent) => write!(
+                f,
+                "Hız yüzde 25 ile yüzde 400 arasında olabilir, yüzde {percent} olamaz."
+            ),
+            Self::Proxy { path, source } => write!(
+                f,
+                "Önizleme kopyası yazılamadı veya okunamadı: {}. {}",
+                io_reason(source),
+                path.display()
+            ),
+            Self::ProxyInvalid(path) => write!(
+                f,
+                "Önizleme kopyası bozuk veya eski, yeniden hazırlanmalı: {}",
+                path.display()
+            ),
         }
     }
 }
@@ -192,11 +282,14 @@ impl std::error::Error for ExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Config(error) => Some(error),
+            Self::Project(error) => Some(error),
             Self::Sound(error) => Some(error),
             Self::Render(error) => Some(error),
             Self::ToolStart { source, .. }
             | Self::Audio { source, .. }
-            | Self::Output { source, .. } => Some(source),
+            | Self::Output { source, .. }
+            | Self::MediaOpen { source, .. }
+            | Self::Proxy { source, .. } => Some(source),
             _ => None,
         }
     }

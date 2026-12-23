@@ -6,7 +6,7 @@ mod support;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use sekans_audio::{Cue, Frame, Player, SAMPLE_RATE, Sound};
+use sekans_audio::{Cue, Frame, Memory, Mixer, Player, SAMPLE_RATE, Sound, Track};
 use sekans_config::{SoundConfig, Timbre};
 use support::{finale, flood, hit, sound};
 
@@ -72,6 +72,36 @@ fn playing_never_allocates() {
     }
     assert_eq!(CALLS.get() - before, 0);
     assert!(loudest > 0.1);
+}
+
+#[test]
+fn the_mixer_never_allocates_while_playing() {
+    let tracks = (0..20).map(|n| Track {
+        start: n * 2000,
+        length: 60_000,
+        volume: 1.0,
+        fade_in: n * 500,
+        fade_out: 0,
+        continues: None,
+        samples: Memory {
+            sound: vec![[0.3, -0.3]; RATE].into(),
+            offset: 0,
+        },
+    });
+    let mut mixer = Mixer::new(tracks.collect(), 2 * RATE as u64);
+    let mut out = [[0.0; 2]; 480];
+    let before = CALLS.get();
+    let mut peak = 0.0_f32;
+    for n in 0..1000 {
+        if n % 150 == 0 {
+            mixer.seek(n * 90);
+        }
+        mixer.set_volume(n as usize % 25, n as f32 / 1000.0);
+        mixer.fill(&mut out);
+        peak = peak.max(out[0][0]);
+    }
+    assert_eq!(CALLS.get() - before, 0);
+    assert!(peak > 0.5);
 }
 
 fn seconds(player: &mut Player, seconds: usize) -> Vec<Frame> {

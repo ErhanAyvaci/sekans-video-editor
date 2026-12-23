@@ -8,7 +8,7 @@ use sekans_audio::{Score, mix, write_wav};
 use sekans_config::{APP_VERSION, ProjectConfig};
 
 use crate::draw::{Rehearsal, draw_frames, mode_name, rehearse};
-use crate::stream::stream;
+use crate::stream::{Sink, stream};
 use crate::{
     CancelToken, EncoderChoice, ExportError, ExportedVideo, FfmpegTools, Mp4Writer, OutputDate,
     OutputFiles, VideoSpec, select_encoder,
@@ -84,8 +84,12 @@ pub fn export_video(
     cancel: &CancelToken,
     progress: &mut (dyn FnMut(Progress) + Send),
 ) -> Result<Export, ExportError> {
-    // Nothing that `run` changes is used again after a panic.
-    catch_unwind(AssertUnwindSafe(|| run(tools, job, cancel, progress)))
+    caught(|| run(tools, job, cancel, progress))
+}
+
+/// Turns a panic into an error. Nothing that `export` changes may be used again after one.
+pub(crate) fn caught<T>(export: impl FnOnce() -> Result<T, ExportError>) -> Result<T, ExportError> {
+    catch_unwind(AssertUnwindSafe(export))
         .unwrap_or_else(|panic| Err(ExportError::Crashed(panic_text(&*panic))))
 }
 
@@ -104,14 +108,42 @@ fn run(
     let output = OutputFiles::reserve(job.folder, mode_name(&config), job.date)?;
 
     // The trial takes seconds, most of them waiting for the driver.
-    let (encoder, rehearsal) = thread::scope(|scope| {
-        let encoder = scope.spawn(|| select_encoder(tools, VideoSpec::SHORTS, cancel));
-        let rehearsal = prepare(&config, output.wav_path(), cancel, progress);
-        let encoder = encoder.join().unwrap_or_else(|panic| resume_unwind(panic));
-        Ok::<_, ExportError>((encoder?, rehearsal?))
+    let (encoder, rehearsal) = with_encoder(tools, cancel, || {
+        prepare(&config, output.wav_path(), cancel, progress)
     })?;
+    let keys = &rehearsal.keyframes;
+    let video = (output, keys.as_slice(), rehearsal.frames);
+    let writer = encode(tools, &encoder, video, cancel, progress, |sink| {
+        draw_frames(&config, cancel, sink)
+    })?;
+    let video = writer.finish(&json, &rehearsal.texts)?;
+    Ok(Export { video, encoder })
+}
 
-    let total = rehearsal.frames;
+/// Looks for an encoder while `prepare` runs.
+pub(crate) fn with_encoder<T>(
+    tools: &FfmpegTools,
+    cancel: &CancelToken,
+    prepare: impl FnOnce() -> Result<T, ExportError>,
+) -> Result<(EncoderChoice, T), ExportError> {
+    thread::scope(|scope| {
+        let encoder = scope.spawn(|| select_encoder(tools, VideoSpec::SHORTS, cancel));
+        let prepared = prepare();
+        let encoder = encoder.join().unwrap_or_else(|panic| resume_unwind(panic));
+        Ok((encoder?, prepared?))
+    })
+}
+
+/// Encodes the frames of `draw`, which returns their number. The sound must be there already.
+/// `video` is where to, the seconds of extra key frames and the expected number of frames.
+pub(crate) fn encode(
+    tools: &FfmpegTools,
+    encoder: &EncoderChoice,
+    (output, keyframes, total): (OutputFiles, &[f64], u64),
+    cancel: &CancelToken,
+    progress: &mut (dyn FnMut(Progress) + Send),
+    draw: impl FnOnce(Sink) -> Result<u64, ExportError>,
+) -> Result<Mp4Writer, ExportError> {
     let mut report = |stage, frame| {
         progress(Progress {
             stage,
@@ -121,14 +153,9 @@ fn run(
     };
     report(Stage::Video, 0);
     let spec = VideoSpec::SHORTS;
-    let keys = &rehearsal.keyframes;
     let writer =
-        Mp4Writer::start_with_keyframes(tools, encoder.encoder, spec, output, keys, cancel)?;
-    let (writer, drawn) = stream(
-        writer,
-        |frame| report(Stage::Video, frame),
-        |sink| draw_frames(&config, cancel, sink),
-    )?;
+        Mp4Writer::start_with_keyframes(tools, encoder.encoder, spec, output, keyframes, cancel)?;
+    let (writer, drawn) = stream(writer, |frame| report(Stage::Video, frame), draw)?;
     if drawn != total {
         return Err(ExportError::FrameCount {
             expected: total,
@@ -136,8 +163,7 @@ fn run(
         });
     }
     report(Stage::Finishing, total);
-    let video = writer.finish(&json, &rehearsal.texts)?;
-    Ok(Export { video, encoder })
+    Ok(writer)
 }
 
 /// Plays the game once without pictures and writes its sound.
@@ -168,7 +194,7 @@ fn prepare(
     Ok(rehearsal)
 }
 
-fn panic_text(panic: &(dyn Any + Send)) -> String {
+pub(crate) fn panic_text(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<String>().map(String::as_str);
     text.or_else(|| panic.downcast_ref::<&str>().copied())
         .unwrap_or("unknown panic")

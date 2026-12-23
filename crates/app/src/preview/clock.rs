@@ -40,7 +40,7 @@ impl Clock {
         self.watched += passed.min(MAX_SLOW);
         self.missed += (passed.min(MAX_SLOW) - passed.min(MAX_CATCH_UP)) * frames;
         self.owed += passed.min(MAX_CATCH_UP) * frames;
-        let due = self.owed.floor();
+        let due = self.owed.floor().max(0.0);
         self.owed -= due;
         due as u32
     }
@@ -49,6 +49,11 @@ impl Clock {
     /// video just runs slower.
     pub fn miss(&mut self, frames: u32) {
         self.missed += f64::from(frames);
+    }
+
+    /// Moves the video by so many seconds. Backwards it stands still until they are over.
+    pub fn shift(&mut self, seconds: f64) {
+        self.owed += seconds * f64::from(FRAMES_PER_SECOND);
     }
 
     /// Seconds of video from the frame of this moment to this very moment.

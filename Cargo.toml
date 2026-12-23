@@ -15,6 +15,7 @@ sekans-styles = { path = "crates/styles" }
 sekans-render = { path = "crates/render" }
 sekans-audio = { path = "crates/audio" }
 sekans-export = { path = "crates/export" }
+sekans-project = { path = "crates/project" }
 
 # Default features render through wgpu and leave the glow backend off.
 eframe = "0.38.1"

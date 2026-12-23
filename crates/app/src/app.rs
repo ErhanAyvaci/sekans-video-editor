@@ -1,12 +1,14 @@
-//! The main window: buttons above, settings on the left, preview on the right, status below.
+//! The main window with its two screens: "Üret" makes a video of one game, "Düzenle" puts several
+//! clips together. Buttons above, settings on the left, picture on the right, status below.
 
-use std::{error::Error, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use eframe::egui::{self, Key, Modifiers, RichText};
 
 use crate::{
-    export::{self, Exports, News},
-    panel::{self, Panel},
+    editor::{Editor, Live, SystemFiles, Workshop},
+    export::{self, Exports, News, Subject},
+    panel::Panel,
     preview::Preview,
     settings::{
         random::{self, Rng},
@@ -14,7 +16,7 @@ use crate::{
         store::{self, SaveState, Saver},
     },
     templates::{Event, Templates},
-    theme, trial,
+    theme, trial, widgets,
 };
 
 pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
@@ -24,16 +26,31 @@ pub const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(720.0, 430.0);
 const SYSTEM_BARS: f32 = 84.0;
 
 const PANEL_WIDTH: f32 = 400.0;
+/// With less height than this between the buttons and the status line, the editor keeps it for its
+/// stage and timeline, and the strip of the export has to do with one row.
+const LOW: f32 = 480.0;
+/// Width of the switch between the screens.
+const PAGES_WIDTH: f32 = 148.0;
 /// Extra space between buttons that do not belong together.
 const BUTTON_GROUP_GAP: f32 = 12.0;
 /// Folder of the templates, inside the one of the settings.
 const TEMPLATES: &str = "sablonlar";
+/// Folder of the projects of the editor, inside the one of the settings.
+const PROJECTS: &str = "projeler";
 /// Settings are written once nothing changed for this long.
 const SAVE_PAUSE: Duration = Duration::from_millis(500);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Produce,
+    Edit,
+}
+
 pub struct StudioApp {
+    page: Page,
     preview: Preview,
     controls: Controls,
+    editor: Editor,
     /// `None` when the settings cannot be stored.
     saver: Option<Saver>,
     saved_revision: u64,
@@ -54,6 +71,7 @@ impl StudioApp {
         let ctx = cc.egui_ctx.clone();
         let library = folder.as_ref().map(|folder| folder.join(TEMPLATES));
         let templates = Templates::new(library, move || ctx.request_repaint());
+        let projects = folder.as_ref().map(|folder| folder.join(PROJECTS));
         let ctx = cc.egui_ctx.clone();
         let exports = Exports::new(move || ctx.request_repaint());
         let (config, notice, saver) = match folder {
@@ -72,9 +90,14 @@ impl StudioApp {
                 (fresh, Some(notice.to_owned()), None)
             }
         };
+        let workshop = Arc::new(Workshop::new(store::cache_folder()));
+        let live = Live::new(state, &cc.egui_ctx, Arc::clone(&workshop))?;
+        let files = SystemFiles::new(cc, workshop);
         let mut app = Self {
+            page: Page::Produce,
             preview: Preview::new(state, cc.egui_ctx.clone())?,
             controls: Controls::new(config, rng, notice, templates, exports),
+            editor: Editor::new(Arc::new(files), projects, live),
             saver,
             saved_revision: 0,
             size_checked: false,
@@ -96,12 +119,11 @@ impl eframe::App for StudioApp {
     /// Also called while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.controls.exports.update(ctx);
-        for news in self.controls.exports.take_news() {
-            match news {
-                News::Opened => self.preview.pause(),
-                News::Say(message) => self.controls.say(message),
-            }
+        let news = self.controls.exports.take_news();
+        if news.contains(&News::Opened) {
+            self.preview.pause();
         }
+        tell(self.page, &mut self.controls, &mut self.editor, news);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -118,71 +140,30 @@ impl eframe::App for StudioApp {
 
         // Before any button can take it for a click.
         if take_space(ui) {
-            self.preview.toggle();
+            match self.page {
+                Page::Produce => self.preview.toggle(),
+                Page::Edit => self.editor.toggle(),
+            }
         }
 
-        let gap = theme::GAP;
-        let card = egui::Frame::new()
-            .corner_radius(theme::CARD_RADIUS)
-            .inner_margin(gap);
-        let backdrop = egui::Frame::new().fill(theme::BACKDROP).inner_margin(gap);
         let saving = self.saver.as_mut().map(|saver| saver.state().clone());
-
-        egui::CentralPanel::default()
-            .frame(backdrop)
-            .show(ui, |ui| {
-                let mut above = egui::Frame::new();
-                above.inner_margin.bottom = gap * 3 / 4;
-                egui::Panel::top("toolbar")
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .frame(above)
-                    .show(ui, |ui| self.controls.toolbar(ui));
-
-                if self.controls.exports.has_strip() {
-                    let mut strip = card.fill(theme::GROUND);
-                    strip.inner_margin.top = gap / 2;
-                    strip.inner_margin.bottom = gap / 2;
-                    strip.outer_margin.bottom = gap * 3 / 4;
-                    egui::Panel::top("export")
-                        .resizable(false)
-                        .show_separator_line(false)
-                        .frame(strip)
-                        .show(ui, |ui| self.controls.export_strip(ui));
-                }
-
-                let mut below = egui::Frame::new();
-                below.inner_margin.top = gap / 2;
-                egui::Panel::bottom("status")
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .frame(below)
-                    .show(ui, |ui| self.controls.status_line(ui, saving.as_ref()));
-
-                // The list scrolls all the way to the lower edge.
-                let mut list = card.fill(theme::GROUND);
-                list.inner_margin.top = gap * 3 / 4;
-                list.inner_margin.bottom = 0;
-                list.inner_margin.left -= panel::TITLE_PADDING as i8;
-                list.inner_margin.right -= panel::TITLE_PADDING as i8;
-                egui::Panel::left("settings")
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .exact_size(PANEL_WIDTH)
-                    .frame(list)
-                    .show(ui, |ui| {
-                        panel::scrolling(ui, |ui| self.controls.panel(ui));
-                    });
-
-                let mut stage = card.fill(theme::STAGE).inner_margin(gap / 2);
-                stage.outer_margin.left = gap;
-                egui::CentralPanel::default().frame(stage).show(ui, |ui| {
-                    self.preview.show(ui, &self.controls.session);
-                });
-            });
+        let page = self.page;
+        let (controls, editor) = (&mut self.controls, &mut self.editor);
+        window(
+            ui,
+            &mut self.page,
+            controls,
+            editor,
+            saving.as_ref(),
+            |ui, session| self.preview.show(ui, session),
+        );
+        if page != self.page {
+            self.preview.leave();
+            self.editor.leave();
+        }
 
         self.controls.dialogs(ui.ctx());
-        self.controls.begin_export(ui.ctx());
+        begin_export(ui.ctx(), self.page, &mut self.controls, &self.editor);
 
         if self.controls.session.revision() != self.saved_revision {
             self.save();
@@ -193,7 +174,149 @@ impl eframe::App for StudioApp {
         if let Some(saver) = &mut self.saver {
             saver.finish();
         }
+        self.editor.finish();
     }
+}
+
+/// Passes on what the export has to say. A message appears on the screen that is open.
+fn tell(page: Page, controls: &mut Controls, editor: &mut Editor, news: Vec<News>) {
+    for news in news {
+        match (news, page) {
+            (News::Opened, _) => editor.pause(),
+            (News::ProjectFailed, _) => editor.look(),
+            (News::Say(message), Page::Produce) => controls.say(message),
+            (News::Say(message), Page::Edit) => editor.say(message),
+        }
+    }
+}
+
+/// Call it when everything had the chance to change the settings or the project.
+fn begin_export(ctx: &egui::Context, page: Page, controls: &mut Controls, editor: &Editor) {
+    match page {
+        Page::Produce => controls.begin_export(ctx),
+        Page::Edit => {
+            let is_possible = editor.obstacle().is_none();
+            let project = is_possible.then(|| Subject::Project(editor.project()));
+            controls.exports.begin(ctx, project);
+        }
+    }
+}
+
+/// Draws the screen that is open. `preview` draws the game on the first one.
+fn window(
+    ui: &mut egui::Ui,
+    page: &mut Page,
+    controls: &mut Controls,
+    editor: &mut Editor,
+    saving: Option<&SaveState>,
+    preview: impl FnOnce(&mut egui::Ui, &Session),
+) {
+    let gap = theme::GAP;
+    let backdrop = egui::Frame::new().fill(theme::BACKDROP).inner_margin(gap);
+    // The whole frame shows one screen, also when the switch is used in it.
+    let shown = *page;
+    if shown == Page::Edit {
+        editor.update(ui);
+    }
+    egui::CentralPanel::default()
+        .frame(backdrop)
+        .show(ui, |ui| {
+            let mut above = egui::Frame::new();
+            above.inner_margin.bottom = gap * 3 / 4;
+            egui::Panel::top("toolbar")
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(above)
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        let pages = [(Page::Produce, "Üret"), (Page::Edit, "Düzenle")];
+                        let chosen = widgets::segments(ui, PAGES_WIDTH, None, Some(shown), &pages);
+                        *page = chosen.unwrap_or(shown);
+                        ui.add_space(BUTTON_GROUP_GAP);
+                        match shown {
+                            Page::Produce => controls.toolbar(ui),
+                            Page::Edit => {
+                                let game = controls.session.usable();
+                                editor.toolbar(ui, game, &mut controls.exports);
+                            }
+                        }
+                    });
+                });
+
+            let mut below = egui::Frame::new();
+            below.inner_margin.top = gap / 2;
+            egui::Panel::bottom("status")
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(below)
+                .show(ui, |ui| match shown {
+                    Page::Produce => controls.status_line(ui, saving),
+                    Page::Edit => editor.status_line(ui),
+                });
+
+            match shown {
+                Page::Produce => produce_page(ui, controls, preview),
+                Page::Edit => {
+                    let is_low = ui.available_height() < LOW;
+                    let project = Subject::Project(editor.project());
+                    export_strip(ui, &mut controls.exports, project, is_low);
+                    editor.show(ui, controls.session.usable());
+                }
+            }
+        });
+}
+
+/// What the export is doing, on both screens in the same place.
+fn export_strip(ui: &mut egui::Ui, exports: &mut Exports, now: Subject, is_low: bool) {
+    if !exports.has_strip() {
+        return;
+    }
+    let gap = theme::GAP;
+    let mut strip = egui::Frame::new()
+        .fill(theme::GROUND)
+        .corner_radius(theme::CARD_RADIUS);
+    strip.inner_margin = egui::Margin::symmetric(gap, if is_low { gap / 4 } else { gap / 2 });
+    strip.outer_margin.bottom = gap * 3 / 4;
+    egui::Panel::top("export")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(strip)
+        .show(ui, |ui| exports.strip(ui, now, is_low));
+}
+
+/// Settings and preview of one game.
+fn produce_page(
+    ui: &mut egui::Ui,
+    controls: &mut Controls,
+    preview: impl FnOnce(&mut egui::Ui, &Session),
+) {
+    let gap = theme::GAP;
+    let card = egui::Frame::new()
+        .corner_radius(theme::CARD_RADIUS)
+        .inner_margin(gap);
+    let game = Subject::Game(controls.session.config());
+    export_strip(ui, &mut controls.exports, game, false);
+
+    // The list scrolls all the way to the lower edge.
+    let mut list = card.fill(theme::GROUND);
+    list.inner_margin.top = gap * 3 / 4;
+    list.inner_margin.bottom = 0;
+    list.inner_margin.left -= widgets::TITLE_PADDING as i8;
+    list.inner_margin.right -= widgets::TITLE_PADDING as i8;
+    egui::Panel::left("settings")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(PANEL_WIDTH)
+        .frame(list)
+        .show(ui, |ui| {
+            widgets::scrolling(ui, |ui| controls.panel(ui));
+        });
+
+    let mut stage = card.fill(theme::STAGE).inner_margin(gap / 2);
+    stage.outer_margin.left = gap;
+    egui::CentralPanel::default()
+        .frame(stage)
+        .show(ui, |ui| preview(ui, &controls.session));
 }
 
 /// Seconds after the window came to the front in which a pressed space bar may be one that was
@@ -300,21 +423,10 @@ impl Controls {
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
-        if let Some(notice) = &self.notice {
-            let color = ui.visuals().warn_fg_color;
-            let read = egui::Frame::new()
-                .stroke(egui::Stroke::new(1.0, color))
-                .corner_radius(8)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(notice).color(color));
-                    ui.button("Tamam").clicked()
-                });
-            ui.add_space(6.0);
-            if read.inner {
-                self.notice = None;
-            }
+        if let Some(notice) = &self.notice
+            && widgets::notice(ui, notice, egui::Button::new("Tamam"))
+        {
+            self.notice = None;
         }
         self.panel.show(ui, &mut self.session, &mut self.rng);
     }
@@ -331,7 +443,10 @@ impl Controls {
             });
             let right = egui::Layout::right_to_left(egui::Align::Min);
             ui.with_layout(right, |ui| {
-                self.exports.button(ui, self.session.errors().is_empty());
+                let obstacle = "Önce soldaki “düzeltilmeli” yazan bölümdeki ayarları düzelt.";
+                let obstacle = self.session.usable().is_none().then_some(obstacle);
+                let game = Subject::Game(self.session.config());
+                self.exports.button(ui, game, obstacle);
             });
         });
     }
@@ -371,13 +486,10 @@ impl Controls {
         ui.label(RichText::new(text).color(color).small());
     }
 
-    fn export_strip(&mut self, ui: &mut egui::Ui) {
-        self.exports.strip(ui, &self.session);
-    }
-
     /// Call it when everything had the chance to change the settings.
     fn begin_export(&mut self, ctx: &egui::Context) {
-        self.exports.begin(ctx, &self.session);
+        let game = self.session.usable().map(Subject::Game);
+        self.exports.begin(ctx, game);
     }
 
     /// Windows on top of everything else.
@@ -437,10 +549,13 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
+    mod producing;
+
     use sekans_config::ProjectConfig;
 
     use super::*;
     use crate::{
+        editor,
         screen::Screen,
         settings::{ball_mut, store::tests::TestFolder},
     };
@@ -731,6 +846,330 @@ mod tests {
         assert!(screen.shows("1000 Top") && !screen.shows("Sil"));
         screen.click("Kapat");
         assert_eq!(seed(&screen), second, "the settings stay");
+    }
+
+    /// Both screens without the preview.
+    struct Whole {
+        page: Page,
+        controls: Controls,
+        editor: Editor,
+    }
+
+    fn whole(size: egui::Vec2, page: Page, editor: Editor) -> Screen<Whole> {
+        let config = ProjectConfig::default();
+        let controls = controls_with(config, None, Templates::new(None, || {}));
+        let whole = Whole {
+            page,
+            controls,
+            editor,
+        };
+        let mut screen = Screen::with_width(size.x, whole, draw);
+        screen.set_height(size.y);
+        screen
+    }
+
+    fn draw(whole: &mut Whole, ui: &mut egui::Ui) {
+        let Whole {
+            page,
+            controls,
+            editor,
+        } = whole;
+        controls.exports.update(ui.ctx());
+        let news = controls.exports.take_news();
+        tell(*page, controls, editor, news);
+        let saved = Some(&SaveState::Saved);
+        window(ui, page, controls, editor, saved, |_, _| {});
+        controls.dialogs(ui.ctx());
+        begin_export(ui.ctx(), *page, controls, editor);
+    }
+
+    fn wait_for(screen: &mut Screen<Whole>, text: &str) {
+        for _ in 0..2000 {
+            if screen.shows(text) {
+                screen.frame(vec![]);
+                screen.frame(vec![]);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            screen.frame(vec![]);
+        }
+        panic!("{text}");
+    }
+
+    #[test]
+    fn the_switch_opens_the_other_screen() {
+        let mut screen = whole(WINDOW_SIZE, Page::Produce, editor::tests::editor());
+        assert!(screen.shows("Rastgele") && !screen.shows("Sığdır"));
+        screen.click("Düzenle");
+        screen.frame(vec![]);
+        assert_eq!(screen.state.page, Page::Edit);
+        assert!(!screen.shows("Rastgele") && screen.shows("Sığdır"));
+        screen.click("Üret");
+        screen.frame(vec![]);
+        assert!(screen.shows("Rastgele") && !screen.shows("Sığdır"));
+    }
+
+    #[test]
+    fn a_game_with_wrong_settings_is_not_added() {
+        let mut screen = whole(WINDOW_SIZE, Page::Edit, editor::tests::editor());
+        assert!(!screen.is_disabled("Oyunu ekle"));
+        let mut config = ProjectConfig::default();
+        ball_mut(&mut config).ball_radius = 18.0;
+        screen.state.controls.session.replace(config);
+        screen.frame(vec![]);
+        assert!(screen.is_disabled("Oyunu ekle"));
+    }
+
+    #[test]
+    fn nothing_sticks_out_of_the_smallest_window() {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_WINDOW_SIZE);
+        let inside = window.shrink(f32::from(theme::GAP) - 0.5);
+        for page in [Page::Produce, Page::Edit] {
+            for (editor, is_lossy) in [
+                (editor::tests::editor(), false),
+                (editor::tests::filled(), false),
+                (editor::project_tests::lossy(), page == Page::Edit),
+            ] {
+                let mut screen = whole(MIN_WINDOW_SIZE, page, editor);
+                if is_lossy {
+                    wait_for(&mut screen, "Dosyayı bul");
+                }
+                let controls = screen.controls();
+                assert!(controls.len() > 10);
+                for (name, place) in &controls {
+                    // The settings scroll up and down.
+                    assert!(
+                        inside.x_range().contains(place.left())
+                            && inside.x_range().contains(place.right()),
+                        "{name}: {place:?}"
+                    );
+                }
+                let fixed: &[_] = match page {
+                    Page::Produce => &["Üret", "Düzenle", "Varsayılana dön", "Video üret"],
+                    Page::Edit => &[
+                        "Üret",
+                        "Projeler",
+                        "Ekle",
+                        "Böl",
+                        "Geri al",
+                        "Yinele",
+                        "Video üret",
+                        "Oynat",
+                        "Uzaklaştır",
+                        "Yakınlaştır",
+                        "Sığdır",
+                        "Oynatma imleci",
+                    ],
+                };
+                let lossy = is_lossy.then_some("Dosyayı bul");
+                let fixed = fixed.iter().copied().chain(lossy);
+                let mut places: Vec<_> = fixed.map(|name| screen.bounds(name)).collect();
+                for place in &places {
+                    assert!(inside.contains_rect(*place), "{place:?}");
+                }
+                while let Some(place) = places.pop() {
+                    assert!(
+                        !places
+                            .iter()
+                            .any(|other| other.shrink(0.5).intersects(place)),
+                        "{place:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Writes pictures of the editor to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_editor() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        let first = "Klip 1: Top Katlama, 0:10,00";
+        let clip = Some(first);
+        let text = Some("Yazı: Kaç top olacak?, 0:04,00");
+        let voice = Some("Konuşma: giriş.wav, 0:03,20");
+        let (empty, filled, long) = (
+            editor::tests::editor as fn() -> Editor,
+            editor::tests::filled as fn() -> Editor,
+            editor::tests::long as fn() -> Editor,
+        );
+        for (name, size, page, editor, item) in [
+            ("1-bos", WINDOW_SIZE, Page::Edit, empty, None),
+            ("2-dolu", WINDOW_SIZE, Page::Edit, filled, None),
+            ("3-klip-secili", WINDOW_SIZE, Page::Edit, filled, clip),
+            ("4-yazi-secili", WINDOW_SIZE, Page::Edit, filled, text),
+            ("5-konusma-secili", WINDOW_SIZE, Page::Edit, filled, voice),
+            ("6-en-kucuk-bos", MIN_WINDOW_SIZE, Page::Edit, empty, None),
+            ("7-en-kucuk-dolu", MIN_WINDOW_SIZE, Page::Edit, filled, clip),
+            ("8-uzun-proje", WINDOW_SIZE, Page::Edit, long, None),
+            ("9-uret", WINDOW_SIZE, Page::Produce, empty, None),
+            (
+                "10-uret-en-kucuk",
+                MIN_WINDOW_SIZE,
+                Page::Produce,
+                empty,
+                None,
+            ),
+        ] {
+            let mut screen = whole(size, page, editor());
+            if let Some(item) = item {
+                screen.click(item);
+            }
+            if page == Page::Edit && item != clip {
+                for _ in 0..90 {
+                    screen.press(Key::ArrowRight);
+                }
+            }
+            screen.frame(vec![]);
+            screen.save_picture(&gpu, size.y, &folder.join(format!("{name}.png")));
+        }
+        // While a clip is dragged, and with a message.
+        let mut screen = whole(WINDOW_SIZE, Page::Edit, filled());
+        screen.press(Key::S);
+        let from = screen.bounds(first).center();
+        screen.hold(from, from + egui::vec2(520.0, 0.0));
+        screen.save_picture(
+            &gpu,
+            WINDOW_SIZE.y,
+            &folder.join("11-surukleme-ve-hata.png"),
+        );
+        let mut screen = whole(MIN_WINDOW_SIZE, Page::Edit, filled());
+        screen.click("Ekle");
+        screen.frame(vec![]);
+        screen.save_picture(&gpu, MIN_WINDOW_SIZE.y, &folder.join("12-ekle-menusu.png"));
+    }
+
+    /// Writes pictures of the projects to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_projects() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let home = TestFolder::new();
+            editor::project_tests::fill(&home.0);
+            let editor = editor::project_tests::editor_in(&home.0, &Arc::default());
+            let mut screen = whole(size, Page::Edit, editor);
+            wait_for(&mut screen, "Proje kaydedildi.");
+            save(&screen, "1-renkli-cizelge");
+            screen.click("Projeler");
+            wait_for(&mut screen, "Yarım kalan");
+            save(&screen, "2-proje-listesi");
+            let name = screen.bounds("Kanal tanıtımı").center().y;
+            let controls = screen.controls();
+            let place = controls
+                .iter()
+                .find(|(text, place)| text == "Sil" && (place.center().y - name).abs() < 16.0);
+            screen.click_at(place.unwrap().1.center());
+            screen.frame(vec![]);
+            save(&screen, "3-silme-sorusu");
+
+            let mut screen = whole(size, Page::Edit, editor::project_tests::lossy());
+            wait_for(&mut screen, "Dosyayı bul");
+            save(&screen, "4-kayip-dosya");
+            screen.click("Klip 2: Dosya bulunamadı: tatil.mp4, 0:03,20");
+            screen.frame(vec![]);
+            save(&screen, "5-kayip-dosya-secili");
+        }
+    }
+
+    /// Writes pictures of the preview to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_the_preview() {
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let home = TestFolder::new();
+            let (editor, picture) = editor::live_tests::shown(&gpu, &home);
+            let mut screen = whole(size, Page::Edit, editor);
+            screen.native = Some(picture);
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let settle = |screen: &mut Screen<Whole>| {
+                for _ in 0..60 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    screen.frame(vec![]);
+                }
+            };
+            wait_for(&mut screen, "Önizleme hazırlanıyor");
+            settle(&mut screen);
+            save(&screen, "1-hazirlaniyor");
+            while screen.shows("Önizleme hazırlanıyor") {
+                settle(&mut screen);
+            }
+            for (frame, name) in [
+                (100, "2-video"),
+                (700, "3-oyun"),
+                (1000, "4-yakinlastirilmis"),
+                (1300, "5-bozuk-dosya"),
+            ] {
+                screen.state.editor.seek(frame);
+                settle(&mut screen);
+                save(&screen, name);
+            }
+        }
+    }
+
+    /// Writes pictures of a text that is moved to the folder in `SEKANS_TEST_PICTURE_FOLDER`.
+    #[test]
+    #[ignore = "yalnız bakmak için resim üretir, elle çalıştırılır"]
+    fn pictures_of_a_moved_text() {
+        const TEXT: &str = "Yazı: Kaç top olacak?";
+        let folder = std::env::var_os("SEKANS_TEST_PICTURE_FOLDER").expect("no folder is given");
+        let folder = std::path::PathBuf::from(folder);
+        let gpu = sekans_render::Gpu::headless().unwrap();
+        for (size, suffix) in [(WINDOW_SIZE, ""), (MIN_WINDOW_SIZE, "-en-kucuk")] {
+            let home = TestFolder::new();
+            let (editor, picture) = editor::live_tests::shown(&gpu, &home);
+            let mut screen = whole(size, Page::Edit, editor);
+            screen.native = Some(picture);
+            let save = |screen: &Screen<Whole>, name: &str| {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                screen.save_picture(&gpu, size.y, &path);
+            };
+            let settle = |screen: &mut Screen<Whole>| {
+                for _ in 0..60 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    screen.frame(vec![]);
+                }
+            };
+            save(&screen, "1-hazir-degil");
+            while screen.shows("Önizleme hazırlanıyor") {
+                settle(&mut screen);
+            }
+            screen.state.editor.seek(100);
+            let place = screen.bounds(TEXT).center();
+            screen.frame(vec![egui::Event::PointerMoved(place)]);
+            settle(&mut screen);
+            save(&screen, "2-uzerine-gelince");
+            screen.click_at(place);
+            settle(&mut screen);
+            save(&screen, "3-secili");
+            let step = size.y / 40.0;
+            for (way, name) in [
+                (egui::vec2(1.0, 2.0 * step), "4-dikey-kilavuz"),
+                (egui::vec2(step, -1.0), "5-yatay-kilavuz"),
+                (egui::vec2(-step, -3.0 * step), "6-kilavuzsuz"),
+            ] {
+                let place = screen.bounds(TEXT).center();
+                screen.hold(place, place + way);
+                settle(&mut screen);
+                save(&screen, name);
+                screen.press(Key::Escape);
+                screen.release(place + way);
+            }
+        }
     }
 
     /// The toolbar is drawn before the list that still holds the number.

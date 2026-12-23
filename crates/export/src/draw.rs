@@ -74,15 +74,45 @@ pub fn draw_frames(
     cancel: &CancelToken,
     sink: impl FnMut(&[u8]) -> Result<(), ExportError>,
 ) -> Result<u64, ExportError> {
-    let simulation = simulation(config)?;
-    draw_on(Gpu::headless()?, simulation, config, cancel, sink)
+    let mut simulation = simulation(config)?;
+    draw_on(
+        Gpu::headless()?,
+        &mut simulation,
+        config,
+        cancel,
+        |_| {},
+        sink,
+    )
+}
+
+/// The sound of a drawn video.
+pub(crate) struct DrawnSound {
+    pub events: Vec<TimedEvent>,
+    /// Length of the video in seconds.
+    pub duration: f64,
+}
+
+/// [`draw_frames`] that also tells what `rehearse` would, so that the game is played only once.
+pub(crate) fn draw_with_sound(
+    config: &ProjectConfig,
+    cancel: &CancelToken,
+    sink: impl FnMut(&[u8]) -> Result<(), ExportError>,
+) -> Result<(u64, DrawnSound), ExportError> {
+    let mut simulation = simulation(config)?;
+    let mut events = Vec::new();
+    let gpu = Gpu::headless()?;
+    let keep = |new: &[TimedEvent]| events.extend_from_slice(new);
+    let frames = draw_on(gpu, &mut simulation, config, cancel, keep, sink)?;
+    let duration = simulation.video_time();
+    Ok((frames, DrawnSound { events, duration }))
 }
 
 fn draw_on(
     gpu: Gpu,
-    mut simulation: Simulation,
+    simulation: &mut Simulation,
     config: &ProjectConfig,
     cancel: &CancelToken,
+    mut happened: impl FnMut(&[TimedEvent]),
     mut sink: impl FnMut(&[u8]) -> Result<(), ExportError>,
 ) -> Result<u64, ExportError> {
     let mut renderer = FrameRenderer::new(gpu.device, gpu.queue)?;
@@ -108,6 +138,7 @@ fn draw_on(
             pass_on(pixels)?;
         }
         simulation.advance_frame(&mut events);
+        happened(&events);
     }
     while let Some(pixels) = reader.pop()? {
         pass_on(pixels)?;
@@ -122,12 +153,12 @@ pub(crate) fn mode_name(config: &ProjectConfig) -> &'static str {
     }
 }
 
-fn simulation(config: &ProjectConfig) -> Result<Simulation, ExportError> {
+pub(crate) fn simulation(config: &ProjectConfig) -> Result<Simulation, ExportError> {
     Simulation::from_config(config)
         .map_err(|errors| ExportError::Config(ConfigError::Invalid(errors)))
 }
 
-fn check(cancel: &CancelToken) -> Result<(), ExportError> {
+pub(crate) fn check(cancel: &CancelToken) -> Result<(), ExportError> {
     if cancel.is_cancelled() {
         Err(ExportError::Cancelled)
     } else {
@@ -155,16 +186,18 @@ mod tests {
         };
         let config = ProjectConfig::default();
         let device = gpu.device.clone();
-        let simulation = simulation(&config).unwrap();
+        let mut simulation = simulation(&config).unwrap();
         let mut frames = 0;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            draw_on(gpu, simulation, &config, &CancelToken::new(), |_| {
+            let sink = |_: &[u8]| {
                 frames += 1;
                 if frames == 10 {
                     device.destroy();
                 }
                 Ok(())
-            })
+            };
+            let cancel = CancelToken::new();
+            draw_on(gpu, &mut simulation, &config, &cancel, |_| {}, sink)
         }));
         match &result {
             Ok(drawn) => assert!(matches!(drawn, Err(ExportError::Render(_))), "{drawn:?}"),

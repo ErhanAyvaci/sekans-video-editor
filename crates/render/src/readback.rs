@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, FrameRenderer, RenderError};
+use crate::{FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH, RenderError};
 
 const ROW_BYTES: u32 = FRAME_WIDTH * 4;
 /// Texture copies need rows aligned to 256 bytes, so 4320 becomes 4352.
@@ -14,11 +14,18 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// Frames that may be on their way at once in a [`FrameReader`].
 const FRAMES_IN_FLIGHT: usize = 3;
 
+/// Something that keeps its last frame in a texture of the size of the frame: a
+/// [`FrameRenderer`](crate::FrameRenderer) or a [`Compositor`](crate::Compositor).
+pub trait FrameSource {
+    /// Where the frame lies and what reading it needs.
+    fn source(&self) -> (&wgpu::Device, &wgpu::Queue, &wgpu::Texture);
+}
+
 /// Reads a series of frames without waiting for each one.
 ///
 /// The graphics device works on the next frames while finished ones are copied, so frames come out
 /// a few calls after they went in, always in the same order and with the same bytes as
-/// [`FrameRenderer::read_rgba`].
+/// [`FrameRenderer::read_rgba`](crate::FrameRenderer::read_rgba).
 ///
 /// ```text
 /// let mut reader = FrameReader::new(&renderer);
@@ -41,7 +48,7 @@ pub struct FrameReader {
 
 impl FrameReader {
     /// For frames of this renderer, or of another one on the same graphics device.
-    pub fn new(renderer: &FrameRenderer) -> Self {
+    pub fn new(renderer: &impl FrameSource) -> Self {
         let (device, ..) = renderer.source();
         Self {
             free: (0..FRAMES_IN_FLIGHT)
@@ -54,8 +61,8 @@ impl FrameReader {
     }
 
     /// Queues the frame rendered last. Once enough frames are on their way, returns the oldest one
-    /// in the format of [`FrameRenderer::read_rgba`].
-    pub fn push(&mut self, renderer: &FrameRenderer) -> Result<Option<&[u8]>, RenderError> {
+    /// in the format of [`FrameRenderer::read_rgba`](crate::FrameRenderer::read_rgba).
+    pub fn push(&mut self, renderer: &impl FrameSource) -> Result<Option<&[u8]>, RenderError> {
         let full = self.free.is_empty();
         if full {
             self.take_oldest()?;

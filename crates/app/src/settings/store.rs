@@ -30,6 +30,14 @@ pub fn user_folder() -> Option<PathBuf> {
     Some(Path::new(&data).join("Sekans"))
 }
 
+/// Folder for files that can be made again at any time. It must not travel with the user's profile
+/// like the one of the settings.
+pub fn cache_folder() -> PathBuf {
+    let data = env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty());
+    let data = data.map_or_else(env::temp_dir, PathBuf::from);
+    data.join("Sekans").join("onbellek")
+}
+
 /// Settings to start with.
 #[derive(Debug, PartialEq)]
 pub struct Loaded {
@@ -368,7 +376,7 @@ fn write_synced(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Virus scanners and backup programs hold files for a moment.
-fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
     let mut attempts = 5;
     loop {
         match fs::rename(from, to) {

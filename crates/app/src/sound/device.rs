@@ -4,7 +4,7 @@
 use std::{
     io,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -14,7 +14,8 @@ use cpal::{
 };
 use sekans_audio::SAMPLE_RATE;
 
-use super::engine::{self, Engine, Link};
+use super::engine::{self, Engine, Link, Voice};
+use crate::threads::wait_for;
 
 struct Pauses {
     /// Between two attempts to find speakers.
@@ -40,8 +41,8 @@ pub enum Command {
     Stop,
 }
 
-pub enum Report {
-    Connected(Link),
+pub enum Report<V: Voice> {
+    Connected(Link<V>),
     /// The last connection is dead.
     Closed,
     /// There are no usable speakers. The search goes on.
@@ -49,14 +50,14 @@ pub enum Report {
 }
 
 /// Something that plays sound until it is dropped.
-pub trait Speakers: Send + 'static {
+pub trait Speakers<V: Voice>: Send + 'static {
     type Stream;
     type Error;
 
     /// Plays 48 kHz stereo. `lost` is called when that is no longer possible.
     fn open(
         &mut self,
-        engine: Engine,
+        engine: Engine<V>,
         lost: impl FnMut() + Send + 'static,
     ) -> Result<Self::Stream, Self::Error>;
 }
@@ -67,13 +68,13 @@ pub struct SystemSpeakers {
     pub epoch: Instant,
 }
 
-impl Speakers for SystemSpeakers {
+impl<V: Voice> Speakers<V> for SystemSpeakers {
     type Stream = cpal::Stream;
     type Error = cpal::Error;
 
     fn open(
         &mut self,
-        mut engine: Engine,
+        mut engine: Engine<V>,
         mut lost: impl FnMut() + Send + 'static,
     ) -> Result<cpal::Stream, cpal::Error> {
         let device = cpal::default_host()
@@ -106,26 +107,27 @@ impl Speakers for SystemSpeakers {
 }
 
 /// The interface's hold on the thread.
-pub struct Device {
+pub struct Device<V: Voice> {
+    thread: Option<JoinHandle<()>>,
     commands: Sender<Command>,
-    reports: Receiver<Report>,
+    reports: Receiver<Report<V>>,
 }
 
-impl Device {
+impl<V: Voice> Device<V> {
     /// `wake` is called after every report.
-    pub fn start(speakers: impl Speakers, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+    pub fn start(speakers: impl Speakers<V>, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
         Self::start_with(speakers, PAUSES, wake)
     }
 
     fn start_with(
-        speakers: impl Speakers,
+        speakers: impl Speakers<V>,
         pauses: Pauses,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
         let (commands, incoming) = mpsc::channel();
         let (outgoing, reports) = mpsc::channel();
         let own = commands.clone();
-        thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("sound".to_owned())
             .spawn(move || {
                 let report = |report| {
@@ -135,38 +137,48 @@ impl Device {
                 };
                 serve(speakers, &pauses, &own, &incoming, report);
             })?;
-        Ok(Self { commands, reports })
+        Ok(Self {
+            thread: Some(thread),
+            commands,
+            reports,
+        })
     }
 
     /// Without a thread; the test plays its part.
     #[cfg(test)]
-    pub fn fake() -> (Self, Sender<Report>, Receiver<Command>) {
+    pub fn fake() -> (Self, Sender<Report<V>>, Receiver<Command>) {
         let (commands, incoming) = mpsc::channel();
         let (outgoing, reports) = mpsc::channel();
-        (Self { commands, reports }, outgoing, incoming)
+        let device = Self {
+            thread: None,
+            commands,
+            reports,
+        };
+        (device, outgoing, incoming)
     }
 
     pub fn want(&self, wanted: bool) {
         let _ = self.commands.send(Command::Want(wanted));
     }
 
-    pub fn report(&self) -> Option<Report> {
+    pub fn report(&self) -> Option<Report<V>> {
         self.reports.try_recv().ok()
     }
 }
 
-impl Drop for Device {
+impl<V: Voice> Drop for Device<V> {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
+        wait_for(self.thread.take());
     }
 }
 
-fn serve(
-    mut speakers: impl Speakers,
+fn serve<V: Voice>(
+    mut speakers: impl Speakers<V>,
     pauses: &Pauses,
     commands: &Sender<Command>,
     incoming: &Receiver<Command>,
-    report: impl Fn(Report),
+    report: impl Fn(Report<V>),
 ) {
     let mut stream = None;
     let mut number = 0;
@@ -217,6 +229,8 @@ fn serve(
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use sekans_audio::Player as Synth;
+
     use super::*;
 
     /// What the test and its pretended speakers share.
@@ -233,7 +247,7 @@ mod tests {
 
     struct Stream(
         Pretended,
-        #[expect(dead_code, reason = "lives as long as it plays")] Engine,
+        #[expect(dead_code, reason = "lives as long as it plays")] Engine<Synth>,
     );
 
     impl Drop for Stream {
@@ -242,13 +256,13 @@ mod tests {
         }
     }
 
-    impl Speakers for Pretended {
+    impl Speakers<Synth> for Pretended {
         type Stream = Stream;
         type Error = ();
 
         fn open(
             &mut self,
-            engine: Engine,
+            engine: Engine<Synth>,
             lost: impl FnMut() + Send + 'static,
         ) -> Result<Stream, ()> {
             let mut room = self.0.lock().unwrap();
@@ -268,14 +282,14 @@ mod tests {
         idle: Duration::from_millis(20),
     };
 
-    fn start(is_plugged_in: bool) -> (Device, Pretended) {
+    fn start(is_plugged_in: bool) -> (Device<Synth>, Pretended) {
         let speakers = Pretended::default();
         speakers.0.lock().unwrap().is_plugged_in = is_plugged_in;
         let device = Device::start_with(speakers.clone(), QUICK, || {}).unwrap();
         (device, speakers)
     }
 
-    fn next(device: &Device) -> Report {
+    fn next(device: &Device<Synth>) -> Report<Synth> {
         let patience = Duration::from_secs(20);
         device.reports.recv_timeout(patience).unwrap()
     }

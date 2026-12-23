@@ -28,10 +28,22 @@ impl Encoder {
             // The low qp_i keeps the renderer's fine grain in the key frames, and the frames
             // between them copy it. Without the grain dark gradients turn into visible bands.
             // VBAQ does not work with cqp; turning it off avoids a warning on every run.
+            // Without forced_idr no player could start at the key frames that are asked for.
             Self::H264Amf => (
                 "nv12",
                 &[
-                    "-quality", "quality", "-rc", "cqp", "-qp_i", "8", "-qp_p", "20", "-vbaq", "0",
+                    "-quality",
+                    "quality",
+                    "-rc",
+                    "cqp",
+                    "-qp_i",
+                    "8",
+                    "-qp_p",
+                    "20",
+                    "-vbaq",
+                    "0",
+                    "-forced_idr",
+                    "1",
                 ],
             ),
             Self::Libx264 => ("yuv420p", &["-preset", "medium", "-crf", "18"]),

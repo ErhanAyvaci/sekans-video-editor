@@ -1,9 +1,12 @@
-//! "Video üret": the button, what the export is doing, and what became of it.
+//! "Video üret": the button, what the export is doing, and what became of it. Both screens share
+//! it, so that there is only one export at a time.
 
+mod content;
 mod estimate;
 mod job;
 mod open;
 mod produce;
+mod strip;
 
 use std::{
     sync::{
@@ -13,14 +16,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{self, Button, Label, RichText, ScrollArea, TextStyle, ViewportCommand};
-use sekans_config::ProjectConfig;
+use eframe::egui::{self, Button, RichText, ViewportCommand};
 use sekans_export::{Progress, Stage};
 
-use crate::{settings::session::Session, theme, trial};
+use crate::{theme, trial};
+use content::Content;
+pub use content::Subject;
 use estimate::Estimate;
 use job::{Failure, Job, Problem, Video, Work};
-use open::Target;
 
 pub const NAME: &str = "Video üret";
 /// How often the numbers are renewed. A bar without numbers moves all the time and needs more.
@@ -32,8 +35,6 @@ const REFRESH_MOVING: Duration = Duration::from_millis(33);
 const DOUBLE_CLICK: f64 = 0.6;
 /// How long the closing window waits for a cancelled export before it may be closed anyway.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// Highest part of the strip for the script or the details, in points.
-const TEXT_HEIGHT: f32 = 96.0;
 const QUESTION_WIDTH: f32 = 380.0;
 
 /// Something for the rest of the window.
@@ -41,6 +42,8 @@ const QUESTION_WIDTH: f32 = 380.0;
 pub enum News {
     /// The user watches the video now.
     Opened,
+    /// The project did not become a video. Perhaps a file is gone.
+    ProjectFailed,
     /// A message about the last button.
     Say(&'static str),
 }
@@ -56,13 +59,14 @@ enum State {
     Failed {
         problem: Problem,
         shows_detail: bool,
+        /// Whether the whole message is shown where there is little room.
+        is_open: bool,
     },
 }
 
 struct Running {
     job: Job,
-    /// The settings of this video.
-    config: ProjectConfig,
+    content: Content,
     began: Instant,
     estimate: Estimate,
     is_cancelled: bool,
@@ -78,7 +82,7 @@ enum Closing {
 }
 
 pub struct Exports {
-    produce: Box<dyn Fn(ProjectConfig) -> Work>,
+    produce: Box<dyn Fn(Content) -> Work>,
     wake: Arc<dyn Fn() + Send + Sync>,
     state: State,
     /// Frames until the export starts, once the button was used.
@@ -103,7 +107,7 @@ impl Exports {
     }
 
     fn with(
-        produce: impl Fn(ProjectConfig) -> Work + 'static,
+        produce: impl Fn(Content) -> Work + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -155,10 +159,12 @@ impl Exports {
                         self.news.push(News::Say(done));
                         State::Idle
                     }
-                    Err(Failure::Problem(problem)) => State::Failed {
-                        problem,
-                        shows_detail: false,
-                    },
+                    Err(Failure::Problem(problem)) => {
+                        if matches!(running.content, Content::Project(_)) {
+                            self.news.push(News::ProjectFailed);
+                        }
+                        State::failed(problem)
+                    }
                 };
             } else {
                 running.observe();
@@ -200,8 +206,14 @@ impl Exports {
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
-    /// The main button: starts an export, or cancels the one that runs.
-    pub fn button(&mut self, ui: &mut egui::Ui, is_valid: bool) {
+    /// The main button: starts an export, or cancels the one that runs. `obstacle` tells why the
+    /// subject cannot become a video. Returns whether an export is going to start.
+    pub fn button(
+        &mut self,
+        ui: &mut egui::Ui,
+        subject: Subject,
+        obstacle: Option<&'static str>,
+    ) -> bool {
         let now = ui.input(|input| input.time);
         let rest = *self.button_since.get_or_insert(now) + DOUBLE_CLICK - now;
         let is_ready = rest <= 0.0;
@@ -210,22 +222,14 @@ impl Exports {
                 .request_repaint_after(Duration::from_secs_f64(rest));
         }
         let State::Running(running) = &mut self.state else {
-            let reason = if is_valid {
-                "Birazdan yeniden basabilirsin."
-            } else {
-                "Önce soldaki “düzeltilmeli” yazan bölümdeki ayarları düzelt."
-            };
-            let make = theme::primary_button(ui, is_valid && is_ready, NAME)
-                .on_hover_text(
-                    "Şu anki ayarlarla ve bu şans numarasıyla sesli bir MP4 üretir; Videolar \
-                     içindeki Sekans klasörüne koyar.",
-                )
-                .on_disabled_hover_text(reason);
+            let make = theme::primary_button(ui, obstacle.is_none() && is_ready, NAME)
+                .on_hover_text(subject.help())
+                .on_disabled_hover_text(obstacle.unwrap_or("Birazdan yeniden basabilirsin."));
             if make.clicked() {
                 self.wish = Some(1);
                 ui.ctx().request_repaint();
             }
-            return;
+            return make.clicked();
         };
         let size = egui::vec2(theme::button_width(ui, NAME), 0.0);
         let button = Button::new("İptal").min_size(size);
@@ -235,13 +239,15 @@ impl Exports {
         if cancel.clicked() {
             running.cancel();
         }
+        false
     }
 
-    /// Starts the export if the button was used. Call it last in every frame.
+    /// Starts the export if the button was used. Call it last in every frame. The subject is `None`
+    /// while it cannot become a video.
     ///
     /// It waits for one more frame: a number that was still being typed is only taken over by the
     /// settings when its box notices that it lost the keyboard.
-    pub fn begin(&mut self, ctx: &egui::Context, session: &Session) {
+    pub fn begin(&mut self, ctx: &egui::Context, subject: Option<Subject>) {
         match self.wish.take() {
             None => return,
             Some(0) => {}
@@ -251,129 +257,29 @@ impl Exports {
                 return;
             }
         }
-        if self.is_running() || !session.errors().is_empty() {
+        let Some(subject) = subject.filter(|_| !self.is_running()) else {
             return;
-        }
-        let config = session.config().clone();
+        };
+        let content = Content::from(subject);
         let wake = self.wake.clone();
         self.button_since = None;
-        self.state = match Job::start((self.produce)(config.clone()), move || wake()) {
+        self.state = match Job::start((self.produce)(content.clone()), move || wake()) {
             Ok(job) => State::Running(Box::new(Running {
                 job,
-                config,
+                content,
                 began: Instant::now(),
                 estimate: Estimate::new(),
                 is_cancelled: false,
             })),
-            Err(error) => State::Failed {
-                problem: Problem {
-                    message: "Video üretimi başlatılamadı. Açık programların bazılarını kapatıp \
-                              yeniden dene."
-                        .to_owned(),
-                    detail: Some(error.to_string()),
-                    command: None,
-                },
-                shows_detail: false,
-            },
+            Err(error) => State::failed(Problem {
+                message: "Video üretimi başlatılamadı. Açık programların bazılarını kapatıp \
+                          yeniden dene."
+                    .to_owned(),
+                detail: Some(error.to_string()),
+                command: None,
+            }),
         };
         ctx.request_repaint();
-    }
-
-    /// What the export is doing or what became of it.
-    pub fn strip(&mut self, ui: &mut egui::Ui, session: &Session) {
-        let mut is_read = false;
-        match &mut self.state {
-            State::Idle => {}
-            State::Running(running) => running.show(ui, session),
-            State::Done {
-                video,
-                shows_script,
-                problem,
-            } => {
-                is_read = headline(ui, |ui| {
-                    ui.label(theme::section("Video hazır"));
-                    let seconds = video.seconds.round() as u64;
-                    let length = format!("{}:{:02}", seconds / 60, seconds % 60);
-                    ui.label(RichText::new(length).weak())
-                        .on_hover_text("Videonun süresi.");
-                    if let Some(name) = video.mp4.file_name() {
-                        ui.add(Label::new(name.to_string_lossy()).truncate());
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let watch = ui
-                        .button("Videoyu aç")
-                        .on_hover_text("Videoyu bilgisayarındaki oynatıcıda açar.");
-                    let find = ui
-                        .button("Klasörü göster")
-                        .on_hover_text("Videonun bulunduğu klasörü açar.");
-                    for (button, target) in [(watch, Target::Video), (find, Target::Folder)] {
-                        if button.clicked() {
-                            *problem = None;
-                            let (sender, wake) = (self.refusals.0.clone(), self.wake.clone());
-                            open::open(target, video.mp4.clone(), move |message| {
-                                let _ = sender.send(message);
-                                wake();
-                            });
-                            if target == Target::Video {
-                                self.news.push(News::Opened);
-                            }
-                        }
-                    }
-                    let copy = ui.button("Replikleri kopyala").on_hover_text(
-                        "Videodaki yazıları süreleriyle birlikte kopyalar; istediğin yere \
-                         yapıştırabilirsin.",
-                    );
-                    if copy.clicked() {
-                        ui.ctx().copy_text(video.script.clone());
-                        self.news.push(News::Say("Replikler kopyalandı."));
-                    }
-                    toggle(ui, shows_script, "Replikleri göster", "Replikleri gizle");
-                });
-                for note in problem.iter().chain(&video.note) {
-                    let color = ui.visuals().warn_fg_color;
-                    ui.label(RichText::new(note).color(color).small());
-                }
-                if *shows_script {
-                    long_text(ui, &video.script, TextStyle::Small);
-                }
-            }
-            State::Failed {
-                problem,
-                shows_detail,
-            } => {
-                is_read = headline(ui, |ui| {
-                    let color = ui.visuals().error_fg_color;
-                    ui.label(theme::section("Video üretilemedi").color(color));
-                });
-                ui.label(&problem.message);
-                if problem.command.is_some() || problem.detail.is_some() {
-                    ui.horizontal(|ui| {
-                        if let Some(command) = problem.command
-                            && ui.button("Komutu kopyala").clicked()
-                        {
-                            ui.ctx().copy_text(command.to_owned());
-                            self.news.push(News::Say("Komut kopyalandı."));
-                        }
-                        if let Some(detail) = &problem.detail {
-                            toggle(ui, shows_detail, "Ayrıntıyı göster", "Ayrıntıyı gizle");
-                            if *shows_detail && ui.button("Ayrıntıyı kopyala").clicked() {
-                                ui.ctx().copy_text(detail.clone());
-                                self.news.push(News::Say("Ayrıntı kopyalandı."));
-                            }
-                        }
-                    });
-                }
-                if let Some(detail) = &problem.detail
-                    && *shows_detail
-                {
-                    long_text(ui, detail, TextStyle::Monospace);
-                }
-            }
-        }
-        if is_read {
-            self.state = State::Idle;
-        }
     }
 
     /// Asks before the application is closed in the middle of an export.
@@ -424,6 +330,16 @@ impl Exports {
     }
 }
 
+impl State {
+    fn failed(problem: Problem) -> Self {
+        Self::Failed {
+            problem,
+            shows_detail: false,
+            is_open: false,
+        }
+    }
+}
+
 impl Running {
     fn cancel(&mut self) {
         self.is_cancelled = true;
@@ -462,80 +378,6 @@ impl Running {
             _ => None,
         }
     }
-
-    fn show(&self, ui: &mut egui::Ui, session: &Session) {
-        let progress = self.job.progress();
-        let share = self.share();
-        let stage = match progress {
-            _ if self.is_cancelled => "İptal ediliyor".to_owned(),
-            None => "Hazırlanıyor".to_owned(),
-            Some(progress) => progress.stage.to_string(),
-        };
-        let numbers = progress.filter(|_| !self.is_cancelled).map(|progress| {
-            let rest = match progress.stage {
-                Stage::Finishing => "Birkaç saniye kaldı".to_owned(),
-                _ => self.estimate.text(),
-            };
-            let frame = progress.frame;
-            match (progress.stage, progress.total) {
-                (Stage::Video | Stage::Finishing, Some(total)) => {
-                    format!("Kare {frame} / {total}   {rest}")
-                }
-                _ => rest,
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label(theme::section(stage));
-            if let Some(share) = share {
-                ui.label(format!("%{}", (share * 100.0) as u32));
-            }
-            if let Some(numbers) = numbers {
-                let right = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(right, |ui| ui.label(RichText::new(numbers).weak()));
-            }
-        });
-        theme::progress_bar(ui, share, "Video üretimi");
-        let note = if self.config == *session.config() {
-            "Ayarları değiştirebilirsin; bu videoyu etkilemez."
-        } else {
-            "Değiştirdiğin ayarlar bu videoya girmez, sonraki videoda geçerli olur."
-        };
-        ui.label(RichText::new(note).weak().small());
-    }
-}
-
-/// The first line of a result. Whether the user has read it.
-fn headline(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> bool {
-    ui.horizontal(|ui| {
-        let close = "Kapat";
-        let rest =
-            ui.available_width() - theme::button_width(ui, close) - ui.spacing().item_spacing.x;
-        ui.allocate_ui(egui::vec2(rest, theme::CONTROL_HEIGHT), |ui| {
-            ui.set_width(rest);
-            ui.horizontal(|ui| add(ui));
-        });
-        ui.add(theme::quiet_button(close)).clicked()
-    })
-    .inner
-}
-
-fn toggle(ui: &mut egui::Ui, is_on: &mut bool, show: &str, hide: &str) {
-    let name = if *is_on { hide } else { show };
-    if ui.add(theme::quiet_button(name)).clicked() {
-        *is_on = !*is_on;
-    }
-}
-
-/// Text that can be selected, and scrolls if it is long.
-fn long_text(ui: &mut egui::Ui, text: &str, style: TextStyle) {
-    ScrollArea::vertical()
-        .max_height(TEXT_HEIGHT)
-        // The strip grows for it.
-        .min_scrolled_height(TEXT_HEIGHT)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text.trim_end()).text_style(style)).selectable(true));
-        });
 }
 
 #[cfg(test)]
@@ -544,11 +386,14 @@ pub mod tests {
 
     use sekans_export::ExportError;
 
+    use sekans_config::ProjectConfig;
+    use sekans_project::Project;
+
     use super::*;
     use crate::{
         app::MIN_WINDOW_SIZE,
         screen::Screen,
-        settings::{ball_mut, random::Rng, random::shuffled},
+        settings::{ball_mut, random::Rng, random::shuffled, session::Session},
     };
 
     pub enum Step {
@@ -560,8 +405,10 @@ pub mod tests {
     /// An export that does what the test says, and otherwise waits to be cancelled.
     pub struct Script {
         steps: Sender<Step>,
-        /// Settings of all exports so far.
+        /// Settings of all exports of games so far.
         pub started: Arc<Mutex<Vec<ProjectConfig>>>,
+        /// The same for projects.
+        pub projects: Arc<Mutex<Vec<Project>>>,
     }
 
     impl Script {
@@ -582,9 +429,13 @@ pub mod tests {
         let (steps, incoming) = mpsc::channel();
         let incoming = Arc::new(Mutex::new(incoming));
         let started = Arc::new(Mutex::new(Vec::new()));
-        let list = started.clone();
-        let produce = move |config| {
-            list.lock().unwrap().push(config);
+        let projects = Arc::new(Mutex::new(Vec::new()));
+        let lists = (started.clone(), projects.clone());
+        let produce = move |content| {
+            match content {
+                Content::Game(config) => lists.0.lock().unwrap().push(*config),
+                Content::Project(project) => lists.1.lock().unwrap().push(*project),
+            }
             let incoming: Arc<Mutex<Receiver<Step>>> = incoming.clone();
             let work: Work = Box::new(move |cancel, report| {
                 while !cancel.is_cancelled() {
@@ -603,7 +454,12 @@ pub mod tests {
             });
             work
         };
-        (Exports::with(produce, || {}), Script { steps, started })
+        let script = Script {
+            steps,
+            started,
+            projects,
+        };
+        (Exports::with(produce, || {}), script)
     }
 
     pub fn video() -> Video {
@@ -613,6 +469,14 @@ pub mod tests {
             script: "Video süresi: 00:31.0\nKonuşma: Yok\n".to_owned(),
             note: None,
         }
+    }
+
+    pub fn problem(message: &str) -> Failure {
+        Failure::Problem(Problem {
+            message: message.to_owned(),
+            detail: Some("os error 2".to_owned()),
+            command: None,
+        })
     }
 
     struct Desk {
@@ -632,10 +496,13 @@ pub mod tests {
         let screen = Screen::with_width(width, desk, |desk, ui| {
             desk.exports.update(ui.ctx());
             desk.news.extend(desk.exports.take_news());
-            desk.exports.button(ui, desk.session.errors().is_empty());
-            desk.exports.strip(ui, &desk.session);
+            let game = Subject::Game(desk.session.config());
+            let is_wrong = desk.session.usable().is_none();
+            desk.exports.button(ui, game, is_wrong.then_some("Düzelt."));
+            desk.exports.strip(ui, game, false);
             desk.exports.question(ui.ctx());
-            desk.exports.begin(ui.ctx(), &desk.session);
+            let game = desk.session.usable().map(Subject::Game);
+            desk.exports.begin(ui.ctx(), game);
         });
         (screen, script)
     }
@@ -876,10 +743,14 @@ pub mod tests {
         screen.close();
         wait(&mut screen, question, true);
         screen.click("Üretimi iptal edip kapat");
+        // Maybe already in the last frame of the click.
         let is_closed = (0..2000).any(|_| {
-            thread::sleep(Duration::from_millis(2));
-            screen.frame(vec![]);
-            screen.commands.contains(&ViewportCommand::Close)
+            let is_closed = screen.commands.contains(&ViewportCommand::Close);
+            if !is_closed {
+                thread::sleep(Duration::from_millis(2));
+                screen.frame(vec![]);
+            }
+            is_closed
         });
         assert!(is_closed && !screen.state.exports.is_running());
         screen.close();

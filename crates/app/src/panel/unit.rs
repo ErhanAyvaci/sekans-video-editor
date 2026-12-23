@@ -12,6 +12,8 @@ pub enum Unit {
     Percent,
     /// Stored as radians per second.
     TurnsPerMinute,
+    /// Stored as a share of one, shown as "2x".
+    Times,
     /// Whatever else a style of the arms measures.
     Other {
         name: &'static str,
@@ -81,7 +83,7 @@ impl Unit {
     pub fn decimals(self) -> usize {
         match self {
             Self::Pixels | Self::TurnsPerMinute => 1,
-            Self::Seconds => 2,
+            Self::Seconds | Self::Times => 2,
             Self::Other { decimals, .. } => decimals,
             _ => 0,
         }
@@ -94,6 +96,7 @@ impl Unit {
             Self::PixelsPerSecond => "px/sn",
             Self::Seconds => "sn",
             Self::TurnsPerMinute => "tur/dk",
+            Self::Times => "x",
             Self::Other { name, .. } => name,
         }
     }
@@ -109,6 +112,7 @@ impl Unit {
         let number = number.replace('.', ",");
         match self {
             Self::Percent => format!("%{number}"),
+            Self::Times => format!("{number}x"),
             _ if self.suffix().is_empty() => number,
             _ => format!("{number} {}", self.suffix()),
         }
@@ -166,6 +170,7 @@ mod tests {
             (Unit::Seconds, 0.25, "0,25 sn"),
             (Unit::Seconds, 45.0, "45 sn"),
             (Unit::Percent, f64::from(0.9_f32), "%90"),
+            (Unit::Times, 0.25, "0,25x"),
             (Unit::TurnsPerMinute, f64::from(0.8_f32), "7,6 tur/dk"),
             (Unit::TurnsPerMinute, -0.0001, "0 tur/dk"),
             (DEGREES, 12.34, "12,3 derece"),

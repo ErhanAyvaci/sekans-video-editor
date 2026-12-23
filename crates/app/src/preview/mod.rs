@@ -1,6 +1,6 @@
 //! The live preview: plays the game with the current settings and shows it inside the window.
 
-mod clock;
+pub mod clock;
 mod follow;
 mod player;
 mod run;
@@ -66,6 +66,13 @@ impl Preview {
         self.player.pause();
     }
 
+    /// Pauses while something else takes the place of the preview, so nobody calls
+    /// [`show`](Self::show).
+    pub fn leave(&mut self) {
+        self.player.pause();
+        self.player.speak();
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, session: &Session) {
         let now = ui.input(|input| input.time);
         self.player.update(session, now);
@@ -114,7 +121,8 @@ impl Preview {
     }
 }
 
-fn paint(ui: &egui::Ui, texture: egui::TextureId, area: egui::Rect) {
+/// Shows the whole texture.
+pub fn paint(ui: &egui::Ui, texture: egui::TextureId, area: egui::Rect) {
     let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     ui.painter()
         .image(texture, area, whole, egui::Color32::WHITE);
@@ -349,7 +357,7 @@ fn note(player: &mut Player) -> (&'static str, bool) {
 }
 
 /// Largest centered rectangle inside `area` with the frame's aspect ratio.
-fn fit_frame(area: egui::Rect) -> egui::Rect {
+pub fn fit_frame(area: egui::Rect) -> egui::Rect {
     let scale = (area.size() / FRAME_SIZE).min_elem();
     egui::Rect::from_center_size(area.center(), FRAME_SIZE * scale)
 }

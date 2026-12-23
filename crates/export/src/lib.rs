@@ -2,6 +2,10 @@
 //!
 //! [`export_video`] does everything. The parts it is made of are public as well: encoder selection,
 //! frame streaming, output files and verification of the result.
+//!
+//! [`export_project`] does the same for a project of the editor.
+//!
+//! [`media`] reads videos and sounds that were made elsewhere.
 
 mod cancel;
 mod draw;
@@ -9,9 +13,11 @@ mod encoder;
 mod error;
 mod export;
 mod ffmpeg;
+pub mod media;
 mod output;
 mod probe;
 mod process;
+pub mod project;
 mod script;
 mod stream;
 mod writer;
@@ -24,6 +30,7 @@ pub use export::{Export, ExportJob, Progress, Stage, default_folder, export_vide
 pub use ffmpeg::FfmpegTools;
 pub use output::{OutputDate, OutputFiles, PublishedFiles};
 pub use probe::{AudioInfo, MediaInfo, probe};
+pub use project::{ProjectJob, export_project};
 pub use script::{ScreenText, script_text};
 pub use writer::{ExportedVideo, Mp4Writer};
 

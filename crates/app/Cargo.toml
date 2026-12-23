@@ -16,9 +16,11 @@ path = "src/main.rs"
 [dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
 eframe.workspace = true
+rfd = "0.18.0"
 sekans-audio.workspace = true
 sekans-config.workspace = true
 sekans-export.workspace = true
+sekans-project.workspace = true
 sekans-render.workspace = true
 sekans-sim.workspace = true
 serde_json.workspace = true

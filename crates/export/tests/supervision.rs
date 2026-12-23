@@ -2,11 +2,12 @@
 //! hang on demand, so this program starts itself in the role of `ffmpeg` and `ffprobe`.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use sekans_export::media::{FrameSource, inspect};
 use sekans_export::{
     CancelToken, Encoder, ExportError, ExportJob, FfmpegFailure, FfmpegTools, Mp4Writer,
     OutputDate, OutputFiles, VideoSpec, export_video, select_encoder,
@@ -27,6 +28,8 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("-version") => {}
         Some("-hide_banner") => fake_ffmpeg(&args),
+        Some("-nostdin") => fake_reader(&args),
+        Some("-v") if args.iter().any(|arg| arg.starts_with("compact")) => fake_listing(&args),
         Some("-v") => fake_ffprobe(),
         // Anything else comes from the test runner.
         _ => run_tests(),
@@ -99,8 +102,40 @@ fn fake_ffprobe() {
     );
 }
 
+/// Lists one stream, or its packets more slowly than the time limit allows without progress.
+fn fake_listing(args: &[String]) {
+    if args.iter().any(|arg| arg.starts_with("format")) {
+        println!("stream|index=0|codec_name=h264|codec_type=video\nformat|format_name=mov,mp4");
+        return;
+    }
+    for frame in 0..8 {
+        println!(
+            "pts_time={}|duration_time=0.1|flags=K__",
+            frame as f64 / 10.0
+        );
+        thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Decodes the first picture. When all are asked for, it hangs after the first.
+fn fake_reader(args: &[String]) {
+    if args.iter().any(|arg| arg == "framecrc") {
+        println!(
+            "#tb 0: 1/1000000\n#dimensions 0: {}x{}",
+            SPEC.width, SPEC.height
+        );
+        println!("0, 0, 0, 100000, 9, 0x0");
+        return;
+    }
+    std::io::stdout()
+        .write_all(&vec![7; SPEC.frame_len()])
+        .unwrap();
+    std::io::stdout().flush().unwrap();
+    hang();
+}
+
 fn run_tests() {
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         ("stall_while_writing", stall_while_writing),
         ("stall_while_finishing", stall_while_finishing),
         ("slow_is_not_stuck", slow_is_not_stuck),
@@ -108,6 +143,7 @@ fn run_tests() {
         ("cancel_while_finishing", cancel_while_finishing),
         ("stuck_encoder_is_rejected", stuck_encoder_is_rejected),
         ("full_disk_ends_the_export", full_disk_ends_the_export),
+        ("stall_while_reading", stall_while_reading),
     ];
     let failed = thread::scope(|scope| {
         let running = tests.map(|(name, test)| (name, scope.spawn(test)));
@@ -260,5 +296,33 @@ fn full_disk_ends_the_export() {
             "{error}"
         );
     }
+    assert_nothing_left(&folder);
+}
+
+fn stall_while_reading() {
+    let folder = folder("okuma");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("video.mp4");
+    fs::write(&file, "x").unwrap();
+    let cancel = CancelToken::new();
+    let started = Instant::now();
+    let media = inspect(&tools(), &file, &cancel).unwrap();
+    assert!(started.elapsed() > STALL_LIMIT);
+    assert_eq!(media.frames, 48);
+
+    let size = (SPEC.width, SPEC.height);
+    let mut source = FrameSource::open(&tools(), &media, 0..48, size, &cancel).unwrap();
+    let mut rgba = Vec::new();
+    assert!(source.read(&mut rgba).unwrap());
+    assert_eq!(rgba, vec![7; SPEC.frame_len()]);
+    // A caller that takes its time is not FFmpeg's fault.
+    thread::sleep(STALL_LIMIT + Duration::from_millis(500));
+    let started = Instant::now();
+    let error = source.read(&mut rgba).unwrap_err();
+    assert!(matches!(error, ExportError::Stalled { .. }), "{error}");
+    // The time counts from the last look of the watcher, shortly before the call.
+    let least = STALL_LIMIT - Duration::from_millis(100);
+    assert!((least..PROMPT).contains(&started.elapsed()));
+    fs::remove_file(file).unwrap();
     assert_nothing_left(&folder);
 }

@@ -3,11 +3,14 @@
 //! Every sound is computed, no sample files are used. [`Player`] turns events into sound sample
 //! by sample, for the live preview. [`mix`] runs the same player over a whole [`Score`], for the
 //! video, so both sound the same.
+//!
+//! [`Mixer`] plays finished sounds together on the timeline of the editor.
 
 mod crowd;
 mod cue;
 mod level;
 mod limiter;
+mod mixer;
 mod player;
 mod reverb;
 mod scale;
@@ -19,6 +22,7 @@ mod voice;
 mod wav;
 
 pub use cue::{Cue, Note, Sound, Source};
+pub use mixer::{Memory, Mixer, Samples, Track, mix_down};
 pub use player::Player;
 pub use scale::{MAX_STEP, pentatonic_hz};
 pub use score::{AudioError, MAX_DURATION, Score, mix};

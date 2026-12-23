@@ -194,7 +194,7 @@ impl Drop for OwnedFile {
 
 /// Repeats a failing file operation for up to a second. Virus scanners hold new files open for a
 /// moment, and Windows denies access to the name of a file that is just being deleted.
-fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     use io::ErrorKind::{AlreadyExists, NotFound};
     for _ in 0..20 {
         match operation() {
