@@ -75,6 +75,7 @@ Hedefe süre sınırından önce ulaşılmazsa oyun patlamadan biter. O zaman s�
 | Hızlandırmak, yavaşlatmak | Klibe tıkla, soldan **Hız** seç (0,25x-4x) |
 | Finali yavaş tekrar göstermek | Oyun klibine tıkla, **Final tekrarı ekle** |
 | Yatay videoda görünen yeri seçmek | Klibe tıkla, **Kırpma** bölümünde **Yatay orta**'yı değiştir |
+| Yazının yerini değiştirmek | Önizlemede yazıyı fareyle tutup sürükle; ortaya yaklaşınca kendiliğinden hizalanır, **Esc** eski yerine döndürür |
 | Yazının arkasına kutu koymak | Yazıya tıkla, **Biçim**'in altındaki **Kutu**'yu işaretle; neon yazıda da olur |
 | Müziği kısmak, yavaşça bitirmek | Müziğe tıkla, **Düzey** ve **Kısılma** |
 
