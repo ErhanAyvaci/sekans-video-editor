@@ -1,6 +1,7 @@
 //! Headless entry point for testing and batch production.
 
 mod args;
+mod hunt;
 mod report;
 
 use std::fs;
@@ -23,18 +24,19 @@ const USAGE_ERROR: u8 = 2;
 const CANCELLED: u8 = 130;
 
 fn main() -> ExitCode {
-    let args = match args::parse(std::env::args_os().skip(1)) {
+    let result = match args::parse(std::env::args_os().skip(1)) {
         Ok(Command::Help) => {
             println!("Sekans {}\n\n{}", sekans_config::APP_VERSION, args::HELP);
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Render(args)) => args,
+        Ok(Command::Render(args)) => render(args),
+        Ok(Command::Hunt(args)) => hunt::run(args).map_err(Failure::Other),
         Err(message) => {
             eprintln!("Hata: {message}\n\n{}", args::HELP);
             return ExitCode::from(USAGE_ERROR);
         }
     };
-    match render(args) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Export(error @ ExportError::Cancelled)) => {
             eprintln!("{error} Yarım dosya bırakılmadı.");
@@ -74,10 +76,7 @@ impl From<String> for Failure {
 
 fn render(args: RenderArgs) -> Result<(), Failure> {
     let started = Instant::now();
-    let mut config = match &args.preset {
-        Some(path) => read_preset(path)?,
-        None => ProjectConfig::default(),
-    };
+    let mut config = read_config(args.preset.as_deref())?;
     config.seed = args.seed.unwrap_or_else(random_seed);
     let folder = args.out.or_else(default_folder).ok_or_else(|| {
         "Videolar klasörü bulunamadı. Çıktı klasörünü --out ile yazın.".to_owned()
@@ -88,10 +87,7 @@ fn render(args: RenderArgs) -> Result<(), Failure> {
     ctrlc::set_handler(move || on_ctrl_c.cancel())
         .map_err(|error| format!("Ctrl+C dinlenemedi: {error}"))?;
 
-    match &args.preset {
-        Some(path) => println!("Ayarlar: {}", path.display()),
-        None => println!("Ayarlar: varsayılan"),
-    }
+    println!("Ayarlar: {}", preset_name(args.preset.as_deref()));
     println!("Seed: {}", config.seed);
 
     let tools = FfmpegTools::from_path()?;
@@ -118,6 +114,14 @@ fn render(args: RenderArgs) -> Result<(), Failure> {
     println!("Replikler: {}", video.files.script.display());
     println!("\n{}", video.script.trim_end());
     Ok(())
+}
+
+fn read_config(preset: Option<&Path>) -> Result<ProjectConfig, String> {
+    preset.map_or_else(|| Ok(ProjectConfig::default()), read_preset)
+}
+
+fn preset_name(preset: Option<&Path>) -> String {
+    preset.map_or("varsayılan".to_owned(), |path| path.display().to_string())
 }
 
 fn read_preset(path: &Path) -> Result<ProjectConfig, String> {

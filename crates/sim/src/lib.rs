@@ -8,6 +8,7 @@
 //! growing angles turn clockwise on screen.
 
 mod event;
+pub mod hunt;
 mod mode;
 mod multiplier;
 pub mod physics;
