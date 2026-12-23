@@ -7,10 +7,10 @@
 
 **Sekans**, fizik simülasyonlarından paylaşıma hazır dikey video (Shorts, Reels, TikTok) üreten Windows masaüstü uygulaması. Rust ile yazılıyor, internet gerektirmeden bilgisayarında çalışıyor.
 
-Oyun modunu seç, ayarları değiştir, canlı önizle, **Video üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. Nasıl kullanılacağı [KULLANIM.md](KULLANIM.md) dosyasında.
+Oyun modunu seç, ayarları değiştir, canlı önizle, **Video üret**'e bas ve 1080x1920, 60 FPS, sesli MP4 al. İstersen oyunu kendi videoların, yazılar ve müzikle birleştir. Nasıl kullanılacağı [KULLANIM.md](KULLANIM.md) dosyasında.
 
 > [!IMPORTANT]
-> **İlk oyun, Top Katlama, çalışıyor ve video üretiyor (Aşama 1, son kontroller).** Video düzenleyici ve öbür oyunlar henüz yok. Güncel durum için [yol haritasına](#yol-haritası) bak.
+> **İlk oyun, Top Katlama, ve basit video düzenleyici çalışıyor (Aşama 2 tamamlandı).** Öbür oyunlar henüz yok. Güncel durum için [yol haritasına](#yol-haritası) bak.
 
 ## İçindekiler
 
@@ -28,8 +28,8 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video üret**'e bas ve
 | Aşama | İçerik | Durum |
 |---|---|---|
 | 0 | İskelet ve risk denemeleri | ✅ Tamamlandı |
-| 1 | Top Katlama ve ilk MP4 | 🔨 Son kontroller |
-| 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | Planlandı |
+| 1 | Top Katlama ve ilk MP4 | ✅ Tamamlandı |
+| 2 | Basit video düzenleyici: kesme, birleştirme, yazı, müzik | ✅ Tamamlandı |
 | 3 | Üretim araçları: sonuç avcısı, özel toplar, temalar, toplu üretim | Planlandı |
 | 4 | Bölge savaşı, silahlı toplar, taş-kağıt-makas, bayrak yarışı, sarkaçlar | Planlandı |
 | 5 | Marble yarışı, Plinko, labirent, domino, kule yıkma ve deneysel modlar | Planlandı |
@@ -41,6 +41,12 @@ Oyun modunu seç, ayarları değiştir, canlı önizle, **Video üret**'e bas ve
   <img src="assets/readme/uygulama-penceresi.png" alt="Sekans penceresi: solda ayarlar, sağda dönen kolların arasında çoğalan topların dikey önizlemesi, üstte hazır video" width="720">
   <br>
   <em>Gerçek ekran görüntüsü: Klasik 6 Kol şablonundan 42 saniyelik bir video üretildi.</em>
+</p>
+
+<p align="center">
+  <img src="assets/readme/duzenleyici.png" alt="Sekans düzenleyicisi: solda yazının ayarları, sağda önizleme ve seçili neon yazı, altta zaman çizelgesi" width="720">
+  <br>
+  <em>Gerçek ekran görüntüsü: Düzenle ekranında bir oyun klibi ve kutulu neon bir yazı.</em>
 </p>
 
 **Aşama 0 ayrıntısı**
@@ -76,6 +82,7 @@ Top sayısı ve boyutu, hedef, yerçekimi, zıplama, kol sayısı ve uzunluğu, 
 
 | Konu | Ayrıntı |
 |---|---|
+| Düzenleyici | Oyun ve dış video klipleri, kesme, bölme, sıralama, 0,25x-4x hız, kırpma, yazı, müzik ve konuşma |
 | Çıktı | 1080x1920, 60 FPS, H.264 + AAC, MP4 |
 | Önizleme | Videoyla aynı çizim kodunu kullanır, sonuç birebir aynıdır |
 | Tekrarlanabilirlik | Aynı sürüm + aynı ayar + aynı seed = aynı video |
@@ -150,7 +157,9 @@ sekans-video-editor/
 ├─ presets/       hazır şablonlar (JSON)
 └─ crates/
    ├─ config/     ayarlar, doğrulama, şablonlar
+   ├─ styles/     kol tarzları
    ├─ sim/        fizik ve oyun modları
+   ├─ project/    düzenleyicinin projesi ve zaman çizelgesi
    ├─ render/     wgpu ile çizim
    ├─ audio/      nota sentezi ve miksaj
    ├─ export/     simülasyon + çizim + ses -> MP4
@@ -161,7 +170,8 @@ sekans-video-editor/
 Bağımlılıklar tek yönlüdür. Ok, kullanılan parçayı gösterir:
 
 ```text
-config <- sim <- render, audio <- export <- app, cli
+styles <- config <- sim <- render, audio <- export <- app, cli
+          config <- project <- export, app
 ```
 
 Bu düzen sayesinde yeni bir oyun eklerken ses ve video üretimi kodunun değişmemesi hedefleniyor.
@@ -203,7 +213,7 @@ flowchart TD
 1. Her görevin önceden yazılmış, ölçülebilir kabul ölçütleri vardır.
 2. Kodu yazan ajan kendi işini onaylayamaz. Denetçi, rapora güvenmeden ölçütleri kendisi çalıştırır.
 3. Çalıştırılamayan kontrol "geçti" sayılmaz, kullanıcı doğrulaması bekleyenler listesine girer.
-4. Aynı anda en fazla beş ajan kod yazar ve farklı parçalar üzerinde çalışır.
+4. Aynı anda en fazla dört ajan kod yazar ve farklı parçalar üzerinde çalışır.
 5. Aynı sorun üç denemede çözülmezse iş durur ve proje sahibine sorulur.
 6. Bir aşama bitmeden sonrakine geçilmez. Riskli konular önce küçük bir denemeyle sınanır.
 
